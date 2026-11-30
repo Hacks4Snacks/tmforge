@@ -260,6 +260,34 @@ namespace ThreatModelForge.Api.Tests
             CollectionAssert.AreEqual(original, saved);
         }
 
+        /// <summary>Upgrading a legacy threat key during a native edit preserves opaque XML on that same entry.</summary>
+        [TestMethod]
+        public void SaveTm7PreservesLegacyThreatWhenItsWireKeyChanges()
+        {
+            XDocument document = XDocument.Parse(Encoding.UTF8.GetString(EngineService.Convert(ConnectedModel(), "tm7")));
+            XElement entry = document.Root!.Elements().Single(child => child.Name.LocalName == "ThreatInstances").Elements().First();
+            XNamespace arrays = entry.Name.Namespace;
+            XNamespace knowledge = "http://schemas.datacontract.org/2004/07/ThreatModeling.KnowledgeBase";
+            XElement value = entry.Elements(arrays + "Value").Single();
+            XElement marker = value.Elements(knowledge + "Properties").Single().Elements().Single(property => property.Element(arrays + "Key")?.Value == Threat.RegisterIdProperty);
+            string id = marker.Elements(arrays + "Value").Single().Value;
+            marker.Remove();
+            entry.Elements(arrays + "Key").Single().Value = id;
+            value.Elements(knowledge + "InteractionKey").Single().Value = id;
+            XName extension = XNamespace.Get("urn:tmforge:test") + "ReviewEvidence";
+            value.Add(new XElement(extension, "keep"));
+            byte[] original = Encoding.UTF8.GetBytes(document.ToString());
+            TmForgeModelDto baseline = EngineService.ReadModel(original, "tm7");
+            byte[] saved = EngineService.SaveTm7(original, WithNotes(baseline, new[] { new Note { Id = 1, Message = "Reviewed" } }));
+
+            XElement upgraded = XDocument.Parse(Encoding.UTF8.GetString(saved)).Descendants(extension).Single().Parent!;
+            Assert.AreEqual("keep", upgraded.Element(extension)?.Value);
+            using MemoryStream input = new MemoryStream(saved);
+            Threat threat = ThreatModel.Load(input).AllThreatsDictionary[id];
+            Assert.AreEqual(threat.TypeId + threat.SourceGuid + threat.FlowGuid + threat.TargetGuid, upgraded.Parent!.Element(arrays + "Key")?.Value);
+            Assert.AreEqual($"{threat.SourceGuid}:{threat.FlowGuid}:{threat.TargetGuid}", upgraded.Element(knowledge + "InteractionKey")?.Value);
+        }
+
         /// <summary>A single rename changes only the corresponding name value in the retained document.</summary>
         [TestMethod]
         public void SaveTm7RenamePreservesUneditedXml()

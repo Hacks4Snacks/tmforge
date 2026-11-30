@@ -61,6 +61,14 @@ every step.
 Analysis reads typed and custom properties identically, so an exported or tool-authored `.tm7` is
 validated the same as one authored with custom attributes.
 
+MTMT indexes threats by the threat type plus the source, flow, and target GUIDs. This is not the
+displayed number or tmforge's stable register ID. When exporting tmforge threats, the native file
+uses MTMT's keys and keeps the original ID in the hidden `tmforge:registerId` threat property.
+For an older tmforge export that crashes in `DashboardViewModel.UpdateFilteredThreatList`, use the
+fixed writer with `tmforge convert original.tm7 --to tm7 --out repaired.tm7`. Check the repaired copy
+before replacing the original: conversion can refresh the embedded tmforge rule definitions from the
+current catalog. The identity repair itself does not require deleting or regenerating any threats.
+
 ### `tmforge-json` (canonical wire model)
 
 The shape Studio and the API speak: elements, flows, trust boundaries, names, and geometry, plus an
