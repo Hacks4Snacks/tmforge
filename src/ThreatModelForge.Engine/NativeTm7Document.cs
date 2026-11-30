@@ -1030,6 +1030,14 @@ namespace ThreatModelForge.Engine
                     ?? child.Elements().FirstOrDefault(element => element.Name.LocalName == "Guid" && element.Name.NamespaceName == "http://schemas.datacontract.org/2004/07/ThreatModeling.Model.Abstracts")
                     ?? (child.Name == XNamespace.Get("http://schemas.datacontract.org/2004/07/ThreatModeling.Model") + "Note"
                         ? child.Element(child.Name.Namespace + "Id") : null);
+                if (parent.Name == XNamespace.Get("http://schemas.datacontract.org/2004/07/ThreatModeling.Model") + "ThreatInstances")
+                {
+                    XNamespace arrays = child.Name.Namespace;
+                    XNamespace knowledge = "http://schemas.datacontract.org/2004/07/ThreatModeling.KnowledgeBase";
+                    key = child.Element(arrays + "Value")?.Element(knowledge + "Properties")?.Elements()
+                        .FirstOrDefault(property => property.Element(arrays + "Key")?.Value == Threat.RegisterIdProperty)?.Element(arrays + "Value") ?? key;
+                }
+
                 if (key != null)
                 {
                     identity += ":" + (Guid.TryParse(key.Value, out Guid guid) ? guid.ToString("D") : key.Value);
