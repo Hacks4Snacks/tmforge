@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { Finding, Threat } from './engineClient';
 import type { ThreatLifecycleState } from './types';
 
@@ -113,8 +113,20 @@ function severityClassForPriority(priority: string | undefined): string {
   }
 }
 
-/** The inline editor for a single threat's author-owned fields. */
-function ThreatEditor({ threat, onSave, onCancel }: { threat: Threat; onSave: (edit: ThreatEdit) => void; onCancel: () => void }) {
+export type ThreatDraftAction = () => string | undefined;
+type RegisterDraft = (apply: ThreatDraftAction | null) => void;
+
+function usePendingDraft(changed: boolean, apply: ThreatDraftAction, register: RegisterDraft) {
+  const latest = useRef(apply);
+  latest.current = apply;
+  useLayoutEffect(() => {
+    if (!changed) return;
+    register(() => latest.current());
+    return () => register(null);
+  }, [changed, register]);
+}
+
+function ThreatEditor({ threat, available, onSave, onCancel, register }: { threat: Threat; available: boolean; onSave: (edit: ThreatEdit) => void; onCancel: () => void; register: RegisterDraft }) {
   const [state, setState] = useState<ThreatLifecycleState>(threat.state);
   const [title, setTitle] = useState(threat.title ?? '');
   const [priority, setPriority] = useState(threat.priority ?? 'Medium');
@@ -123,7 +135,7 @@ function ThreatEditor({ threat, onSave, onCancel }: { threat: Threat; onSave: (e
   const [justification, setJustification] = useState(threat.justification ?? '');
   const [category, setCategory] = useState(threat.category ?? 'Spoofing');
 
-  function save() {
+  function changes() {
     const edit: ThreatEdit = { state };
     if (title !== (threat.title ?? '')) {
       edit.title = title;
@@ -143,14 +155,24 @@ function ThreatEditor({ threat, onSave, onCancel }: { threat: Threat; onSave: (e
     if (justification !== (threat.justification ?? '')) {
       edit.justification = justification;
     }
-    onSave(edit);
+    return edit;
   }
 
+  const changed = state !== threat.state || Object.keys(changes()).length > 1;
+  const issue = !available ? 'This threat is no longer in the register. Cancel this edit before continuing.'
+    : threat.manual && !title.trim() ? 'Enter a threat title or cancel the threat edit.' : undefined;
+  function save() {
+    if (issue) return issue;
+    onSave(changes());
+    return undefined;
+  }
+  usePendingDraft(changed, save, register);
+
   return (
-    <form className="threat-accept threat-edit" onSubmit={(event) => { event.preventDefault(); save(); }}>
+    <form className="threat-accept threat-edit" aria-label={`Edit ${threat.title}`} onSubmit={(event) => { event.preventDefault(); if (changed) save(); }}>
       <label className="inspector-field">
         <span>Title</span>
-        <input value={title} onChange={(event) => setTitle(event.target.value)} />
+        <input autoFocus required={threat.manual} value={title} onChange={(event) => setTitle(event.target.value)} />
       </label>
       {threat.manual ? null : (
         <p className="threat-edit-hint">
@@ -221,8 +243,9 @@ function ThreatEditor({ threat, onSave, onCancel }: { threat: Threat; onSave: (e
         </label>
       ) : null}
       <div className="threat-accept-buttons">
-        <button type="submit" className="btn btn-primary">
-          Save
+        {!available && <span role="alert">{issue}</span>}
+        <button type="submit" className="btn btn-primary" disabled={Boolean(issue) || !changed}>
+          Apply changes
         </button>
         <button type="button" className="btn" onClick={onCancel}>
           Cancel
@@ -233,19 +256,21 @@ function ThreatEditor({ threat, onSave, onCancel }: { threat: Threat; onSave: (e
 }
 
 /** The form for authoring a new manual threat. */
-function AddThreatForm({ scopeOptions, onAdd, onCancel }: { scopeOptions: ThreatScopeOption[]; onAdd: (draft: NewThreatDraft) => void; onCancel: () => void }) {
+function AddThreatForm({ scopeOptions, onAdd, onCancel, register }: { scopeOptions: ThreatScopeOption[]; onAdd: (draft: NewThreatDraft) => void; onCancel: () => void; register: RegisterDraft }) {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<string>('Spoofing');
   const [scopeId, setScopeId] = useState('');
   const [priority, setPriority] = useState('Medium');
   const [description, setDescription] = useState('');
   const [mitigation, setMitigation] = useState('');
+  const missingScope = Boolean(scopeId) && !scopeOptions.some(option => option.id === scopeId);
 
   function add() {
     const trimmed = title.trim();
     if (!trimmed) {
-      return;
+      return 'Enter a threat title or cancel the threat edit.';
     }
+    if (missingScope) return 'The selected scope no longer exists. Choose another scope or cancel the threat edit.';
     const draft: NewThreatDraft = { title: trimmed, category, scopeId, priority };
     if (description.trim()) {
       draft.description = description.trim();
@@ -254,7 +279,9 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel }: { scopeOptions: Threat
       draft.mitigation = mitigation.trim();
     }
     onAdd(draft);
+    return undefined;
   }
+  usePendingDraft(Boolean(title || description || mitigation || scopeId || category !== 'Spoofing' || priority !== 'Medium'), add, register);
 
   return (
     <form className="threat-accept threat-edit" onSubmit={(event) => { event.preventDefault(); add(); }}>
@@ -276,6 +303,7 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel }: { scopeOptions: Threat
         <span>Scope</span>
         <select value={scopeId} onChange={(event) => setScopeId(event.target.value)}>
           <option value="">Model-wide</option>
+          {missingScope && <option value={scopeId} disabled>Removed scope: {scopeId}</option>}
           {scopeOptions.map((option) => (
             <option key={option.id} value={option.id}>
               {option.label}
@@ -302,7 +330,7 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel }: { scopeOptions: Threat
         <textarea className="threat-accept-input" value={mitigation} onChange={(event) => setMitigation(event.target.value)} />
       </label>
       <div className="threat-accept-buttons">
-        <button type="submit" className="btn btn-primary" disabled={!title.trim()}>
+        <button type="submit" className="btn btn-primary" disabled={!title.trim() || missingScope}>
           Add threat
         </button>
         <button type="button" className="btn" onClick={onCancel}>
@@ -314,6 +342,7 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel }: { scopeOptions: Threat
 }
 
 export interface ThreatsPanelProps {
+  onPendingDraft?: RegisterDraft;
   /** The generated threat register for the current model (rule-derived + manual). */
   threats: Threat[];
   /** Non-threat hygiene findings (structural / naming rules), shown in a trailing section. */
@@ -348,9 +377,15 @@ export function ThreatsPanel({
   onAddThreat,
   onDeleteThreat,
   scopeOptions,
+  onPendingDraft,
 }: ThreatsPanelProps) {
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Threat | null>(null);
   const [adding, setAdding] = useState(false);
+  const [pending, setPending] = useState(false);
+  const register = useCallback<RegisterDraft>(apply => {
+    setPending(Boolean(apply));
+    onPendingDraft?.(apply);
+  }, [onPendingDraft]);
   const byCategory = new Map<string, Threat[]>();
   const categoryLabels = new Map<string, string>();
   const categoryStride = new Map<string, string>();
@@ -389,8 +424,9 @@ export function ThreatsPanel({
         <button
           type="button"
           className="threat-action"
+          disabled={pending}
           onClick={() => {
-            setEditingId(null);
+            setEditing(null);
             setAdding((value) => !value);
           }}
         >
@@ -399,6 +435,7 @@ export function ThreatsPanel({
       </div>
       {adding ? (
         <AddThreatForm
+          register={register}
           scopeOptions={scopeOptions}
           onAdd={(draft) => {
             onAddThreat(draft);
@@ -407,6 +444,8 @@ export function ThreatsPanel({
           onCancel={() => setAdding(false)}
         />
       ) : null}
+      {editing && <ThreatEditor key={editing.id} threat={editing} available={threats.some(threat => threat.id === editing.id)} register={register}
+        onSave={edit => { onEditThreat(editing, edit); setEditing(null); }} onCancel={() => setEditing(null)} />}
       {threats.length === 0 && findings.length === 0 && <p className="val-empty">No findings to display.</p>}
       {ordered.map((category) => {
         const items = byCategory.get(category) ?? [];
@@ -419,7 +458,7 @@ export function ThreatsPanel({
             {items.map((threat) => {
               const offPage = offPageLabel(threat.elementIds);
               const triaged = threat.state !== 'Open';
-              const isEditing = editingId === threat.id;
+              const isEditing = editing?.id === threat.id;
               const badge = STATE_BADGE[threat.state];
               // A manual threat carries no rule severity, so its badge shows the author's priority.
               const severityClass = threat.manual ? severityClassForPriority(threat.priority) : threat.severity;
@@ -489,32 +528,22 @@ export function ThreatsPanel({
                         <button
                           type="button"
                           className="threat-action"
+                          disabled={pending}
                           onClick={() => {
                             setAdding(false);
-                            setEditingId(threat.id);
+                            setEditing(threat);
                           }}
                         >
                           Edit
                         </button>
                       ) : null}
                       {threat.manual ? (
-                        <button type="button" className="threat-action" onClick={() => onDeleteThreat(threat)}>
+                        <button type="button" className="threat-action" disabled={pending} onClick={() => { if (isEditing) setEditing(null); onDeleteThreat(threat); }}>
                           Delete
                         </button>
                       ) : null}
                     </div>
                   </div>
-                  {isEditing ? (
-                    <ThreatEditor
-                      key={threat.id}
-                      threat={threat}
-                      onSave={(edit) => {
-                        onEditThreat(threat, edit);
-                        setEditingId(null);
-                      }}
-                      onCancel={() => setEditingId(null)}
-                    />
-                  ) : null}
                 </div>
               );
             })}

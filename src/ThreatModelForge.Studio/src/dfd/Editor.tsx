@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ReactFlow,
   Background,
@@ -31,14 +32,14 @@ import { Toolbar } from './Toolbar';
 import { Inspector } from './Inspector';
 import { AnalysisSettings } from './AnalysisSettings';
 import { FALLBACK_PACKS, FALLBACK_STENCILS } from './stencils';
-import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlineEngine, probeEngine, toBase64, type AnalysisReportFormat, type Finding, type FormatInfo, type IEngineClient, type PackInfo, type PreflightResult, type PropertyDescriptorInfo, type RuleBundle, type RuleInfo, type RulePackInfo, type StencilInfo, type Threat } from './engineClient';
-import { ThreatsPanel, type NewThreatDraft, type ThreatEdit, type ThreatScopeOption } from './ThreatsPanel';
+import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlineEngine, probeEngine, toBase64, type AnalysisReportFormat, type Finding, type FormatInfo, type IEngineClient, type PackInfo, type PreflightResult, type PropertyDescriptorInfo, type RuleBundle, type RuleInfo, type RulePackInfo, type RuleSource, type StencilInfo, type Threat } from './engineClient';
+import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatEdit, type ThreatScopeOption } from './ThreatsPanel';
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline } from './ModelOutline';
 import { buildOutline, type OutlineOrder } from './outline';
 import { DEFAULT_NODE_SIZE, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, rectOf, tidyGraph, tidyLabels } from './autosize';
-import { cloneGraph, type Clipboard } from './clipboard';
+import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
 import { useUndoRedo } from './useUndoRedo';
 import { FlowEdge } from './edges/FlowEdge';
 import { PageTabs } from './PageTabs';
@@ -433,6 +434,12 @@ export function applyCanvasEdgeChanges(changes: EdgeChange<DfdEdge>[], current: 
   return applyEdgeChangesToGraph(geometrySafe, current);
 }
 
+export function connectFlow(edges: DfdEdge[], connection: Connection, previous?: DfdEdge): DfdEdge[] {
+  if (previous) return reconnectEdge(previous, connection, edges, { shouldReplaceId: false });
+  return addEdge({ ...connection, id: crypto.randomUUID(), type: 'flow', label: 'data flow',
+    markerEnd: { type: MarkerType.ArrowClosed }, data: { properties: {} } }, edges);
+}
+
 /** True when two id lists hold the same ids in the same order. */
 export function sameIds(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((id, index) => id === b[index]);
@@ -531,6 +538,10 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [expectedPacks, setExpectedPacks] = useState<TmForgeExpectedRulePack[]>(() => initialWorkspace.analysis?.expectedPacks ?? []);
   const [ruleBundle, setRuleBundle] = useState<RuleBundle>({ rulePacks: [], diagnostics: [] });
   const [ruleCatalogToken, setRuleCatalogToken] = useState(0);
+  const ruleRequest = useRef(0);
+  const ruleWrites = useRef(Promise.resolve());
+  const acceptedRuleSources = useRef(new WeakMap<IEngineClient, RuleSource[]>());
+  useEffect(() => () => { ruleRequest.current++; }, [engine]);
   const [showRules, setShowRules] = useState(false);
   const [compactPanel, setCompactPanel] = useState<'canvas' | 'stencils' | 'inspector'>('canvas');
   const canvasTab = useRef<HTMLButtonElement>(null);
@@ -580,6 +591,18 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const analysisRequestRef = useRef(0);
   const [pendingAnalysis, setPendingAnalysis] = useState<number>();
   const [resultsExpanded, setResultsExpanded] = useState(true);
+  const threatDraft = useRef<ThreatDraftAction | null>(null);
+  const [hasThreatDraft, setHasThreatDraft] = useState(false);
+  const registerThreatDraft = useCallback((apply: ThreatDraftAction | null) => {
+    threatDraft.current = apply;
+    setHasThreatDraft(Boolean(apply));
+  }, []);
+  useEffect(() => {
+    if (!hasThreatDraft || host) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasThreatDraft, host]);
   const deletionPendingRef = useRef(false);
   useEffect(() => () => { analysisRequestRef.current++; }, []);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -600,7 +623,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [analysisBasis, setAnalysisBasis] = useState<typeof analysisInput>();
   const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== currentJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
   const [savedJson, setSavedJson] = useState(initialWorkspace.savedJson ?? currentJson);
-  const dirty = host?.dirty ?? (currentJson !== savedJson);
+  const dirty = hasThreatDraft || (host?.dirty ?? (currentJson !== savedJson));
   const liveDraft = useRef({ json: currentJson, dirty });
   liveDraft.current = { json: currentJson, dirty };
   const historyState = { pages, activePageId, threatTriage, threats, findings, analysisBasis, flagged: flaggedIdsRef.current, notes, metadata, disabledRulePacks, disabledRuleIds, expectedPacks, nativeSource,
@@ -1184,19 +1207,27 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [saveAs, writeToHandle, host, finishSave]);
 
   // Keep a ref so the global keydown handler always calls the latest saveModel without re-subscribing.
-  const saveModelRef = useRef(saveModel);
-  saveModelRef.current = saveModel;
+  const latestSave = useRef(saveModel);
+  latestSave.current = saveModel;
+  const applyThreatDraft = useCallback(() => {
+    const apply = threatDraft.current;
+    if (!apply) return true;
+    let issue: string | undefined;
+    flushSync(() => { issue = apply(); });
+    if (issue) {
+      setResultsExpanded(true);
+      toast(issue, 'error');
+    }
+    return !issue;
+  }, []);
+  const saveDocument = useCallback(() => { if (applyThreatDraft()) void latestSave.current(); }, [applyThreatDraft]);
 
   // ---- clipboard: copy / paste / duplicate the selected nodes and the flows between them ----
   const clipboardRef = useRef<Clipboard | null>(null);
 
   const copySelection = useCallback(() => {
-    const selectedNodes = nodes.filter((n) => n.selected);
-    const selectedEdges = edges.filter((e) => e.selected);
-    if (selectedNodes.length === 0 && selectedEdges.length === 0) {
-      return;
-    }
-    clipboardRef.current = { nodes: selectedNodes, edges: selectedEdges };
+    const selected = selectedSubgraph(nodes, edges);
+    if (selected.nodes.length || edges.some(edge => edge.selected)) clipboardRef.current = selected;
   }, [nodes, edges]);
 
   // Drops a freshly-cloned graph onto the canvas: existing elements are deselected and the clones
@@ -1222,9 +1253,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [placeClone]);
 
   const duplicateSelection = useCallback(() => {
-    const selectedNodes = nodes.filter((n) => n.selected);
-    const selectedEdges = edges.filter((e) => e.selected);
-    placeClone(cloneGraph(selectedNodes, selectedEdges, PASTE_OFFSET));
+    const selected = selectedSubgraph(nodes, edges);
+    placeClone(cloneGraph(selected.nodes, selected.edges, PASTE_OFFSET));
   }, [nodes, edges, placeClone]);
 
   // Latest clipboard actions for the global keydown handler, so it never re-subscribes on every edit.
@@ -1242,7 +1272,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       // Cmd/Ctrl+S saves — even while typing in a field — and never opens the browser's save dialog.
       if ((event.metaKey || event.ctrlKey) && (event.key === 's' || event.key === 'S')) {
         event.preventDefault();
-        saveModelRef.current();
+        saveDocument();
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -1286,23 +1316,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo]);
+  }, [undo, redo, saveDocument]);
 
   const onConnect = useCallback(
     (connection: Connection) => {
       takeSnapshot();
-      setEdges((eds) =>
-        addEdge(
-          {
-            ...connection,
-            type: 'flow',
-            markerEnd: { type: MarkerType.ArrowClosed },
-            label: 'data flow',
-            data: { properties: {} },
-          },
-          eds,
-        ),
-      );
+      setEdges((current) => connectFlow(current, connection));
     },
     [setEdges, takeSnapshot],
   );
@@ -1312,7 +1331,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const onReconnect = useCallback(
     (oldEdge: DfdEdge, newConnection: Connection) => {
       takeSnapshot();
-      setEdges((eds) => reconnectEdge(oldEdge, newConnection, eds));
+      setEdges((current) => connectFlow(current, newConnection, oldEdge));
     },
     [setEdges, takeSnapshot],
   );
@@ -1360,38 +1379,40 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   // Load a custom rule pack (.tmrules.json) into the engine. The pack content never becomes model
   // data; what the model records is the pack's identity and content fingerprint, so a later analysis
   // that runs without it (or with different content) reports the mismatch instead of looking clean.
-  const loadRuleFile = useCallback(
-    async (file: File) => {
+  const changeRuleFile = useCallback(
+    async (file?: File) => {
+      const request = ++ruleRequest.current;
+      const key = documentKey.current;
+      const review = reviewVersionRef.current;
+      const isCurrent = () => request === ruleRequest.current && key === documentKey.current
+        && review === reviewVersionRef.current && engine === latestAnalysisInput.current.engine;
       try {
-        const json = await file.text();
-        const bundle = await engine.setRules([{ name: file.name, json }]);
-        setRuleBundle(bundle);
-        setExpectedPacks(bundle.rulePacks.map((pack) => ({ id: pack.id, fingerprint: pack.fingerprint })));
-        setRuleCatalogToken((token) => token + 1);
-        if (bundle.rulePacks.length === 0) {
-          toast(bundle.diagnostics[0] ?? `No rule pack loaded from ${file.name}.`, 'error');
-        } else {
-          const rules = bundle.rulePacks.reduce((total, pack) => total + pack.ruleCount, 0);
-          toast(`Loaded ${bundle.rulePacks.length} rule pack(s), ${rules} rule(s).`, 'success');
-        }
+        const sources = file ? [{ name: file.name, json: await file.text() }] : [];
+        const write = ruleWrites.current.then(async () => {
+          if (!isCurrent()) return;
+          const bundle = await engine.setRules(sources);
+          if (!isCurrent() || bundle.diagnostics.length || (file && !bundle.rulePacks.length)) {
+            await engine.setRules(acceptedRuleSources.current.get(engine) ?? []);
+            if (isCurrent()) throw new Error(bundle.diagnostics.join('\n') || 'No rule pack loaded. The previous selection was retained.');
+            return;
+          }
+          acceptedRuleSources.current.set(engine, sources);
+          setRuleBundle(bundle);
+          setExpectedPacks(bundle.rulePacks.map(pack => ({ id: pack.id, fingerprint: pack.fingerprint })));
+          setRuleCatalogToken(token => token + 1);
+          if (file) {
+            const count = bundle.rulePacks.reduce((total, pack) => total + pack.ruleCount, 0);
+            toast(`Loaded ${bundle.rulePacks.length} rule pack(s), ${count} rule(s).`, 'success');
+          }
+        });
+        ruleWrites.current = write.catch(() => undefined);
+        await write;
       } catch (err) {
-        toast(err instanceof Error ? err.message : String(err), 'error');
+        if (isCurrent()) toast(err instanceof Error ? err.message : String(err), 'error');
       }
     },
     [engine],
   );
-
-  // Drop the custom packs and go back to the built-in rules, clearing the model's expectation too.
-  const clearRuleFile = useCallback(async () => {
-    try {
-      const bundle = await engine.setRules([]);
-      setRuleBundle(bundle);
-      setExpectedPacks([]);
-      setRuleCatalogToken((token) => token + 1);
-    } catch (err) {
-      toast(err instanceof Error ? err.message : String(err), 'error');
-    }
-  }, [engine]);
 
   // Remember the last few stencils the user placed, so the palette can surface them.
   const recordRecentStencil = useCallback((stencilId: string) => {
@@ -1518,7 +1539,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       if (ids.length === 0) {
         return;
       }
-      takeSnapshot();
       const targets = new Set(ids);
       setEdges((eds) =>
         eds.map((e) => {
@@ -1535,7 +1555,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         }),
       );
     },
-    [setEdges, takeSnapshot],
+    [setEdges],
   );
 
   const setNodeProperty = useCallback(
@@ -1543,7 +1563,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       if (ids.length === 0) {
         return;
       }
-      takeSnapshot();
       const targets = new Set(ids);
       setNodes((nds) =>
         nds.map((n) => {
@@ -1556,7 +1575,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         }),
       );
     },
-    [setNodes, takeSnapshot],
+    [setNodes],
   );
 
   const removeNodeProperty = useCallback(
@@ -1564,7 +1583,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       if (ids.length === 0) {
         return;
       }
-      takeSnapshot();
       const targets = new Set(ids);
       setNodes((nds) =>
         nds.map((n) => {
@@ -1577,7 +1595,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         }),
       );
     },
-    [setNodes, takeSnapshot],
+    [setNodes],
   );
 
   const deleteSelected = useCallback(async () => {
@@ -1774,7 +1792,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
 
   // The elements and flows a manual threat can be scoped to (reuses the canvas search index).
   const scopeOptions = useMemo<ThreatScopeOption[]>(
-    () => searchItems.map((item) => ({ id: item.id, label: `${item.name} · ${item.kind}` })),
+    () => searchItems.map((item) => ({ id: item.id, label: `${item.name} · ${item.kind} · ${item.pageName}` })),
     [searchItems],
   );
 
@@ -2173,7 +2191,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
 
   const requestReplacement = useCallback((action: WorkspaceReplacement) => {
     interruptEditorWork();
-    if (!host && liveDraft.current.dirty) {
+    if ((!host || threatDraft.current) && liveDraft.current.dirty) {
       replacementOpener.current = document.activeElement as HTMLElement | null;
       setReplacement({ action, key: documentKey.current, json: liveDraft.current.json, phase: 'confirm' });
     } else applyReplacement(action);
@@ -2225,6 +2243,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     const version = reviewVersionRef.current;
     try {
       if (host) {
+        if (!applyThreatDraft()) return;
         const file = await host.open();
         if (file) await openBytes(file.bytes, file.name, version);
         return;
@@ -2237,7 +2256,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     } catch (err) {
       if (!isAbortError(err)) toast(err instanceof Error ? err.message : 'Could not open that file.', 'error');
     }
-  }, [openBytes, host]);
+  }, [openBytes, host, applyThreatDraft]);
 
   // Preserve the author's arrangement and validate the cleanup before creating an undoable edit.
   const tidyActivePage = useCallback(async (mode: 'tidy' | 'labels' = 'tidy') => {
@@ -2307,7 +2326,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         exportFormats={formats.filter((f) => f.canWrite).map((f) => ({ id: f.id, displayName: f.displayName }))}
         onExport={exportAs}
         onImport={openFile}
-        onSave={() => void saveModel()}
+        onSave={saveDocument}
         onShare={host ? undefined : () => beginShare({ mode: 'create', json: currentJson, pageUrl: window.location.href })}
         onNotes={() => {
           setCompactPanel('inspector');
@@ -2404,7 +2423,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
               bgColor={theme === 'dark' ? '#0f1728' : '#f8fafc'}
             />
             <Controls />
-            <Panel position="top-left">
+            <Panel position="top-left" className="canvas-tools">
               <div className="outline-panel">
                 <CanvasSearch items={searchItems} onJump={jumpToSearchItem} />
                 <button
@@ -2436,8 +2455,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                   />
                 )}
               </div>
-            </Panel>
-            <Panel position="top-right">
                 <div className="val-panel">
                   <button
                     type="button"
@@ -2463,8 +2480,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                       expectedPacks={expectedPacks}
                       onTogglePack={toggleRulePack}
                       onToggleRule={toggleRule}
-                      onLoadRuleFile={(file) => void loadRuleFile(file)}
-                      onClearRuleFile={() => void clearRuleFile()}
+                      onLoadRuleFile={file => void changeRuleFile(file)}
+                      onClearRuleFile={() => void changeRuleFile()}
                     />
                   )}
                   {(analysisBasis || threats.length > 0 || findings.length > 0) && <>
@@ -2477,7 +2494,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                         {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing…'}
                       </button>
                     </div>}
-                    {resultsExpanded && <ThreatsPanel
+                    {(resultsExpanded || hasThreatDraft) && <div hidden={!resultsExpanded}><ThreatsPanel
+                      onPendingDraft={registerThreatDraft}
                       threats={threats}
                       findings={findings}
                       onSelect={jumpToElements}
@@ -2486,7 +2504,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                       onAddThreat={addThreat}
                       onDeleteThreat={deleteThreat}
                       scopeOptions={scopeOptions}
-                    />}
+                    /></div>}
                   </>}
                 </div>
             </Panel>
@@ -2584,8 +2602,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           <button autoFocus className="btn" onClick={() => setReplacement(null)}>Cancel</button>
           <button className="btn btn-danger" onClick={() => commitPending(replacement)}>Discard</button>
           <button className="btn btn-primary" onClick={async () => {
-            setReplacement({ ...replacement, phase: 'saving' });
-            const saved = await saveModel(true);
+            if (!applyThreatDraft()) { setReplacement(null); return; }
+            setReplacement({ ...replacement, json: liveDraft.current.json, phase: 'saving' });
+            const saved = await latestSave.current(true);
             setReplacement(current => current?.action === replacement.action && current.phase === 'saving'
               ? { ...current, phase: saved ? 'saved' : 'confirm' } : current);
           }}>Save</button>
@@ -2600,6 +2619,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         onClose={() => setShowMerge(false)}
         onResolved={(model) => {
           if (host) {
+            if (!applyThreatDraft()) return;
             setShowMerge(false);
             void host.create(model, suggestedModelName('merged', 'tmforge-json', formats)).catch(error => toast(String(error), 'error'));
             return;

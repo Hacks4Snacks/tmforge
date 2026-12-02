@@ -206,6 +206,44 @@ beforeEach(() => {
 });
 
 describe('Model notes in Studio', () => {
+  it.each(['duplicate', 'paste'])('copies only internal flows along with both selected endpoints via %s', async method => {
+    await mountEditor(chain());
+    selectNodes('a', 'b');
+    expect(flow!.getEdges().every(edge => !edge.selected)).toBe(true);
+    if (method === 'paste') fireEvent.keyDown(window, { key: 'c', ctrlKey: true });
+    fireEvent.keyDown(window, { key: method === 'paste' ? 'v' : 'd', ctrlKey: true });
+    expect(flow!.getNodes()).toHaveLength(5);
+    expect(flow!.getEdges()).toHaveLength(3);
+    const clones = flow!.getNodes().filter(node => node.selected);
+    expect(flow!.getEdges().at(-1)).toMatchObject({ label: 'a to b', source: clones[0].id, target: clones[1].id });
+    fireEvent.click(undoButton());
+    expect(flow!.getNodes()).toHaveLength(3);
+    expect(flow!.getEdges()).toHaveLength(2);
+  });
+
+  it('preserves Redo on focus and coalesces a text edit into one snapshot', async () => {
+    const model = chain();
+    model.elements[0].properties = { Owner: 'Ops' };
+    await mountEditor(model);
+    selectNodes('a');
+    const name = within(inspector()).getByLabelText('Name');
+    fireEvent.change(name, { target: { value: 'Temporary' } });
+    fireEvent.blur(name);
+    fireEvent.click(undoButton());
+    const redo = screen.getByRole('button', { name: 'Redo' });
+    fireEvent.focus(name);
+    fireEvent.blur(name);
+    expect(redo).toBeEnabled();
+    const owner = within(inspector()).getByRole('textbox', { name: 'Owner' });
+    fireEvent.focus(owner);
+    for (const value of ['Ops1', 'Ops12', 'Ops123']) fireEvent.change(owner, { target: { value } });
+    fireEvent.blur(owner);
+    expect(redo).toBeDisabled();
+    fireEvent.click(undoButton());
+    expect(owner).toHaveValue('Ops');
+    expect(undoButton()).toBeDisabled();
+  });
+
   it('restores, edits, adds and deletes notes with undo/redo without changing the diagram', async () => {
     const note = { id: 7, message: 'Original scope', date: '2026-09-30T12:00:00.1234567Z', addedBy: 'Reviewer' };
     await mountEditor({ ...chain(), notes: [note] } as TmForgeModel);
@@ -416,6 +454,69 @@ describe('Clear workspace', () => {
 });
 
 describe('Browser document replacement', () => {
+  it.each(['shortcut', 'replacement'])('saves the visible threat draft through the %s', async method => {
+    const { offlineEngine } = await import('./engineClient');
+    const decision = { id: 'manual:decision', manual: true, title: 'Review', category: 'Tampering', state: 'Accepted' as const, justification: 'Before', elementIds: ['a'] };
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      label: 'draft engine', preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+      runAnalysis: async () => ({ findings: [], threats: [{ ...decision, severity: 'warning', references: [], ruleId: '', interaction: 'Alpha' }], rulePacks: [], diagnostics: [] }),
+    });
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: async () => ({ name: 'decision.json', createWritable: async () => ({ write, close: vi.fn() }) }) });
+    await mountEditor({ ...chain() as TmForgeModel, threats: [decision] });
+    await screen.findByText('draft engine');
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByPlaceholderText('Why is this risk accepted?'), { target: { value: 'Reviewed rationale' } });
+    expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    const toggle = screen.getByRole('button', { name: 'Analysis results' });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(screen.getByPlaceholderText('Why is this risk accepted?')).toHaveValue('Reviewed rationale');
+    if (method === 'shortcut') fireEvent.keyDown(screen.getByPlaceholderText('Why is this risk accepted?'), { key: 's', ctrlKey: true });
+    else {
+      const pick = () => fireEvent.change(document.querySelector('.app input[hidden][type=file]')!, { target: { files: [new File([JSON.stringify(chain())], 'next.json')] } });
+      pick();
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Replace workspace?' })).getByText('Cancel'));
+      expect(screen.getByPlaceholderText('Why is this risk accepted?')).toHaveValue('Reviewed rationale');
+      pick();
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Replace workspace?' })).getByText('Save'));
+      await screen.findByTitle('Editing next.json');
+    }
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    expect((JSON.parse(await write.mock.calls[0][0].text()) as TmForgeModel).threats?.[0].justification).toBe('Reviewed rationale');
+  });
+
+  it.each(['file read', 'engine response'])('ignores a rule change from the previous document during %s', async phase => {
+    const { offlineEngine } = await import('./engineClient');
+    let release!: () => void;
+    const pause = new Promise<void>(resolve => { release = resolve; });
+    const started = vi.fn();
+    const setRules = vi.fn<IEngineClient['setRules']>(async sources => {
+      if (sources.length && phase === 'engine response') { started(); await pause; }
+      return { rulePacks: sources.map(() => ({ id: 'foreign', name: 'Foreign', dialect: 'flat', fingerprint: 'hash', ruleCount: 1 })), diagnostics: [] };
+    });
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      setRules, getRulePacks: async () => [{ id: 'local', name: 'Local', count: 1 }],
+      preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+    });
+    await mountEditor(chain());
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    await screen.findByText('Load rule pack…');
+    const file = Object.assign(new File(['{}'], 'first.tmrules.json'), { text: async () => {
+      if (phase === 'file read') { started(); await pause; } return '{}';
+    } });
+    fireEvent.change(document.querySelector('.val-custom-rules input')!, { target: { files: [file] } });
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    fireEvent.change(document.querySelector('.app input[hidden][type=file]')!, { target: { files: [new File([JSON.stringify(chain())], 'next.json')] } });
+    await screen.findByTitle('Editing next.json');
+    await act(async () => release());
+    if (phase === 'file read') expect(setRules).not.toHaveBeenCalled();
+    else expect(setRules).toHaveBeenLastCalledWith([]);
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
+    expect(screen.queryByText('Foreign')).not.toBeInTheDocument();
+  });
+
   afterEach(() => {
     Reflect.deleteProperty(window, 'showOpenFilePicker');
     Reflect.deleteProperty(window, 'showSaveFilePicker');
@@ -525,6 +626,24 @@ describe('Hosted Studio documents', () => {
       undo: vi.fn(), redo: vi.fn(), chooseTheme: vi.fn(),
     };
   }
+
+  it('publishes the visible threat draft before requesting host Save', async () => {
+    const { Editor } = await import('./Editor');
+    const host = await makeHost();
+    const decision = { id: 'manual:decision', manual: true, category: 'Tampering', state: 'Accepted' as const, title: 'Review', justification: 'Before', elementIds: ['a'] };
+    host.model.threats = [decision];
+    host.engine.runAnalysis = async () => ({ threats: [{ ...decision, ruleId: '', severity: 'warning', references: [], interaction: 'Alpha' }], findings: [], rulePacks: [], diagnostics: [] });
+    let published = host.model;
+    host.onChange = (_previous, next) => { published = next; };
+    const saved: (string | undefined)[] = [];
+    host.save = async () => { saved.push(published.threats?.[0].justification); };
+    render(<ReactFlowProvider><Editor host={host} /></ReactFlowProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByPlaceholderText('Why is this risk accepted?'), { target: { value: 'Host evidence' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saved).toEqual(['Host evidence']));
+  });
 
   it('publishes model notes and accepts host undo without echoing a second edit', async () => {
     const { Editor } = await import('./Editor');
@@ -777,6 +896,25 @@ describe('Analysis result freshness', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Re-run analysis' }));
     await waitFor(() => expect(screen.queryByText('Results out of date')).not.toBeInTheDocument());
     expect(screen.getByText('No findings to display.')).toBeInTheDocument();
+  });
+
+  it('does not save over an incomplete manual threat draft', async () => {
+    const run = await setup();
+    run.mockResolvedValue(result());
+    const picker = vi.fn();
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+      fireEvent.click(await screen.findByRole('button', { name: '+ Add threat' }));
+      fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Incomplete review' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await screen.findByText('Enter a threat title or cancel the threat edit.');
+      expect(picker).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('Description')).toHaveValue('Incomplete review');
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(document.querySelector('.save-status')).toHaveClass('clean');
+    } finally { Reflect.deleteProperty(window, 'showSaveFilePicker'); }
   });
 
   it('keeps the most recent run when undoing an edit that predates that run', async () => {

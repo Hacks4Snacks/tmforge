@@ -60,6 +60,7 @@ contains the other actions. Use **Stencils** or **Inspector** to open a panel be
 | --- | --- |
 | Rename a node or flow | Double-click it and type. |
 | Select several objects | Hold `Cmd` (`Ctrl` on Windows/Linux) and click, or drag a selection box with `Shift`. |
+| Copy or duplicate a selection | `Cmd/Ctrl+C` then `Cmd/Ctrl+V`, or `Cmd/Ctrl+D`. Connections between selected nodes are copied with new identities; connections to unselected nodes are not. |
 | Delete the selection | `Delete` or `Backspace`. Deleting an element takes its incident flows and scoped threats/decisions with it, as one undo step. |
 | Resize a trust boundary | Drag its handles (it's a resizable region). |
 | Tidy the diagram | Click **Tidy** to clean up the existing arrangement: fit text, separate overlaps, route flows and deconflict labels. The adjacent **Tidy options** menu offers offline **Labels only** with fixed rectangles. |
@@ -122,8 +123,9 @@ order: trust boundaries sit where they were placed rather than in sequence, and 
 flow follows which means tracing lines by eye. Two controls at the top-left of the canvas turn the
 same model into something you can read in order.
 
-**Find element** searches every element and flow across all pages by name or kind. Picking a result
-switches to its page, selects it, and frames it in view.
+**Find element** matches words from the object name, kind, and page name together. For example,
+`Gateway Region 13` can distinguish two identically named processes. Use the arrow keys and Enter
+to select a match, or page through groups of twelve. Selecting a result frames it on its page.
 
 **Outline** lists the page itself:
 
@@ -156,9 +158,10 @@ control for every property the engine declares for that primitive, so every prop
 rule can read is reachable, and you can clear any finding without leaving the canvas. A data flow,
 for example, exposes **Protocol**, **Port**, **Channel**, **DataType**, **Algorithm**, **Identity**,
 and more; a process exposes **AuthenticationScheme**, **Isolation**, **SanitizesInput**, and so on.
-Enum and boolean properties render as dropdowns of canonical values (so the value always matches what
-the rules expect); free-form properties render as text fields. You can also add arbitrary custom
-properties below the typed ones.
+Enum and boolean properties offer canonical values. An imported noncatalog value is shown as
+**(unrecognized)** and retained until you replace or clear it. The custom-property row cannot override
+a typed field. Focusing a field leaves Redo intact; in browser Studio, typing in one field until blur
+creates one Undo step, including for a bulk selection.
 
 Every control-like dropdown offers **Unknown** as its first value, and it is the default. Pick it when
 nobody has established the answer yet — it is different from `No`/`None`, which state that you checked
@@ -263,8 +266,8 @@ fallback is not a full security analysis. Supply a working API or WASM engine to
 Open **Analysis Rules** and choose **Load rule pack…** to analyze against your own declarative pack
 (`*.tmrules.json`) alongside the built-in rules. The in-browser engine loads the pack locally — the
 file is never uploaded — and the panel then lists each pack that loaded with its id, version, rule
-count, and content fingerprint, plus any diagnostic the loader raised. A pack that fails to parse
-says so instead of quietly leaving you on the built-in rules.
+count, and content fingerprint. A rejected replacement leaves the previous pack and its model pin
+intact. A load started in one document cannot attach its pack to a document opened while it runs.
 
 Loading a pack also **pins it in the model**: the saved `.tmforge.json` records the pack id and
 fingerprint, and native Studio saves retain that selection in the Studio XML extension. If Studio
@@ -279,7 +282,7 @@ configuration, so the loader reports that rather than pretending a local pack to
 ## Authoring & editing threats
 
 **Analyze** also returns the model's **STRIDE threat register** — the threat-bearing findings framed as
-threats, grouped by category. Each threat is **editable inline**: click **Edit** to set its
+threats, grouped by category. Click **Edit** in the register to set a threat's
 
 - **title** — your wording in place of the rule's; clear it to restore the rule's;
 - **state** — Open, Needs investigation, Mitigated, or Accepted (accepting reveals a justification field);
@@ -305,8 +308,14 @@ or author survives an export and opens in the Microsoft Threat Modeling Tool. Th
 regenerated from the rules on demand — only your author-owned overlay (edits and manual threats) is
 stored on the wire.
 
+An edited threat marks the Studio workspace unsaved. **Apply changes** updates the model without
+writing the file; **Cancel** drops the form edits. Collapsing results keeps the draft. Studio's
+document **Save** (`Cmd/Ctrl+S`) applies a valid draft before writing; replacing a dirty browser
+workspace offers **Save**, **Discard**, and **Cancel**. A new manual threat must have a title.
+
 > **Editing a rule threat relies on stable element ids.** A rule threat's edit is keyed by the id of the
-> element it targets. Studio nodes keep stable ids, so edits persist across re-analysis; if you delete
+> element it targets. Studio nodes and flows keep stable ids, including when a flow is re-pinned to a
+> different port. Consequently a port-only edit preserves the scope of a recorded decision. If you delete
 > and recreate the underlying element (giving it a new id), its rule threat is a fresh threat.
 > Explicit deletion also removes manual threats scoped to the deleted objects; model-wide and
 > unrelated manual threats remain. Undo restores the deleted decisions within the available history.

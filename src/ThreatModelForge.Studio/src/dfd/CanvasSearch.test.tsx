@@ -17,6 +17,24 @@ function setup(onJump: (item: SearchItem) => void = vi.fn()) {
 }
 
 describe('CanvasSearch', () => {
+  it('finds page-qualified names and reaches matches beyond the first twelve by keyboard or paging', () => {
+    const items = Array.from({ length: 14 }, (_, index) => ({ ...ITEMS[0], id: `obj${index}`, pageId: `page${index}`, pageName: `Region ${index + 1}` }));
+    const jump = vi.fn();
+    render(<CanvasSearch items={items} onJump={jump} />);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'gateway' } });
+    expect(screen.getAllByRole('option')).toHaveLength(12);
+    fireEvent.click(screen.getByRole('button', { name: 'Next matches' }));
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(jump).toHaveBeenLastCalledWith(items[13]);
+    fireEvent.change(input, { target: { value: 'region 13 gateway' } });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(jump).toHaveBeenLastCalledWith(items[12]);
+  });
+
   it('shows no results dropdown until the user types', () => {
     setup();
     expect(screen.queryByRole('listbox')).toBeNull();

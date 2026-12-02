@@ -66,6 +66,24 @@ test('bundled worker supports Studio catalogs, analysis and native export', asyn
   } finally { worker.dispose(); }
 });
 
+test('rejected rule replacements preserve the active WASM pack and its fingerprint', async () => {
+  const worker = new EngineWorker(runtime, 30000, sourceWorker);
+  try {
+    const source = { name: 'policy.json', json: await readFile(resolve(__dirname, '../../../../examples/corporate-policy.tmrules.json'), 'utf8') };
+    const original = JSON.parse(await worker.invoke('SetRules', [JSON.stringify([source])]));
+    assert.equal(original.rulePacks[0].id, 'example-corporate');
+    assert.ok(original.rulePacks[0].fingerprint);
+    const malformed = { name: 'malformed.json', json: '{' };
+    for (const candidate of [[malformed], [source, malformed]]) {
+      await assert.rejects(worker.invoke('SetRules', [JSON.stringify(candidate)]), /malformed\.json/);
+      assert.deepEqual(JSON.parse(await worker.invoke('RuleBundle')), original);
+      assert.match(await worker.invoke('Rules'), /CORP-1/);
+    }
+    assert.deepEqual(JSON.parse(await worker.invoke('SetRules', [''])).rulePacks, []);
+    assert.doesNotMatch(await worker.invoke('Rules'), /CORP-1/);
+  } finally { worker.dispose(); }
+});
+
 test('bundled WASM saves, reports and clears model notes without changing analysis', async () => {
   const worker = new EngineWorker(runtime, 30000, sourceWorker);
   try {

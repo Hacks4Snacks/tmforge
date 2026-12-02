@@ -9,6 +9,7 @@ import {
   isAbortError,
   modelNameForManifest,
   buildAnalysis,
+  connectFlow,
   applyCanvasEdgeChanges,
   applyFlags,
   highlightForFocus,
@@ -34,6 +35,15 @@ beforeEach(() => {
 });
 
 describe('Threat scope deletion', () => {
+  it('gives new flows a UUID and retains it across port and endpoint edits', () => {
+    const connection = { source: 'source', target: 'target', sourceHandle: 'r', targetHandle: 'l' };
+    const [edge] = connectFlow([], connection);
+    expect(edge.id).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
+    const [repinned] = connectFlow([edge], { ...connection, targetHandle: 'b' }, edge);
+    expect(repinned).toMatchObject({ id: edge.id, targetHandle: 'b', label: edge.label });
+    expect(connectFlow([repinned], { ...connection, target: 'other' }, repinned)[0]).toMatchObject({ id: edge.id, target: 'other' });
+  });
+
   it('matches sparse generated identities and explicit scopes without deleting model-wide decisions', async () => {
     const objectId = '11111111-2222-4333-8444-555555555555';
     const flowId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';

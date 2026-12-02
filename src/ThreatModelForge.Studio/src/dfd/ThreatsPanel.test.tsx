@@ -81,7 +81,7 @@ describe('ThreatsPanel', () => {
     expect(screen.getByText(/1 triaged/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Decision retained.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
     expect(onEditThreat).toHaveBeenCalledWith(accepted, { state: 'Accepted', description: 'Decision retained.' });
   });
 
@@ -133,7 +133,7 @@ describe('ThreatsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Category')).toHaveValue('Linkability');
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Reviewed description' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(imported, { state: 'Open', description: 'Reviewed description' });
   });
@@ -194,7 +194,7 @@ describe('ThreatsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'Accepted' } });
     fireEvent.change(screen.getByLabelText('Justification'), { target: { value: 'Compensating control X is in place.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(
       THREATS[0],
@@ -208,7 +208,7 @@ describe('ThreatsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'High' } });
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Exploitable from the internet.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(THREATS[0], {
       state: 'Open',
@@ -222,7 +222,7 @@ describe('ThreatsPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Spoofed client identity' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(THREATS[0], {
       state: 'Open',
@@ -246,7 +246,7 @@ describe('ThreatsPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Category')).toBeEnabled();
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Tampering' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(manual, expect.objectContaining({ category: 'Tampering' }));
   });
@@ -257,7 +257,7 @@ describe('ThreatsPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }));
 
     expect(onEditThreat).toHaveBeenCalledWith(retitled, { state: 'Open', title: '' });
   });
