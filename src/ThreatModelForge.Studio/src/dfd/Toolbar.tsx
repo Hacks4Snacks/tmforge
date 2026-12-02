@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { UndoIcon, RedoIcon, ShareIcon } from './icons';
 
 interface ExportFormat {
@@ -35,6 +35,7 @@ function ToolbarMenu({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) {
@@ -45,22 +46,31 @@ function ToolbarMenu({
         setOpen(false);
       }
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false);
-      }
-    };
     document.addEventListener('mousedown', onPointer);
-    document.addEventListener('keydown', onKey);
+    ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
     return () => {
       document.removeEventListener('mousedown', onPointer);
-      document.removeEventListener('keydown', onKey);
     };
   }, [open]);
 
   return (
-    <div className="menu" ref={ref}>
+    <div className="menu" ref={ref}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && open) {
+          event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus();
+        } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+          event.preventDefault();
+          if (!open) { setOpen(true); return; }
+          const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+          const index = items.indexOf(document.activeElement as HTMLButtonElement);
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+            : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+          items[next]?.focus();
+        }
+      }}>
       <button
+        ref={trigger}
         className="btn"
         disabled={disabled || options.length === 0}
         aria-haspopup="menu"
@@ -80,6 +90,7 @@ function ToolbarMenu({
               role="menuitem"
               className="menu-item"
               onClick={() => {
+                if (ref.current?.contains(document.activeElement)) trigger.current?.focus();
                 onSelect(option.id);
                 setOpen(false);
               }}
@@ -154,19 +165,52 @@ interface ToolbarProps {
 }
 
 export function Toolbar(props: ToolbarProps) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreId = useId();
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const secondary = useRef<HTMLDivElement>(null);
+  const runCommand = (command?: () => void) => {
+    if (moreOpen) { setMoreOpen(false); moreTrigger.current?.focus(); }
+    command?.();
+  };
+  useEffect(() => {
+    if (!moreOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!secondary.current?.contains(event.target as Node) && !moreTrigger.current?.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const media = window.matchMedia?.('(max-width: 880px)');
+    const resized = () => { if (!media?.matches) setMoreOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    media?.addEventListener('change', resized);
+    return () => { document.removeEventListener('pointerdown', outside); media?.removeEventListener('change', resized); };
+  }, [moreOpen]);
   return (
-    <header className="toolbar">
+    <header className="toolbar" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setMoreOpen(false);
+    }} onKeyDown={event => {
+      if (moreOpen && event.key === 'Escape') { event.preventDefault(); setMoreOpen(false); moreTrigger.current?.focus(); }
+    }}>
       <span className="toolbar-brand">
         Threat Model Forge <small>· Studio</small>
       </span>
 
       <span className="toolbar-div" />
 
+      <div className="toolbar-group toolbar-primary">
+        <button className="btn" onClick={props.onImport}>Open File</button>
+        <button className="btn" onClick={props.onSave}
+          title={props.fileName ? `Save to ${props.fileName} (⌘S)` : 'Save to a file (⌘S)'}>Save</button>
+        <button className="btn btn-primary" onClick={props.onAnalyze}
+          title="Analyze the model: generate the categorized threat register and check model hygiene">Analyze</button>
+      </div>
+      <button ref={moreTrigger} type="button" className="btn btn-icon toolbar-more" aria-label="More commands" title="More commands"
+        aria-expanded={moreOpen} aria-controls={moreId} onClick={() => setMoreOpen(!moreOpen)}>⋯</button>
+      <div ref={secondary} id={moreId} className="toolbar-secondary" data-open={moreOpen} role="group" aria-label="More Studio commands">
       <div className="toolbar-group">
-        <button className="btn btn-icon" onClick={props.onUndo} disabled={!props.canUndo} aria-label="Undo" title="Undo (⌘Z)">
+        <button className="btn btn-icon" onClick={() => runCommand(props.onUndo)} disabled={!props.canUndo} aria-label="Undo" title="Undo (⌘Z)">
           <UndoIcon />
         </button>
-        <button className="btn btn-icon" onClick={props.onRedo} disabled={!props.canRedo} aria-label="Redo" title="Redo (⇧⌘Z)">
+        <button className="btn btn-icon" onClick={() => runCommand(props.onRedo)} disabled={!props.canRedo} aria-label="Redo" title="Redo (⇧⌘Z)">
           <RedoIcon />
         </button>
       </div>
@@ -174,28 +218,17 @@ export function Toolbar(props: ToolbarProps) {
       <span className="toolbar-div" />
 
       <div className="toolbar-group">
-
-        <button className="btn" onClick={props.onImport}>
-          Open File
-        </button>
-        <button
-          className="btn"
-          onClick={props.onSave}
-          title={props.fileName ? `Save to ${props.fileName} (⌘S)` : 'Save to a file (⌘S)'}
-        >
-          Save
-        </button>
-        <ExportMenu formats={props.exportFormats} onExport={props.onExport} />
-        {props.onShare && <button className="btn btn-icon" onClick={props.onShare} aria-label="Share model" title="Share model as a URL">
+        <ExportMenu formats={props.exportFormats} onExport={format => runCommand(() => props.onExport(format))} />
+        {props.onShare && <button className="btn btn-icon" onClick={() => runCommand(props.onShare)} aria-label="Share model" title="Share model as a URL">
           <ShareIcon />
         </button>}
-        <button className="btn" onClick={props.onCompare} disabled={!props.engineOnline}
+        <button className="btn" onClick={() => runCommand(props.onCompare)} disabled={!props.engineOnline}
           title={props.engineOnline ? 'Review model changes without editing the canvas' : 'Comparison requires the engine'}>
           Compare
         </button>
         <button
           className="btn"
-          onClick={props.onMerge}
+          onClick={() => runCommand(props.onMerge)}
           title="Three-way merge two edited .tm7 files against their common ancestor"
         >
           Merge
@@ -204,60 +237,32 @@ export function Toolbar(props: ToolbarProps) {
 
       <span className="toolbar-div" />
 
-      <button
-        className="btn btn-primary"
-        onClick={props.onAnalyze}
-        title="Analyze the model: generate the categorized threat register and check model hygiene"
-      >
-        Analyze
-      </button>
       <ToolbarMenu
         label="Report"
         title="Download a threat model report, the diagram, or the analysis findings"
         options={REPORT_OPTIONS}
-        onSelect={props.onReport}
+        onSelect={format => runCommand(() => props.onReport(format))}
       />
-      {props.onNotes && <button className="btn" onClick={props.onNotes} title="Model notes">Notes</button>}
-
-      <span className="toolbar-spacer" />
-
-      {props.fileName ? (
-        <span className="file-chip" title={`Editing ${props.fileName}`}>
-          {props.fileName}
-        </span>
-      ) : null}
-      <span
-        className={`save-status ${props.dirty ? 'dirty' : 'clean'}`}
-        title={props.dirty ? 'You have unsaved changes' : 'All changes saved'}
-      >
-        {props.dirty ? '● Unsaved' : '✓ Saved'}
-      </span>
-      <span
-        className={`engine-pill ${props.engineOnline ? 'online' : 'offline'}`}
-        title={props.demo ? 'Runs entirely in your browser — no server. Your model never leaves this page.' : props.engineLabel}
-      >
-        <span className="engine-dot" />
-        {props.engineLabel}
-      </span>
+      {props.onNotes && <button className="btn" onClick={() => runCommand(props.onNotes)} title="Model notes">Notes</button>}
 
       <span className="toolbar-div" />
 
       <div className="toolbar-group">
         <button
           className="btn btn-icon"
-          onClick={props.onToggleTheme}
+          onClick={() => runCommand(props.onToggleTheme)}
           aria-label="Toggle dark mode"
           title={props.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
         >
           {props.theme === 'dark' ? '☀' : '☾'}
         </button>
-        <button className="btn" onClick={props.onFit}>
+        <button className="btn" onClick={() => runCommand(props.onFit)}>
           Fit
         </button>
         <button
           className="btn"
           disabled={props.tidying || !props.engineOnline}
-          onClick={() => props.onTidy('tidy')}
+          onClick={() => runCommand(() => props.onTidy('tidy'))}
           title={props.engineOnline ? 'Tidy the existing layout, preserving its arrangement and trust boundaries' : 'Tidy requires the engine; Labels only is available in Tidy options'}
         >
           {props.tidying ? 'Tidying…' : 'Tidy'}
@@ -270,11 +275,23 @@ export function Toolbar(props: ToolbarProps) {
           options={[
             { id: 'labels', label: 'Labels only' },
           ]}
-          onSelect={() => props.onTidy('labels')}
+          onSelect={() => runCommand(() => props.onTidy('labels'))}
         />
-        <button className="btn" onClick={props.onClear}>
+        <button className="btn" onClick={() => runCommand(props.onClear)}>
           Clear
         </button>
+      </div>
+      </div>
+      <span className="toolbar-spacer" />
+      <span className={`save-status ${props.dirty ? 'dirty' : 'clean'}`} title={props.dirty ? 'You have unsaved changes' : 'All changes saved'}>
+        {props.dirty ? '● Unsaved' : '✓ Saved'}
+      </span>
+      <div className="toolbar-identity">
+        {props.fileName && <span className="file-chip" title={`Editing ${props.fileName}`}>{props.fileName}</span>}
+        <span className={`engine-pill ${props.engineOnline ? 'online' : 'offline'}`}
+          title={props.demo ? 'Runs entirely in your browser — no server. Your model never leaves this page.' : props.engineLabel}>
+          <span className="engine-dot" />{props.engineLabel}
+        </span>
       </div>
     </header>
   );

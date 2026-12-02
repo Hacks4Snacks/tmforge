@@ -32,8 +32,10 @@ Studio gives you a DFD canvas with a stencil palette, an inspector, and engine-b
 
 ### Stencils
 
-Drag a stencil from the searchable, multi-pack palette onto the canvas. Stencils specialize these
-four DFD primitives:
+Drag a stencil to a specific position, or click or tap its placement button to insert it on the active page.
+You can also search the palette and press `Enter` to place the first match. Direct placement selects the
+new object's name for editing; one Undo removes the placement and its initial name. The star only changes
+favorites. Stencils specialize these four DFD primitives:
 
 | Stencil | Represents |
 | --- | --- |
@@ -50,11 +52,15 @@ connection, not the geometry.
 
 ### Editing
 
+On narrow screens, **Open File**, **Save**, and **Analyze** stay in the toolbar. **More commands**
+contains the other actions. Use **Stencils** or **Inspector** to open a panel below the diagram;
+**Canvas** closes the panel without losing the selection.
+
 | Action | How |
 | --- | --- |
 | Rename a node or flow | Double-click it and type. |
 | Select several objects | Hold `Cmd` (`Ctrl` on Windows/Linux) and click, or drag a selection box with `Shift`. |
-| Delete the selection | `Delete` key. Deleting an element takes its incident flows and scoped threats/decisions with it, as one undo step. |
+| Delete the selection | `Delete` or `Backspace`. Deleting an element takes its incident flows and scoped threats/decisions with it, as one undo step. |
 | Resize a trust boundary | Drag its handles (it's a resizable region). |
 | Tidy the diagram | Click **Tidy** to clean up the existing arrangement: fit text, separate overlaps, route flows and deconflict labels. The adjacent **Tidy options** menu offers offline **Labels only** with fixed rectangles. |
 | Pan / zoom | Drag the canvas / scroll; use the minimap and **fit** control to navigate. |
@@ -101,7 +107,9 @@ A model can hold several diagrams. The **page tab strip** below the canvas lets 
 Each page is an independent canvas. In the browser, undo records up to 50 edit snapshots for the
 current session; switching or adding pages or loading a model resets that history. Deletion snapshots
 include removed objects and their decisions, including page deletion. Recovery storage retains the
-workspace and active page when available, not the undo stack. Save to a file for durable storage.
+workspace and active page when available, not the general undo stack. One exception is **Clear**:
+the pre-Clear workspace remains recoverable with one Undo after reloading the still-empty workspace.
+Recovering an unsaved draft does not mark it saved to a file.
 The VS Code extension uses VS Code's document undo/redo instead of this browser stack.
 
 Open File reads multi-page `.tm7`, `.drawio`, and Visio models through the active engine and shows
@@ -241,7 +249,9 @@ the model to the configured API; WASM mode processes it locally. Findings come b
 and are **overlaid on the offending nodes and edges**, so you can see exactly what to fix. In a
 multi-page model, tabs that carry findings are badged. Click a threat or finding to narrow the overlay
 to only the objects it impacts and jump to their page. Open the inspector, set the missing property
-(e.g. a flow's protocol), and re-analyze.
+(e.g. a flow's protocol), and re-analyze. Clicking blank canvas clears the highlights, not the results.
+After an edit the previous results remain visible as **Results out of date** until a successful rerun.
+A completed analysis with zero findings still opens the register and offers **Add threat**.
 
 On startup Studio first probes HTTP, then tries a staged in-browser WASM engine. A static demo build
 skips the HTTP probe. If neither is available, offline authoring remains usable, but the offline
@@ -327,6 +337,11 @@ Browsers without the File System Access API download a copy instead of silently 
 After workspace recovery, the original filename and format are retained, but Save asks you to select
 a destination again because the writable handle is not persisted. Read-only formats such as Mermaid
 and DOT still save as new canonical JSON files.
+
+If the current browser workspace has unsaved edits, opening a validated file, loading a merge, or
+clearing it offers **Save**, **Discard**, and **Cancel**. Canceling a picker or failing to write keeps
+the draft. In a download-only browser, verify the downloaded copy before choosing **Discard**.
+**Clear** starts a blank model without the previous model's disabled rules, packs, or pack pins.
 
 Studio edits a canonical **`tmforge-json`** canvas projection. When the browser opens a `.tm7`, it
 also retains the original native document separately:
@@ -516,9 +531,10 @@ original isn't at hand), it falls back to a two-way merge: elements unique to ei
 and every element both versions changed differently is listed as a conflict for you to resolve; the
 modal shows a notice to that effect.
 
-Pick **Ours** or **Theirs** for each conflict (the default keeps yours), then **Load into editor** to
-drop the resolved model onto the canvas, or **Download .tm7** to save it (the downloaded `.tm7` embeds
-the knowledge base, so it opens in the Microsoft Threat Modeling Tool). Structural conflicts (an
+Pick **Ours** or **Theirs** for each property conflict (the default keeps yours). Replacing an input
+invalidates the result until you run the merge again. **Load into editor** opens the resolved pages as
+an unsaved `merged.tmforge.json` draft. **Download .tm7** instead writes native XML with an embedded
+knowledge base for the Microsoft Threat Modeling Tool. Structural conflicts (an
 element deleted on one side and edited on the other, or a data flow left dangling) keep your version
 and are flagged for you to fix after loading.
 

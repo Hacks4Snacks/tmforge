@@ -62,6 +62,17 @@ describe('Editor — workspace persistence and legacy migration', () => {
     expect(loadStoredWorkspace()).toBeNull();
   });
 
+  it('does not infer a file save from an old unbound v2 recovery entry', () => {
+    const empty = modelFromPages([]);
+    const model = modelFromPages([{ id: 'one', name: 'Page 1', nodes: [processNode], edges: [] }]);
+    for (const recovered of [empty, model]) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, model: recovered }));
+      expect(loadStoredWorkspace()?.savedJson).toBe(JSON.stringify(empty));
+    }
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, model, savedJson: JSON.stringify(model) }));
+    expect(loadStoredWorkspace()?.savedJson).toBe(JSON.stringify(model));
+  });
+
   it('restores a stored multi-page workspace, preserving page ids, names, and the active page', () => {
     const pageA: PageGraph = { id: 'pa', name: 'Context', nodes: [processNode], edges: [] };
     const pageB: PageGraph = { id: 'pb', name: 'Payments', nodes: [externalNode], edges: [] };

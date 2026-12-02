@@ -35,6 +35,25 @@ function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineO
 }
 
 describe('report menu', () => {
+  it('runs a secondary report command and returns focus to the compact disclosure', () => {
+    const report = vi.fn();
+    renderToolbar(report);
+    const more = screen.getByRole('button', { name: 'More commands' });
+    fireEvent.click(more);
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /report/i }));
+    fireEvent.keyDown(document.activeElement!, { key: 'End' });
+    const json = screen.getByRole('menuitem', { name: /findings \(JSON\)/i });
+    expect(json).toHaveFocus();
+    let focusAtDispatch: Element | null = null;
+    json.addEventListener('click', () => { focusAtDispatch = document.activeElement; }, { once: true });
+    fireEvent.click(json);
+    expect(focusAtDispatch).toBe(json);
+    expect(report).toHaveBeenCalledWith('findings-json');
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(more).toHaveFocus();
+  });
+
   it('offers the threat model report, the diagram, and every findings artifact', () => {
     expect(REPORT_OPTIONS.map((option) => option.id)).toEqual([
       'html',

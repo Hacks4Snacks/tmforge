@@ -21,7 +21,7 @@ export function useUndoRedo<DocumentState = undefined>(
   edges: DfdEdge[],
   setNodes: Dispatch<SetStateAction<DfdNode[]>>,
   setEdges: Dispatch<SetStateAction<DfdEdge[]>>,
-  document?: { value: DocumentState; restore: (value: DocumentState) => void },
+  document?: { value: DocumentState; restore: (value: DocumentState) => void; initialUndo?: () => Snapshot<DocumentState> | undefined },
 ) {
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
@@ -30,9 +30,13 @@ export function useUndoRedo<DocumentState = undefined>(
   const documentRef = useRef(document);
   documentRef.current = document;
 
-  const past = useRef<Snapshot<DocumentState>[]>([]);
+  const [initialPast] = useState(() => {
+    const snapshot = document?.initialUndo?.();
+    return snapshot ? [snapshot] : [];
+  });
+  const past = useRef<Snapshot<DocumentState>[]>(initialPast);
   const future = useRef<Snapshot<DocumentState>[]>([]);
-  const [canUndo, setCanUndo] = useState(false);
+  const [canUndo, setCanUndo] = useState(initialPast.length > 0);
   const [canRedo, setCanRedo] = useState(false);
 
   const refresh = useCallback(() => {

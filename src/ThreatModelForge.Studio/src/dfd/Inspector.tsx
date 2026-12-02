@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { DfdEdge, DfdNode, TmForgeNote } from './types';
 import type { PropertyDescriptorInfo, StencilInfo } from './engineClient';
 
@@ -71,6 +71,8 @@ interface InspectorProps {
   onChangeNotes?: (notes: TmForgeNote[]) => void;
   /** Called when a name edit begins, so a single undo step covers the whole edit. */
   onBeginNameEdit: () => void;
+  placedNameId?: string;
+  onPlacedNameFocus?: () => void;
   onRenameNode: (id: string, label: string) => void;
   onRenameEdge: (id: string, label: string) => void;
   /** Sets (or, when value is empty, clears) a flow custom property such as Protocol or DataType. */
@@ -229,6 +231,14 @@ export function Inspector(props: InspectorProps) {
   const nodeIds = nodes.map((n) => n.id);
   const edgeIds = edges.map((e) => e.id);
   const total = nodes.length + edges.length;
+  const nameInput = useRef<HTMLInputElement>(null);
+  const namingNewNode = total === 1 && props.placedNameId !== undefined && nodes[0]?.id === props.placedNameId;
+  useLayoutEffect(() => {
+    if (!namingNewNode || !nameInput.current) return;
+    nameInput.current.focus();
+    nameInput.current.select();
+    props.onPlacedNameFocus?.();
+  }, [namingNewNode, props.onPlacedNameFocus]);
 
   if (total === 0 && props.onChangeNotes) {
     const notes = props.notes ?? [];
@@ -392,8 +402,9 @@ export function Inspector(props: InspectorProps) {
         <label className="inspector-field">
           <span>Name</span>
           <input
+            ref={nameInput}
             value={single.data.label}
-            onFocus={props.onBeginNameEdit}
+            onFocus={namingNewNode ? undefined : props.onBeginNameEdit}
             onChange={(event) => props.onRenameNode(single.id, event.target.value)}
           />
         </label>

@@ -93,6 +93,10 @@
   min-width: 8px;
 }
 
+.toolbar-secondary { display: contents; }
+.toolbar .toolbar-more { display: none; }
+.toolbar-identity { display: flex; align-items: center; gap: 6px; min-width: 0; }
+
 .toolbar-group {
   display: flex;
   align-items: center;
@@ -398,6 +402,20 @@
 
 .val-panel-toggle:hover {
   border-color: var(--accent);
+}
+
+.analysis-stale {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-left: 3px solid #d97706;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
 }
 
 /* Canvas search (top-left): find and jump to any placed element or flow across all pages. */
@@ -973,7 +991,9 @@
 .stencil-fav {
   flex: 0 0 auto;
   margin-left: auto;
-  padding: 2px;
+  min-width: 32px;
+  min-height: 36px;
+  padding: 4px;
   font-size: 15px;
   line-height: 1;
   color: var(--muted);
@@ -1000,13 +1020,12 @@
 .stencil {
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 10px 12px;
+  gap: 2px;
+  padding: 0 4px 0 0;
   margin-bottom: 8px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  cursor: grab;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
   transition: transform 0.1s, box-shadow 0.1s, border-color 0.1s;
 }
@@ -1017,7 +1036,25 @@
   border-color: var(--border);
 }
 
-.stencil:active {
+.stencil-place {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: grab;
+  overflow-wrap: anywhere;
+}
+
+.stencil-place:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stencil-place:active {
   cursor: grabbing;
 }
 
@@ -1785,33 +1822,75 @@ a.threat-ref:hover {
   margin-bottom: 12px;
 }
 
+.workspace-views,
 .model-notes-close {
   display: none;
 }
 
-@media (max-width: 640px) {
-  .body:has(> .model-notes-open) {
-    position: relative;
-    overflow: hidden;
+@media (max-width: 880px) {
+  .toolbar {
+    position: relative; z-index: 15; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'brand status' 'primary more' 'identity identity'; gap: 4px 8px; padding: 6px 8px;
   }
+  .toolbar-brand { grid-area: brand; }
+  .toolbar .save-status { grid-area: status; justify-self: end; }
+  .toolbar-primary { grid-area: primary; grid-column: 1 / -1; padding-inline-end: 44px; }
+  .toolbar .toolbar-more { grid-area: more; display: inline-flex; justify-self: end; min-width: 36px; }
+  .toolbar-identity { grid-area: identity; }
+  .toolbar-identity .file-chip { flex: 0 1 auto; min-width: 0; }
+  .toolbar-identity .engine-pill { flex-shrink: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+  .toolbar-secondary, .toolbar-div, .toolbar-spacer { display: none; }
+  .toolbar-secondary[data-open='true'] {
+    position: absolute; inset: 100% 8px auto auto; width: min(320px, calc(100% - 16px)); box-sizing: border-box;
+    display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; padding: 10px; max-height: 60dvh; overflow: auto;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 16px var(--shadow);
+  }
+  .toolbar-secondary .menu-list { position: static; min-width: 0; margin-top: 4px; box-shadow: none; }
+  .toolbar-secondary .menu-item { white-space: normal; }
+  .toolbar-group { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; max-width: 100%; gap: 4px; }
 
-  .model-notes {
+  .workspace-views {
+    display: flex;
+    flex: none;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .workspace-views button {
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+  }
+  .workspace-views button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); background: var(--surface); }
+  .body { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .body:not([data-panel="canvas"]) { grid-template-rows: minmax(0, 1fr) minmax(0, min(46%, 22rem)); }
+  .body > .canvas { grid-area: 1 / 1; min-height: 0; }
+  .body > :is(.palette, .inspector) {
     display: none;
+    grid-area: 2 / 1;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    border-inline: 0;
+    border-top: 1px solid var(--border);
+    overscroll-behavior: contain;
   }
+  .body[data-panel="stencils"] > .palette,
+  .body[data-panel="inspector"] > .inspector,
+  .model-notes-close { display: block; }
+}
 
-  .model-notes.model-notes-open {
-    display: block;
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    box-sizing: border-box;
-    border-left: 0;
-    z-index: 20;
-  }
-
-  .model-notes-close {
-    display: block;
-  }
+@media (max-width: 520px) {
+  .canvas-flow .react-flow__panel.top { margin: 8px; }
+  .canvas-search { width: min(220px, 42vw); }
+  .body:not([data-panel="canvas"]) .react-flow__minimap { display: none; }
 }
 
 .inspector-hint {

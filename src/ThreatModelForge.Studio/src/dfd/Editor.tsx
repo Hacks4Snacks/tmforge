@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow,
   Background,
@@ -7,6 +7,7 @@ import {
   MiniMap,
   Panel,
   addEdge,
+  getViewportForBounds,
   reconnectEdge,
   applyEdgeChanges as applyEdgeChangesToGraph,
   useNodesState,
@@ -35,8 +36,8 @@ import { ThreatsPanel, type NewThreatDraft, type ThreatEdit, type ThreatScopeOpt
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline } from './ModelOutline';
 import { buildOutline, type OutlineOrder } from './outline';
-import { DEFAULT_NODE_SIZE, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
-import { applyLayoutGeometry, tidyGraph, tidyLabels } from './autosize';
+import { DEFAULT_NODE_SIZE, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
+import { applyLayoutGeometry, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, type Clipboard } from './clipboard';
 import { useUndoRedo } from './useUndoRedo';
 import { FlowEdge } from './edges/FlowEdge';
@@ -81,6 +82,7 @@ export const RECENTS_KEY = 'tmforge.studio.recentStencils.v1';
 export const RECENTS_MAX = 6;
 /** Canvas grid pitch (px). Shared by the dotted background and snap-to-grid so they line up. */
 const GRID_SIZE = 16;
+const DELETE_KEYS = ['Backspace', 'Delete'];
 /** Offset (px) applied to pasted/duplicated elements so a copy is visibly distinct from its source. */
 const PASTE_OFFSET = { x: GRID_SIZE * 2, y: GRID_SIZE * 2 };
 const PACKS_DISABLED_KEY = 'tmforge.studio.disabledPacks.v1';
@@ -117,6 +119,17 @@ interface NativeSource {
   saved?: { model: string; contentBase64: string };
 }
 
+interface ClearRecovery {
+  model: TmForgeModel;
+  activePageId: string;
+  savedJson: string;
+  fileName: string | null;
+  saveFormat: string;
+  nativeSource?: NativeSource;
+}
+
+const EMPTY_MODEL_JSON = JSON.stringify(modelFromPages([]));
+
 interface StoredWorkspace {
   pages: PageGraph[];
   activePageId: string;
@@ -128,6 +141,7 @@ interface StoredWorkspace {
   savedJson?: string;
   fileName?: string;
   saveFormat?: string;
+  beforeClear?: ClearRecovery;
 }
 
 /** Reads the saved multi-page workspace (v2), migrating a legacy single-page model (v1) when present. */
@@ -135,7 +149,7 @@ export function loadStoredWorkspace(): StoredWorkspace | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as { model?: TmForgeModel; activePageId?: string; nativeSource?: NativeSource; savedJson?: string; fileName?: string; saveFormat?: string };
+      const parsed = JSON.parse(raw) as { v?: number; model?: TmForgeModel; activePageId?: string; nativeSource?: NativeSource; savedJson?: string; fileName?: string; saveFormat?: string; beforeClear?: ClearRecovery };
       if (parsed?.model?.schema === 'tmforge-json') {
         if (parsed.nativeSource && (typeof parsed.nativeSource.contentBase64 !== 'string'
           || typeof parsed.nativeSource.fileName !== 'string' || parsed.nativeSource.contentBase64.length > 11184812)) return null;
@@ -143,7 +157,8 @@ export function loadStoredWorkspace(): StoredWorkspace | null {
         const pages = pagesFromModel(parsed.model);
         const activePageId = pages.some((p) => p.id === parsed.activePageId) ? parsed.activePageId! : pages[0].id;
         return { pages, activePageId, analysis: parsed.model.analysis, threats: parsed.model.threats, metadata: parsed.model.metadata, notes: parsed.model.notes,
-          nativeSource: parsed.nativeSource, savedJson: parsed.savedJson,
+          nativeSource: parsed.nativeSource, savedJson: parsed.savedJson ?? (parsed.v === 2 && !parsed.fileName && !parsed.nativeSource ? EMPTY_MODEL_JSON : undefined),
+          beforeClear: parsed.beforeClear?.model?.schema === 'tmforge-json' && JSON.stringify(parsed.model) === EMPTY_MODEL_JSON ? parsed.beforeClear : undefined,
           fileName: typeof parsed.fileName === 'string' ? parsed.fileName : undefined,
           saveFormat: typeof parsed.saveFormat === 'string' ? parsed.saveFormat : undefined };
       }
@@ -168,8 +183,8 @@ export function loadStoredWorkspace(): StoredWorkspace | null {
 
 /** A fresh workspace with a single empty page. */
 export function emptyWorkspace(): StoredWorkspace {
-  const id = crypto.randomUUID();
-  return { pages: [{ id, name: 'Page 1', nodes: [], edges: [] }], activePageId: id };
+  const page = implicitPage();
+  return { pages: [page], activePageId: page.id };
 }
 
 /** Reads the recently used stencil ids from browser storage (most recent first). */
@@ -218,6 +233,7 @@ const INITIAL_WORKSPACE = loadStoredWorkspace() ?? emptyWorkspace();
 interface WritableFileHandle {
   readonly name: string;
   getFile(): Promise<File>;
+  isSameEntry?(other: WritableFileHandle): Promise<boolean>;
   createWritable(): Promise<{ write(data: BlobPart): Promise<void>; close(): Promise<void> }>;
 }
 
@@ -260,6 +276,14 @@ interface OpenedDocument {
   bindable: boolean;
 }
 
+type WorkspaceReplacement = { kind: 'clear' } | { kind: 'open' | 'merge'; opened: OpenedDocument; handle?: WritableFileHandle };
+interface PendingReplacement {
+  action: WorkspaceReplacement;
+  key: symbol;
+  json: string;
+  phase: 'confirm' | 'saving' | 'saved';
+}
+
 /**
  * The name to bind after opening an authoring manifest. The manifest's own name is deliberately not
  * reused: Save falls back to Save As, which offers the bound name, and accepting that would replace
@@ -271,6 +295,12 @@ export function modelNameForManifest(sourceName: string): string {
     base = base.replace(suffix, '');
   }
   return `${base || sourceName}.tmforge.json`;
+}
+
+function suggestedModelName(stem: string, formatId: string, formats: FormatInfo[]): string {
+  const suffix = formats.find(format => format.id === formatId)?.extensions[0]
+    ?? (formatId === 'tmforge-json' ? '.tmforge.json' : formatId === 'tm7' ? '.tm7' : '');
+  return `${stem}${suffix}`;
 }
 
 function downloadBlob(blob: Blob, filename: string): void {
@@ -488,6 +518,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   // The whole selection, not just its first member: the Inspector edits every selected element, and
   // a bulk delete has to take the connected flows with it.
   const [selection, setSelection] = useState<{ nodes: string[]; edges: string[] }>({ nodes: [], edges: [] });
+  const [placedNameId, setPlacedNameId] = useState<string>();
   const [stencils, setStencils] = useState<StencilInfo[]>(FALLBACK_STENCILS);
   const [recentStencilIds, setRecentStencilIds] = useState<string[]>(loadRecentStencilIds);
   const [packs, setPacks] = useState<PackInfo[]>(FALLBACK_PACKS);
@@ -501,42 +532,124 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [ruleBundle, setRuleBundle] = useState<RuleBundle>({ rulePacks: [], diagnostics: [] });
   const [ruleCatalogToken, setRuleCatalogToken] = useState(0);
   const [showRules, setShowRules] = useState(false);
-  const [showNotes, setShowNotes] = useState(false);
+  const [compactPanel, setCompactPanel] = useState<'canvas' | 'stencils' | 'inspector'>('canvas');
+  const canvasTab = useRef<HTMLButtonElement>(null);
+  const canvasPane = useRef<HTMLDivElement>(null);
+  const stencilSearch = useRef<HTMLInputElement>(null);
+  const openStencils = () => {
+    setCompactPanel('stencils');
+    stencilSearch.current?.focus();
+  };
+  useLayoutEffect(() => { if (compactPanel === 'stencils') stencilSearch.current?.focus(); }, [compactPanel]);
+  const closeCompactPanel = () => {
+    setCompactPanel('canvas');
+    canvasTab.current?.focus();
+  };
   const [showMerge, setShowMerge] = useState(false);
+  const mergeOpener = useRef<HTMLElement | null>(null);
+  const [replacement, setReplacement] = useState<PendingReplacement | null>(null);
+  const replacementOpener = useRef<HTMLElement | null>(null);
+  const [clearRecovery, setClearRecovery] = useState(initialWorkspace.beforeClear);
+  const documentKey = useRef(Symbol());
   const [compareSnapshot, setCompareSnapshot] = useState<{ model: TmForgeModel; name: string | null } | null>(null);
   const [shareRequest, setShareRequest] = useState<ShareRequest | null>(null);
   const [pendingShare, setPendingShare] = useState<string | null>(null);
   const shareBaselineRef = useRef('');
   const reviewActiveRef = useRef(false);
   const reviewVersionRef = useRef(0);
-  reviewActiveRef.current = compareSnapshot !== null || shareRequest !== null;
   const [preflightReview, setPreflightReview] = useState<{ title: string; result: PreflightResult; operation: 'import' | 'export' } | null>(null);
+  const editorBlocked = Boolean(compareSnapshot || shareRequest || replacement || showMerge || preflightReview);
+  reviewActiveRef.current = editorBlocked;
+  useLayoutEffect(() => {
+    if (!editorBlocked && mergeOpener.current) {
+      mergeOpener.current.focus();
+      mergeOpener.current = null;
+    }
+  }, [editorBlocked]);
+  useLayoutEffect(() => {
+    if (!replacement && replacementOpener.current) {
+      replacementOpener.current.focus();
+      replacementOpener.current = null;
+    }
+  }, [replacement]);
   const preflightDecision = useRef<((proceed: boolean) => void) | undefined>(undefined);
   const preflightVersion = useRef(0);
   const [showOutline, setShowOutline] = useState(false);
   const [outlineOrder, setOutlineOrder] = useState<OutlineOrder>(loadOutlineOrder);
   const [outlineCrossingOnly, setOutlineCrossingOnly] = useState(false);
-  const analysisActiveRef = useRef(false);
   const analysisRequestRef = useRef(0);
+  const [pendingAnalysis, setPendingAnalysis] = useState<number>();
+  const [resultsExpanded, setResultsExpanded] = useState(true);
   const deletionPendingRef = useRef(false);
   useEffect(() => () => { analysisRequestRef.current++; }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const fileHandleRef = useRef<WritableFileHandle | null>(null);
   const fileFormatRef = useRef<string>(initialWorkspace.saveFormat ?? (initialWorkspace.nativeSource ? 'tm7' : 'tmforge-json'));
   const [fileName, setFileName] = useState<string | null>(initialWorkspace.fileName ?? initialWorkspace.nativeSource?.fileName ?? null);
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, getNodesBounds, getViewport, setViewport } = useReactFlow();
+  const allPages = useMemo<PageGraph[]>(
+    () => pages.map((p) => (p.id === activePageId ? { ...p, nodes, edges } : p)),
+    [pages, activePageId, nodes, edges],
+  );
+  const currentModel = useMemo(() => modelFromPages(allPages, buildAnalysis(disabledRulePacks, disabledRuleIds, expectedPacks), threatTriage, metadata, notes),
+    [allPages, disabledRulePacks, disabledRuleIds, expectedPacks, threatTriage, metadata, notes]);
+  const currentJson = useMemo(() => JSON.stringify(currentModel), [currentModel]);
+  const analysisInput = useMemo(() => ({ json: currentJson, engine, rules: ruleCatalogToken }), [currentJson, engine, ruleCatalogToken]);
+  const latestAnalysisInput = useRef(analysisInput);
+  latestAnalysisInput.current = analysisInput;
+  const [analysisBasis, setAnalysisBasis] = useState<typeof analysisInput>();
+  const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== currentJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
+  const [savedJson, setSavedJson] = useState(initialWorkspace.savedJson ?? currentJson);
+  const dirty = host?.dirty ?? (currentJson !== savedJson);
+  const liveDraft = useRef({ json: currentJson, dirty });
+  liveDraft.current = { json: currentJson, dirty };
+  const historyState = { pages, activePageId, threatTriage, threats, findings, analysisBasis, flagged: flaggedIdsRef.current, notes, metadata, disabledRulePacks, disabledRuleIds, expectedPacks, nativeSource,
+    key: documentKey.current, fileName, format: fileFormatRef.current, handle: fileHandleRef.current, savedJson, clearRecovery };
   const history = useUndoRedo(nodes, edges, setNodes, setEdges, {
-    value: { pages, activePageId, threatTriage, threats, findings, notes, nativeSource },
+    value: historyState,
+    initialUndo: () => {
+      const prior = initialWorkspace.beforeClear;
+      if (!prior || host) return;
+      try {
+        const restored = pagesFromModel(prior.model);
+        const active = restored.find(page => page.id === prior.activePageId) ?? restored[0];
+        return { nodes: active.nodes, edges: active.edges, document: { ...historyState, pages: restored, activePageId: active.id,
+          threatTriage: prior.model.threats ?? [], notes: prior.model.notes, metadata: prior.model.metadata, nativeSource: prior.nativeSource,
+          disabledRulePacks: prior.model.analysis?.disabledPacks ?? [], disabledRuleIds: prior.model.analysis?.disabledRuleIds ?? [], expectedPacks: prior.model.analysis?.expectedPacks ?? [],
+          key: Symbol(), handle: null, fileName: prior.fileName, format: prior.saveFormat, savedJson: prior.savedJson, clearRecovery: undefined } };
+      } catch { return; }
+    },
     restore: snapshot => {
       analysisRequestRef.current++;
       setPages(snapshot.pages);
       setActivePageId(snapshot.activePageId);
       setThreatTriage(snapshot.threatTriage);
       setNotes(snapshot.notes);
-      setThreats(snapshot.threats);
-      setFindings(snapshot.findings);
+      setMetadata(snapshot.metadata);
+      setDisabledRulePacks(snapshot.disabledRulePacks);
+      setDisabledRuleIds(snapshot.disabledRuleIds);
+      setExpectedPacks(snapshot.expectedPacks);
+      if (snapshot.key !== documentKey.current || snapshot.analysisBasis === analysisBasis) {
+        setThreats(snapshot.threats);
+        setFindings(snapshot.findings);
+        setAnalysisBasis(snapshot.analysisBasis);
+      }
+      if (snapshot.key !== documentKey.current) flaggedIdsRef.current = snapshot.flagged;
+      else {
+        setNodes(current => applyFlags(current, [], flaggedIdsRef.current).nodes);
+        setEdges(current => applyFlags([], current, flaggedIdsRef.current).edges);
+      }
       const source = snapshot.nativeSource;
-      if (source) setNativeSource(current => current ? { ...current, contentBase64: source.saved?.contentBase64 ?? source.contentBase64 } : current);
+      if (snapshot.key !== documentKey.current) {
+        documentKey.current = snapshot.key;
+        fileHandleRef.current = snapshot.handle;
+        fileFormatRef.current = snapshot.format;
+        setFileName(snapshot.fileName);
+        setSavedJson(snapshot.savedJson);
+        setNativeSource(source);
+        setClearRecovery(snapshot.clearRecovery);
+        setSelection({ nodes: [], edges: [] });
+      } else if (source) setNativeSource(current => current ? { ...current, contentBase64: source.saved?.contentBase64 ?? source.contentBase64 } : current);
     },
   });
   const takeSnapshot = useCallback(() => { if (!host) history.takeSnapshot(); }, [host, history.takeSnapshot]);
@@ -731,23 +844,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     };
   }, [engine, ruleCatalogToken]);
 
-  // All pages, with the live React Flow graph substituted for the active page (the store's copy of
-  // the active page is only refreshed on switch / page op, so composed reads use the live graph).
-  const allPages = useMemo<PageGraph[]>(
-    () => pages.map((p) => (p.id === activePageId ? { ...p, nodes, edges } : p)),
-    [pages, activePageId, nodes, edges],
-  );
-
-  // Persistence. `currentJson` serializes the model the way Save writes it (selection is not part of
-  // the model, so selecting a node never marks it dirty); `dirty` compares it to the snapshot from
-  // the last explicit Save. A debounced localStorage write of the whole workspace (pages + active
-  // tab) runs on every change as a crash-recovery net, so a reload never loses work.
-  const currentModel = useMemo(() => {
-    return modelFromPages(allPages, buildAnalysis(disabledRulePacks, disabledRuleIds, expectedPacks), threatTriage, metadata, notes);
-  }, [allPages, disabledRulePacks, disabledRuleIds, expectedPacks, threatTriage, metadata, notes]);
-  const currentJson = useMemo(() => JSON.stringify(currentModel), [currentModel]);
-  const [savedJson, setSavedJson] = useState(initialWorkspace.savedJson ?? currentJson);
-  const dirty = host?.dirty ?? (currentJson !== savedJson);
   const publishedModel = useRef(currentModel);
   useEffect(() => {
     if (!host || deletionPendingRef.current || nodes.some(node => node.dragging || node.resizing) || JSON.stringify(publishedModel.current) === currentJson) return;
@@ -757,11 +853,30 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [host, currentJson, currentModel, nodes]);
 
   const workspaceJson = useMemo(
-    () => JSON.stringify({ v: 2, activePageId, model: currentModel, ...(fileName ? { fileName, saveFormat: fileFormatRef.current, savedJson } : {}), ...(nativeSource ? { nativeSource, savedJson } : {}) }),
-    [activePageId, currentModel, nativeSource, savedJson, fileName],
+    () => JSON.stringify({ v: 2, activePageId, model: currentModel, savedJson, ...(fileName ? { fileName, saveFormat: fileFormatRef.current } : {}), ...(nativeSource ? { nativeSource } : {}),
+      ...(clearRecovery && currentJson === EMPTY_MODEL_JSON ? { beforeClear: clearRecovery } : {}) }),
+    [activePageId, currentModel, currentJson, nativeSource, savedJson, fileName, clearRecovery],
   );
   const layoutStateRef = useRef({ workspaceJson, nodes, edges });
   layoutStateRef.current = { workspaceJson, nodes, edges };
+  useEffect(() => {
+    const pane = canvasPane.current;
+    if (compactPanel !== 'inspector' || !pane || (!selection.nodes.length && !selection.edges.length)) return;
+    const keepSelectionVisible = () => {
+      if (!canvasTab.current?.getClientRects().length || !pane.clientWidth || !pane.clientHeight) return;
+      const endpoints = layoutStateRef.current.edges.filter(edge => selection.edges.includes(edge.id)).flatMap(edge => [edge.source, edge.target]);
+      const bounds = getNodesBounds([...selection.nodes, ...endpoints]);
+      if (!(bounds.width > 0 && bounds.height > 0)) return;
+      const { x, y, zoom } = getViewport();
+      const left = x + bounds.x * zoom;
+      const top = y + bounds.y * zoom;
+      if (left >= 0 && top >= 0 && left + bounds.width * zoom <= pane.clientWidth && top + bounds.height * zoom <= pane.clientHeight) return;
+      void setViewport(getViewportForBounds(bounds, pane.clientWidth, pane.clientHeight, 0.2, zoom, 0.15));
+    };
+    const observer = new ResizeObserver(keepSelectionVisible);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [compactPanel, selection, getNodesBounds, getViewport, setViewport]);
   const layoutRequestRef = useRef(0);
   const layoutPendingRef = useRef(false);
   const [tidying, setTidying] = useState(false);
@@ -802,7 +917,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
 
   // ---- pages: switch, add, rename, delete, reorder ----
   const switchPage = useCallback(
-    (targetId: string) => {
+    (targetId: string, framePage = true) => {
       if (targetId === activePageId) {
         return;
       }
@@ -813,14 +928,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       }
       setPages(committed);
       setActivePageId(targetId);
-      const applied = analysisActiveRef.current
-        ? applyFlags(target.nodes, target.edges, flaggedIdsRef.current)
-        : { nodes: target.nodes, edges: target.edges };
+      const applied = applyFlags(target.nodes, target.edges, flaggedIdsRef.current);
       setNodes(applied.nodes);
       setEdges(applied.edges);
       setSelection({ nodes: [], edges: [] });
       reset();
-      window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 200 }), 0);
+      if (framePage) window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 200 }), 0);
     },
     [allPages, activePageId, setNodes, setEdges, reset, fitView],
   );
@@ -860,9 +973,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       if (id === activePageId) {
         const next = remaining[Math.min(index, remaining.length - 1)];
         setActivePageId(next.id);
-        const applied = analysisActiveRef.current
-          ? applyFlags(next.nodes, next.edges, flaggedIdsRef.current)
-          : { nodes: next.nodes, edges: next.edges };
+        const applied = applyFlags(next.nodes, next.edges, flaggedIdsRef.current);
         setNodes(applied.nodes);
         setEdges(applied.edges);
         setSelection({ nodes: [], edges: [] });
@@ -988,10 +1099,20 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [engine, currentModel, currentJson, nativeSource, checkDocument, host],
   );
 
-  const rememberNativeSave = useCallback(async (blob: Blob, name: string) => {
-    if (!nativeSource) return;
-    const contentBase64 = toBase64(new Uint8Array(await blob.arrayBuffer()));
-    setNativeSource(previous => previous === nativeSource ? { ...previous, fileName: name, saved: { model: currentJson, contentBase64 } } : previous);
+  const finishSave = useCallback(async (key: symbol, blob: Blob, name: string, newHandle?: WritableFileHandle) => {
+    const isCurrent = () => documentKey.current === key && nativeSourceRef.current === nativeSource;
+    if (!isCurrent()) return false;
+    if (nativeSource) {
+      const contentBase64 = toBase64(new Uint8Array(await blob.arrayBuffer()));
+      if (!isCurrent()) return false;
+      setNativeSource({ ...nativeSource, fileName: name, saved: { model: currentJson, contentBase64 } });
+    }
+    if (newHandle) {
+      fileHandleRef.current = newHandle;
+      setFileName(name);
+    }
+    setSavedJson(currentJson);
+    return true;
   }, [nativeSource, currentJson]);
 
   const writeToHandle = useCallback(
@@ -1013,54 +1134,54 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   );
 
   // Save As: pick a new file and write it (Chromium), else download a copy (other browsers).
-  const saveAs = useCallback(async () => {
+  const saveAs = useCallback(async (beforeReplacement = false) => {
+    const key = documentKey.current;
     const picker = window as unknown as FilePickerWindow;
     const formatId = fileFormatRef.current;
-    const ext = formats.find((f) => f.id === formatId)?.extensions[0] ?? '.tmforge.json';
-    const suggestedName = fileName ?? `model${ext}`;
+    const suggestedName = fileName ?? suggestedModelName('model', formatId, formats);
     try {
       if (picker.showSaveFilePicker) {
         const handle = await picker.showSaveFilePicker({ suggestedName });
+        if (documentKey.current !== key) return false;
         const blob = await writeToHandle(handle, formatId);
-        if (nativeSourceRef.current !== nativeSource) return;
-        await rememberNativeSave(blob, handle.name);
-        fileHandleRef.current = handle;
-        setFileName(handle.name);
-      } else {
-        const blob = await serializeModel(formatId);
-        downloadBlob(blob, suggestedName);
-        await rememberNativeSave(blob, suggestedName);
+        return await finishSave(key, blob, handle.name, handle);
       }
-      setSavedJson(currentJson);
+      const blob = await serializeModel(formatId);
+      if (documentKey.current !== key) return false;
+      downloadBlob(blob, suggestedName);
+      if (beforeReplacement) {
+        toast('Download started. Check the file before choosing Discard to replace this workspace.', 'info');
+        return false;
+      }
+      return await finishSave(key, blob, suggestedName);
     } catch (err) {
       if (!isAbortError(err)) {
         toast(err instanceof Error ? err.message : 'Could not save the file.', 'error');
       }
+      return false;
     }
-  }, [currentJson, fileName, formats, serializeModel, writeToHandle, nativeSource, rememberNativeSave]);
+  }, [fileName, formats, serializeModel, writeToHandle, finishSave]);
 
   // Save: silently overwrite the file this model was opened from / last saved to; when no file is
   // bound (or the browser lacks the File System Access API) fall back to Save As.
-  const saveModel = useCallback(async () => {
+  const saveModel = useCallback(async (beforeReplacement = false) => {
     if (host) {
-      try { await host.save(); }
-      catch (error) { toast(error instanceof Error ? error.message : 'Could not save the file.', 'error'); }
-      return;
+      try { await host.save(); return true; }
+      catch (error) { toast(error instanceof Error ? error.message : 'Could not save the file.', 'error'); return false; }
     }
     const handle = fileHandleRef.current;
     if (!handle) {
-      await saveAs();
-      return;
+      return saveAs(beforeReplacement);
     }
     try {
+      const key = documentKey.current;
       const blob = await writeToHandle(handle, fileFormatRef.current);
-      if (nativeSourceRef.current !== nativeSource) return;
-      await rememberNativeSave(blob, handle.name);
-      setSavedJson(currentJson);
+      return await finishSave(key, blob, handle.name);
     } catch (err) {
       if (!isAbortError(err)) toast(err instanceof Error ? err.message : 'Could not write the file.', 'error');
+      return false;
     }
-  }, [currentJson, saveAs, writeToHandle, host, nativeSource, rememberNativeSave]);
+  }, [saveAs, writeToHandle, host, finishSave]);
 
   // Keep a ref so the global keydown handler always calls the latest saveModel without re-subscribing.
   const saveModelRef = useRef(saveModel);
@@ -1286,7 +1407,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, []);
 
   const addNode = useCallback(
-    (stencil: StencilInfo, position: XYPosition) => {
+    (stencil: StencilInfo, position: XYPosition, nameOnPlacement = false) => {
       const id = crypto.randomUUID();
       const base = stencil.base;
       // Only specialized stencils (id differs from the primitive) carry a StencilType identity.
@@ -1302,11 +1423,38 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         zIndex: base === 'boundary' ? 0 : 1,
       };
       takeSnapshot();
-      setNodes((nds) => nds.concat(node));
+      if (nameOnPlacement) {
+        node.selected = true;
+        setNodes(current => [...current.map(item => item.selected ? { ...item, selected: false } : item), node]);
+        setEdges(current => current.map(item => item.selected ? { ...item, selected: false } : item));
+        setSelection({ nodes: [id], edges: [] });
+        setPlacedNameId(id);
+        setCompactPanel('inspector');
+      } else {
+        setNodes(current => current.concat(node));
+      }
       recordRecentStencil(stencil.id);
     },
-    [setNodes, takeSnapshot, recordRecentStencil],
+    [setNodes, setEdges, takeSnapshot, recordRecentStencil],
   );
+
+  const placeStencil = (stencil: StencilInfo) => {
+    const pane = canvasPane.current?.getBoundingClientRect();
+    if (!pane) return;
+    const center = screenToFlowPosition({ x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 });
+    const size = DEFAULT_NODE_SIZE[stencil.base];
+    const zoom = getViewport().zoom;
+    const snap = (value: number) => Math.round(value / GRID_SIZE) * GRID_SIZE;
+    const slots = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]].map(([column, row]) => ({
+      x: snap(center.x - size.width / 2 + column * (size.width + GRID_SIZE)),
+      y: snap(center.y - size.height / 2 + row * (size.height + GRID_SIZE)),
+    }));
+    const occupied = nodes.filter(node => stencil.base === 'boundary' || node.type !== 'boundary').map(rectOf);
+    const free = slots.find(({ x, y }) => x >= center.x - pane.width / (2 * zoom) && x + size.width <= center.x + pane.width / (2 * zoom)
+      && y >= center.y - pane.height / (2 * zoom) && y + size.height <= center.y + pane.height / (2 * zoom)
+      && !occupied.some(box => x < box.x + box.w && x + size.width > box.x && y < box.y + box.h && y + size.height > box.y));
+    addNode(stencil, free ?? slots[0], true);
+  };
 
   const onDragOver = useCallback((event: ReactDragEvent) => {
     event.preventDefault();
@@ -1460,16 +1608,13 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   );
 
   const clearFlags = useCallback(() => {
-    analysisRequestRef.current++;
-    if (flaggedIdsRef.current.size === 0 && !analysisActiveRef.current) {
+    const hadHighlights = flaggedIdsRef.current.size > 0;
+    flaggedIdsRef.current = new Set();
+    if (!hadHighlights) {
       return;
     }
     setNodes((nds) => nds.map((n) => (n.className ? { ...n, className: undefined } : n)));
     setEdges((eds) => eds.map((e) => (e.className ? { ...e, className: undefined } : e)));
-    setFindings([]);
-    setThreats([]);
-    flaggedIdsRef.current = new Set();
-    analysisActiveRef.current = false;
   }, [setNodes, setEdges]);
 
   // Analyze the model: one request, one rule-set evaluation. The engine returns the STRIDE threat
@@ -1478,36 +1623,46 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   // triage, so accepted risks come back Accepted.
   const runAnalyze = useCallback(async () => {
     const request = ++analysisRequestRef.current;
-    const baseline = layoutStateRef.current.workspaceJson;
+    const key = documentKey.current;
     const review = reviewVersionRef.current;
-    const isCurrent = () => request === analysisRequestRef.current && baseline === layoutStateRef.current.workspaceJson && review === reviewVersionRef.current;
+    const isCurrent = () => request === analysisRequestRef.current && key === documentKey.current && analysisInput === latestAnalysisInput.current && review === reviewVersionRef.current;
+    const initialHighlights = flaggedIdsRef.current;
+    setPendingAnalysis(request);
     let analysis: Awaited<ReturnType<typeof analyzeModel>>;
     try {
       analysis = await analyzeModel(engine, currentModel);
     } catch (err) {
       if (isCurrent()) toast(err instanceof Error ? err.message : 'Analysis failed.', 'error');
       return;
+    } finally {
+      setPendingAnalysis(active => active === request ? undefined : active);
     }
     if (!isCurrent()) return;
+    const failure = analysis.otherFindings.find(finding => finding.id === 'engine-error')?.message
+      ?? analysis.threats.find(threat => threat.id === 'engine-error')?.title;
+    if (failure) { toast(failure, 'error'); return; }
     setThreats(analysis.threats);
     setFindings(analysis.otherFindings);
     setRuleBundle(analysis.ruleBundle);
-    analysisActiveRef.current = true;
+    setAnalysisBasis({ ...analysisInput });
+    if (initialHighlights !== flaggedIdsRef.current) return;
     flaggedIdsRef.current = analysis.flaggedIds;
     const applied = applyFlags(layoutStateRef.current.nodes, layoutStateRef.current.edges, analysis.flaggedIds);
     setNodes(applied.nodes);
     setEdges(applied.edges);
-  }, [engine, currentModel, setNodes, setEdges]);
+  }, [engine, currentModel, analysisInput, setNodes, setEdges]);
 
   // When an analysis is already on screen, changing the rule selection re-runs it so the results
   // reflect the new choice immediately. A ref holds the latest runAnalyze to avoid a dependency loop.
   const runAnalyzeRef = useRef(runAnalyze);
   runAnalyzeRef.current = runAnalyze;
+  const ruleSelection = JSON.stringify([disabledRulePacks, disabledRuleIds, ruleCatalogToken]);
+  const previousRuleSelection = useRef(ruleSelection);
   useEffect(() => {
-    if (analysisActiveRef.current) {
-      void runAnalyzeRef.current();
-    }
-  }, [disabledRulePacks, disabledRuleIds]);
+    const changed = ruleSelection !== previousRuleSelection.current;
+    previousRuleSelection.current = ruleSelection;
+    if (changed && analysisBasis) void runAnalyzeRef.current();
+  }, [ruleSelection, analysisBasis]);
 
   // Apply an author edit (state / priority / mitigation / description / justification) to a threat:
   // record it on the model's overlay (so it persists and round-trips) and reflect it in the panel.
@@ -1781,7 +1936,11 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   );
 
   const loadModel = useCallback(
-    (model: TmForgeModel, preserveView = false, source?: NativeSource) => {
+    (model: TmForgeModel, preserveView = false, source?: NativeSource, retainResults = false) => {
+      setCompactPanel('canvas');
+      documentKey.current = Symbol();
+      setReplacement(null);
+      setClearRecovery(undefined);
       setNativeSource(source);
       fileHandleRef.current = null;
       fileFormatRef.current = source ? 'tm7' : 'tmforge-json';
@@ -1803,13 +1962,18 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       setDisabledRulePacks(nextPacks);
       setDisabledRuleIds(nextRuleIds);
       setExpectedPacks(nextExpected);
-      setFindings([]);
-      setThreats([]);
+      analysisRequestRef.current++;
+      setPendingAnalysis(undefined);
+      if (!retainResults) {
+        setFindings([]);
+        setThreats([]);
+        setAnalysisBasis(undefined);
+        setResultsExpanded(true);
+      }
       setThreatTriage(model.threats ?? []);
       setMetadata(model.metadata);
       setNotes(model.notes);
       flaggedIdsRef.current = new Set();
-      analysisActiveRef.current = false;
       setSelection({ nodes: [], edges: [] });
       reset();
       // A freshly loaded model is the new saved baseline, so it does not read as dirty.
@@ -1821,32 +1985,31 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [setNodes, setEdges, fitView, reset, host, activePageId],
   );
 
+  const interruptEditorWork = useCallback(() => {
+    reviewVersionRef.current += 1;
+    preflightVersion.current += 1;
+    finishPreflight(false);
+    layoutRequestRef.current += 1;
+    layoutPendingRef.current = false;
+    setTidying(false);
+  }, [finishPreflight]);
+
   const receivedModel = useRef(host?.model);
   useEffect(() => {
     if (!host || receivedModel.current === host.model) return;
     receivedModel.current = host.model;
-    reviewVersionRef.current += 1;
-    preflightVersion.current += 1;
-    finishPreflight(false);
-    layoutRequestRef.current += 1;
-    layoutPendingRef.current = false;
-    setTidying(false);
+    interruptEditorWork();
     setCompareSnapshot(null);
     setShowMerge(false);
     publishedModel.current = modelFromPages(pagesFromModel(host.model), host.model.analysis, host.model.threats, host.model.metadata, host.model.notes);
-    loadModel(host.model, true);
-  }, [host, loadModel, finishPreflight]);
+    loadModel(host.model, true, undefined, true);
+  }, [host, loadModel, interruptEditorWork]);
 
   const beginShare = useCallback((request: ShareRequest) => {
-    reviewVersionRef.current += 1;
-    preflightVersion.current += 1;
-    finishPreflight(false);
-    layoutRequestRef.current += 1;
-    layoutPendingRef.current = false;
-    setTidying(false);
+    interruptEditorWork();
     shareBaselineRef.current = layoutStateRef.current.workspaceJson;
     setShareRequest(request);
-  }, [finishPreflight]);
+  }, [interruptEditorWork]);
 
   useEffect(() => {
     if (host) return;
@@ -1863,12 +2026,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [host]);
 
   useEffect(() => {
-    if (!pendingShare || compareSnapshot || showMerge || preflightReview || shareRequest) return;
+    if (!pendingShare || editorBlocked) return;
     beginShare({ mode: 'open', fragment: pendingShare, hasWorkspace: dirty || allPages.length > 1
       || allPages.some(page => page.nodes.length > 0 || page.edges.length > 0)
       || threatTriage.length > 0 || (notes?.length ?? 0) > 0 || metadata !== undefined || currentModel.analysis !== undefined });
     setPendingShare(null);
-  }, [pendingShare, compareSnapshot, showMerge, preflightReview, shareRequest, beginShare, dirty, allPages, threatTriage, notes, metadata, currentModel.analysis]);
+  }, [pendingShare, editorBlocked, beginShare, dirty, allPages, threatTriage, notes, metadata, currentModel.analysis]);
 
   const readModelFromBytes = useCallback(
     async (bytes: Uint8Array, formatId: string): Promise<TmForgeModel> => {
@@ -1952,73 +2115,28 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [engine, readModelFromBytes, checkDocument, host],
   );
 
-  const onImportFile = useCallback(
-    async (file: File) => {
-      const reviewVersion = reviewVersionRef.current;
-      try {
-        const opened = await readDocument(new Uint8Array(await file.arrayBuffer()), file.name, reviewVersion);
-        if (host) {
-          await host.create(opened.model, opened.recovered ? opened.fileName : modelNameForManifest(file.name));
-          return;
-        }
-        loadModel(opened.model, Boolean(opened.nativeSource) || opened.recovered, opened.nativeSource);
-        if (opened.recovered) setSavedJson('');
-        // A hidden <input> gives no writable handle, so Save falls back to Save As / download.
-        fileHandleRef.current = null;
-        fileFormatRef.current = opened.saveFormat;
-        setFileName(opened.fileName);
-      } catch (err) {
-        if (!isAbortError(err)) toast(err instanceof Error ? err.message : 'Could not open that file.', 'error');
-      }
-    },
-    [loadModel, readDocument, host],
-  );
-
-  // Prefer the File System Access API so Open retains a writable handle (Save can then overwrite the
-  // same file); browsers without it (Firefox/Safari) fall back to the hidden <input>.
-  const openFile = useCallback(async () => {
-    const reviewVersion = reviewVersionRef.current;
-    if (host) {
-      try {
-        const file = await host.open();
-        if (file) {
-          const opened = await readDocument(file.bytes, file.name, reviewVersion);
-          await host.create(opened.model, opened.recovered ? opened.fileName : modelNameForManifest(file.name));
-        }
-      } catch (error) {
-        if (!isAbortError(error)) toast(error instanceof Error ? error.message : 'Could not open that file.', 'error');
-      }
-      return;
-    }
-    const picker = window as unknown as FilePickerWindow;
-    if (!picker.showOpenFilePicker) {
-      fileRef.current?.click();
-      return;
-    }
-    try {
-      const [handle] = await picker.showOpenFilePicker();
-      const file = await handle.getFile();
-      const opened = await readDocument(new Uint8Array(await file.arrayBuffer()), handle.name, reviewVersion);
-      loadModel(opened.model, Boolean(opened.nativeSource) || opened.recovered, opened.nativeSource);
-      if (opened.recovered) setSavedJson('');
-      fileHandleRef.current = opened.bindable ? handle : null;
-      fileFormatRef.current = opened.saveFormat;
-      setFileName(opened.fileName);
-    } catch (err) {
-      if (!isAbortError(err)) {
-        toast(err instanceof Error ? err.message : 'Could not open that file.', 'error');
-      }
-    }
-  }, [loadModel, readDocument, host]);
-
   const clearAll = useCallback(() => {
+    if (currentJson === EMPTY_MODEL_JSON && !fileName && !dirty) return;
+    const page = implicitPage();
+    if (!host) {
+      const prior = { model: currentModel, activePageId, savedJson, fileName, saveFormat: fileFormatRef.current, nativeSource };
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, activePageId: page.id, model: modelFromPages([]), beforeClear: prior }));
+      } catch {
+        toast('Cannot store a recovery copy. The workspace was not cleared.', 'error');
+        return;
+      }
+      takeSnapshot();
+      documentKey.current = Symbol();
+      setClearRecovery(prior);
+    }
     setNativeSource(undefined);
     fileHandleRef.current = null;
     fileFormatRef.current = 'tmforge-json';
     setFileName(null);
-    const id = crypto.randomUUID();
-    setPages([{ id, name: 'Page 1', nodes: [], edges: [] }]);
-    setActivePageId(id);
+    setCompactPanel('canvas');
+    setPages([page]);
+    setActivePageId(page.id);
     setNodes([]);
     setEdges([]);
     setFindings([]);
@@ -2026,11 +2144,100 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setThreatTriage([]);
     setMetadata(undefined);
     setNotes(undefined);
+    setDisabledRulePacks([]);
+    setDisabledRuleIds([]);
+    setExpectedPacks([]);
+    setSavedJson(EMPTY_MODEL_JSON);
     flaggedIdsRef.current = new Set();
-    analysisActiveRef.current = false;
+    analysisRequestRef.current++;
+    setPendingAnalysis(undefined);
+    setAnalysisBasis(undefined);
+    setResultsExpanded(true);
     setSelection({ nodes: [], edges: [] });
-    reset();
-  }, [setNodes, setEdges, reset]);
+  }, [currentJson, currentModel, activePageId, fileName, savedJson, nativeSource, dirty, host, takeSnapshot, setNodes, setEdges]);
+
+  const applyReplacement = useCallback((action: WorkspaceReplacement) => {
+    setReplacement(null);
+    if (action.kind === 'clear') { clearAll(); return; }
+    const { opened, handle } = action;
+    loadModel(opened.model, Boolean(opened.nativeSource) || opened.recovered, opened.nativeSource);
+    fileHandleRef.current = opened.bindable ? handle ?? null : null;
+    fileFormatRef.current = opened.saveFormat;
+    setFileName(opened.fileName);
+    if (opened.recovered || action.kind === 'merge') setSavedJson('');
+    if (action.kind === 'merge') {
+      setShowMerge(false);
+      toast('Loaded the merged model into the editor.', 'success');
+    }
+  }, [clearAll, loadModel]);
+
+  const requestReplacement = useCallback((action: WorkspaceReplacement) => {
+    interruptEditorWork();
+    if (!host && liveDraft.current.dirty) {
+      replacementOpener.current = document.activeElement as HTMLElement | null;
+      setReplacement({ action, key: documentKey.current, json: liveDraft.current.json, phase: 'confirm' });
+    } else applyReplacement(action);
+  }, [interruptEditorWork, host, applyReplacement]);
+
+  const commitPending = useCallback((pending: PendingReplacement) => {
+    if (pending.key !== documentKey.current || pending.json !== liveDraft.current.json) {
+      setReplacement(null);
+      toast('The workspace changed. Nothing was replaced.', 'info');
+    } else applyReplacement(pending.action);
+  }, [applyReplacement]);
+
+  useEffect(() => {
+    if (replacement?.phase !== 'saved') return;
+    if (dirty) { setReplacement(null); return; }
+    const incoming = replacement.action.kind === 'open' ? replacement.action.handle : undefined;
+    const savedTo = fileHandleRef.current;
+    if (!incoming || !savedTo) { commitPending(replacement); return; }
+    let active = true;
+    void (async () => {
+      try {
+        const sameFile = incoming === savedTo || await incoming.isSameEntry?.(savedTo);
+        if (!active) return;
+        if (sameFile) setReplacement(null);
+        else commitPending(replacement);
+      } catch {
+        if (active) {
+          setReplacement(null);
+          toast('Changes saved. Reopen the file to read its latest contents.', 'info');
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [replacement, dirty, commitPending]);
+
+  const openBytes = useCallback(async (bytes: Uint8Array, name: string, version: number, handle?: WritableFileHandle) => {
+    const opened = await readDocument(bytes, name, version);
+    if (host) await host.create(opened.model, opened.recovered ? opened.fileName : modelNameForManifest(name));
+    else requestReplacement({ kind: 'open', opened, handle });
+  }, [readDocument, host, requestReplacement]);
+
+  const onImportFile = useCallback(async (file: File) => {
+    const version = reviewVersionRef.current;
+    try { await openBytes(new Uint8Array(await file.arrayBuffer()), file.name, version); }
+    catch (err) { if (!isAbortError(err)) toast(err instanceof Error ? err.message : 'Could not open that file.', 'error'); }
+  }, [openBytes]);
+
+  const openFile = useCallback(async () => {
+    const version = reviewVersionRef.current;
+    try {
+      if (host) {
+        const file = await host.open();
+        if (file) await openBytes(file.bytes, file.name, version);
+        return;
+      }
+      const picker = window as unknown as FilePickerWindow;
+      if (!picker.showOpenFilePicker) { fileRef.current?.click(); return; }
+      const [handle] = await picker.showOpenFilePicker();
+      const file = await handle.getFile();
+      await openBytes(new Uint8Array(await file.arrayBuffer()), handle.name, version, handle);
+    } catch (err) {
+      if (!isAbortError(err)) toast(err instanceof Error ? err.message : 'Could not open that file.', 'error');
+    }
+  }, [openBytes, host]);
 
   // Preserve the author's arrangement and validate the cleanup before creating an undoable edit.
   const tidyActivePage = useCallback(async (mode: 'tidy' | 'labels' = 'tidy') => {
@@ -2092,7 +2299,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
 
   return (
     <DfdActionsContext.Provider value={actions}>
-    <div className="app" inert={compareSnapshot !== null || shareRequest !== null}>
+    <div className="app" inert={editorBlocked}>
       <Toolbar
         engineLabel={engine.label}
         engineOnline={engineOnline}
@@ -2100,29 +2307,28 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         exportFormats={formats.filter((f) => f.canWrite).map((f) => ({ id: f.id, displayName: f.displayName }))}
         onExport={exportAs}
         onImport={openFile}
-        onSave={saveModel}
+        onSave={() => void saveModel()}
         onShare={host ? undefined : () => beginShare({ mode: 'create', json: currentJson, pageUrl: window.location.href })}
         onNotes={() => {
-          setShowNotes(true);
+          setCompactPanel('inspector');
           setNodes(current => current.map(node => node.selected ? { ...node, selected: false } : node));
           setEdges(current => current.map(edge => edge.selected ? { ...edge, selected: false } : edge));
           setSelection({ nodes: [], edges: [] });
         }}
-        onMerge={() => setShowMerge(true)}
+        onMerge={() => {
+          mergeOpener.current = document.activeElement as HTMLElement | null;
+          interruptEditorWork();
+          setShowMerge(true);
+        }}
         onCompare={() => {
-          reviewVersionRef.current += 1;
-          preflightVersion.current += 1;
-          finishPreflight(false);
-          layoutRequestRef.current += 1;
-          layoutPendingRef.current = false;
-          setTidying(false);
+          interruptEditorWork();
           setCompareSnapshot({ model: JSON.parse(JSON.stringify(currentModel)) as TmForgeModel, name: host?.fileName ?? fileName });
         }}
         dirty={dirty}
         fileName={host?.fileName ?? fileName}
-        onAnalyze={runAnalyze}
+        onAnalyze={() => { setResultsExpanded(true); void runAnalyze(); }}
         onReport={downloadReport}
-        onClear={clearAll}
+        onClear={() => requestReplacement({ kind: 'clear' })}
         onFit={() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 300 })}
         onTidy={tidyActivePage}
         tidying={tidying}
@@ -2133,7 +2339,19 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         theme={theme}
         onToggleTheme={toggleTheme}
       />
-      <div className="body">
+      <div className="workspace-views" role="group" aria-label="Workspace panels" onKeyDown={event => {
+        if (event.key === 'Escape') closeCompactPanel();
+      }}>
+        <button type="button" ref={canvasTab} aria-pressed={compactPanel === 'canvas'} onClick={closeCompactPanel}>Canvas</button>
+        <button type="button" aria-pressed={compactPanel === 'stencils'} onClick={openStencils}>Stencils</button>
+        <button type="button" aria-pressed={compactPanel === 'inspector'} onClick={() => setCompactPanel('inspector')}>Inspector</button>
+      </div>
+      <div className="body" data-panel={compactPanel} onKeyDown={event => {
+        if (event.key === 'Escape' && compactPanel !== 'canvas' && (event.target as Element).closest('.palette, .inspector')) {
+          event.stopPropagation();
+          closeCompactPanel();
+        }
+      }}>
         <Palette
           stencils={stencils}
           packs={packs}
@@ -2142,9 +2360,11 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           disabledPacks={disabledPacks}
           onTogglePack={togglePack}
           onToggleFavorite={toggleFavorite}
+          onPlace={placeStencil}
+          searchRef={stencilSearch}
         />
         <div className="canvas">
-          <div className="canvas-flow" onDrop={onDrop} onDragOver={onDragOver}>
+          <div ref={canvasPane} className="canvas-flow" onDrop={onDrop} onDragOver={onDragOver}>
           <ReactFlow<DfdNode, DfdEdge>
             nodes={nodes}
             edges={edges}
@@ -2161,7 +2381,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             edgeTypes={edgeTypes}
             defaultEdgeOptions={defaultEdgeOptions}
             connectionMode={ConnectionMode.Loose}
-            deleteKeyCode={compareSnapshot || shareRequest ? null : 'Backspace'}
+            deleteKeyCode={editorBlocked ? null : DELETE_KEYS}
             elevateNodesOnSelect={false}
             snapToGrid
             snapGrid={[GRID_SIZE, GRID_SIZE]}
@@ -2247,8 +2467,17 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                       onClearRuleFile={() => void clearRuleFile()}
                     />
                   )}
-                  {(threats.length > 0 || findings.length > 0) && (
-                    <ThreatsPanel
+                  {(analysisBasis || threats.length > 0 || findings.length > 0) && <>
+                    <button type="button" className="val-panel-toggle" aria-expanded={resultsExpanded} onClick={() => setResultsExpanded(value => !value)}>
+                      <span className={`val-caret${resultsExpanded ? ' open' : ''}`} aria-hidden>▸</span> Analysis results
+                    </button>
+                    {analysisStale && <div className="analysis-stale">
+                      <span role="status">Results out of date</span>
+                      <button type="button" className="threat-action" disabled={pendingAnalysis !== undefined} onClick={() => void runAnalyze()}>
+                        {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing…'}
+                      </button>
+                    </div>}
+                    {resultsExpanded && <ThreatsPanel
                       threats={threats}
                       findings={findings}
                       onSelect={jumpToElements}
@@ -2257,8 +2486,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                       onAddThreat={addThreat}
                       onDeleteThreat={deleteThreat}
                       scopeOptions={scopeOptions}
-                    />
-                  )}
+                    />}
+                  </>}
                 </div>
             </Panel>
           </ReactFlow>
@@ -2296,9 +2525,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                   </svg>
                 </div>
                 <h2>Start your threat model</h2>
-                <p>Drag a stencil from the left onto the canvas to begin.</p>
                 <div className="canvas-empty-actions">
-                  <button className="btn btn-primary" onClick={openFile}>
+                  <button className="btn btn-primary" onClick={openStencils}>Choose a stencil</button>
+                  <button className="btn" onClick={openFile}>
                     Open a file
                   </button>
                 </div>
@@ -2323,10 +2552,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           stencils={stencils}
           propertySchema={propertySchema}
           notes={notes}
-          notesOpen={showNotes}
-          onCloseNotes={() => setShowNotes(false)}
+          notesOpen={compactPanel === 'inspector'}
+          onCloseNotes={closeCompactPanel}
           onChangeNotes={setNotes}
           onBeginNameEdit={takeSnapshot}
+          placedNameId={placedNameId}
+          onPlacedNameFocus={() => setPlacedNameId(undefined)}
           onRenameNode={renameNode}
           onRenameEdge={renameEdge}
           onSetEdgeProperty={setEdgeProperty}
@@ -2336,29 +2567,47 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         />
       </div>
     </div>
+    {replacement?.phase === 'confirm' && <div className="modal-backdrop" role="dialog" aria-modal="true"
+      aria-label={replacement.action.kind === 'clear' ? 'Clear workspace?' : 'Replace workspace?'}
+      onKeyDown={event => {
+        event.stopPropagation();
+        if (event.key === 'Escape') { event.preventDefault(); setReplacement(null); }
+        if (event.key === 'Tab') {
+          const buttons = event.currentTarget.querySelectorAll('button');
+          if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons[2].focus(); }
+          else if (!event.shiftKey && document.activeElement === buttons[2]) { event.preventDefault(); buttons[0].focus(); }
+        }
+      }}>
+      <div className="modal preflight-modal"><header className="merge-head"><h2>{replacement.action.kind === 'clear'
+        ? 'Save changes before clearing?' : `Save changes before opening ${replacement.action.opened.fileName}?`}</h2></header>
+        <div className="preflight-actions">
+          <button autoFocus className="btn" onClick={() => setReplacement(null)}>Cancel</button>
+          <button className="btn btn-danger" onClick={() => commitPending(replacement)}>Discard</button>
+          <button className="btn btn-primary" onClick={async () => {
+            setReplacement({ ...replacement, phase: 'saving' });
+            const saved = await saveModel(true);
+            setReplacement(current => current?.action === replacement.action && current.phase === 'saving'
+              ? { ...current, phase: saved ? 'saved' : 'confirm' } : current);
+          }}>Save</button>
+        </div></div>
+    </div>}
     {compareSnapshot && <CompareReview key={`${engine.label}:${ruleCatalogToken}`} engine={engine}
       current={compareSnapshot.model} currentName={compareSnapshot.name} accept={buildFileAccept(formats)} theme={theme}
       onClose={() => setCompareSnapshot(null)} />}
-    {showMerge ? (
+    {showMerge ? <div hidden={replacement !== null}>
       <MergeResolveModal
         engine={engine}
         onClose={() => setShowMerge(false)}
         onResolved={(model) => {
           if (host) {
             setShowMerge(false);
-            void host.create(model, 'merged.tmforge.json').catch(error => toast(String(error), 'error'));
+            void host.create(model, suggestedModelName('merged', 'tmforge-json', formats)).catch(error => toast(String(error), 'error'));
             return;
           }
-          loadModel(model);
-          // A merged model has no writable file handle yet, so Save falls back to Save As / download.
-          fileHandleRef.current = null;
-          fileFormatRef.current = 'tmforge-json';
-          setFileName('merged.tm7');
-          setShowMerge(false);
-          toast('Loaded the merged model into the editor.', 'success');
+          requestReplacement({ kind: 'merge', opened: { model, fileName: suggestedModelName('merged', 'tmforge-json', formats), saveFormat: 'tmforge-json', bindable: false } });
         }}
       />
-    ) : null}
+    </div> : null}
     {preflightReview && <PreflightDialog title={preflightReview.title} result={preflightReview.result} operation={preflightReview.operation} onDecision={finishPreflight} />}
     {shareRequest && <ShareDialog request={shareRequest}
       onClose={() => setShareRequest(null)}

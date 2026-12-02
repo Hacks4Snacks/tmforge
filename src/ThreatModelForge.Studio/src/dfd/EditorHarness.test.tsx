@@ -246,6 +246,273 @@ describe('Model notes in Studio', () => {
   });
 });
 
+describe('Direct stencil placement', () => {
+  it.each(['Enter', 'button'])('places on the active page with %s and groups initial naming into one Undo', async method => {
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'one', name: 'Overview', elements: model.elements, flows: model.flows }, { id: 'two', name: 'Payments', elements: [], flows: [] }];
+    await mountEditor(model);
+    fireEvent.click(screen.getByRole('tab', { name: /Payments/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a stencil' }));
+    const search = screen.getByRole('searchbox', { name: 'Search stencils' });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: 'absent stencil' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(canvasNodeIds()).toEqual([]);
+    fireEvent.change(search, { target: { value: 'storage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Data Store to favorites' }));
+    expect(undoButton()).toBeDisabled();
+    const place = screen.getByRole('button', { name: 'Place Data Store' });
+    const transfer = { setData: vi.fn(), effectAllowed: '' };
+    fireEvent.dragStart(place, { dataTransfer: transfer });
+    expect(transfer.setData).toHaveBeenCalledWith('application/tmforge-stencil', 'datastore');
+    expect(canvasNodeIds()).toEqual([]);
+    if (method === 'Enter') fireEvent.keyDown(search, { key: 'Enter' });
+    else fireEvent.click(place);
+    const name = within(inspector()).getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
+    expect(name).toHaveFocus();
+    expect(name.selectionEnd! - name.selectionStart!).toBe('Data Store'.length);
+    fireEvent.change(name, { target: { value: 'Ledger' } });
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY)!).model as TmForgeModel;
+      expect(saved.diagrams?.[1].elements).toMatchObject([{ kind: 'datastore', name: 'Ledger' }]);
+      expect(saved.diagrams?.[0].elements.map(item => item.id)).toEqual(['a', 'b', 'c']);
+    }, { timeout: 3000 });
+    fireEvent.click(undoButton());
+    expect(canvasNodeIds()).toEqual([]);
+    expect(undoButton()).toBeDisabled();
+    fireEvent.drop(document.querySelector('.canvas-flow')!, { clientX: 120, clientY: 100, dataTransfer: { getData: () => 'datastore' } });
+    expect(canvasNodeIds()).toHaveLength(1);
+    expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Compact workspace panels', () => {
+  it('switches panels without clearing the selection or losing a property edit', async () => {
+    await mountEditor(chain());
+    const views = within(screen.getByRole('group', { name: 'Workspace panels' }));
+    const canvas = views.getByRole('button', { name: 'Canvas' });
+    fireEvent.click(views.getByRole('button', { name: 'Stencils' }));
+    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Search stencils' }), { key: 'Escape' });
+    expect(canvas).toHaveFocus();
+    selectNodes('b');
+    await waitFor(() => expect(within(inspector()).getByLabelText('Name')).toHaveValue('Bravo'));
+    expect(canvas).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(views.getByRole('button', { name: 'Inspector' }));
+    addCustomProperty('ReviewOwner', 'Team');
+    fireEvent.click(canvas);
+    expect(nodeEl('b')).toHaveClass('selected');
+    fireEvent.click(views.getByRole('button', { name: 'Inspector' }));
+    expect(within(inspector()).getByDisplayValue('Team')).toBeInTheDocument();
+    fireEvent.keyDown(within(inspector()).getByLabelText('Name'), { key: 'Escape' });
+    expect(canvas).toHaveAttribute('aria-pressed', 'true');
+    expect(canvas).toHaveFocus();
+  });
+});
+
+describe('Clear workspace', () => {
+  const prompt = () => within(screen.getByRole('dialog', { name: 'Clear workspace?' }));
+  const clear = () => fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  const stored = () => JSON.parse(window.localStorage.getItem(STORAGE_KEY)!) as { model: TmForgeModel; beforeClear?: unknown };
+
+  async function dirtyWorkspace() {
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'one', name: 'Overview', elements: model.elements, flows: model.flows },
+      { id: 'two', name: 'Storage', elements: [{ ...model.elements[0], id: 'ledger' }], flows: [] }];
+    model.notes = [{ id: 1, message: 'Before', date: '2026-01-01T00:00:00Z' }];
+    model.threats = [{ id: 'manual:decision', manual: true, title: 'Reviewed', state: 'Accepted', justification: 'Owner accepted', elementIds: ['ledger'] }];
+    model.analysis = { disabledRuleIds: ['TM1021'], disabledPacks: ['core-hygiene'], expectedPacks: [{ id: 'local-review' }] };
+    model.metadata = { owner: 'Team' };
+    await mountEditor(model);
+    fireEvent.focus(screen.getByLabelText('Note 1 text'));
+    fireEvent.change(screen.getByLabelText('Note 1 text'), { target: { value: 'Unsaved decision' } });
+    await waitFor(() => expect(stored().model.notes?.[0].message).toBe('Unsaved decision'), { timeout: 3000 });
+    return stored().model;
+  }
+
+  afterEach(() => { Reflect.deleteProperty(window, 'showSaveFilePicker'); });
+
+  it('keeps unsaved work on Cancel, picker cancellation, or failed write', async () => {
+    const prior = await dirtyWorkspace();
+    clear();
+    fireEvent.click(prompt().getByRole('button', { name: 'Cancel' }));
+    expect(stored().model).toEqual(prior);
+    const write = vi.fn(async () => { throw new Error('disk full'); });
+    const picker = vi.fn().mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'))
+      .mockResolvedValueOnce({ name: 'model.tmforge.json', createWritable: async () => ({ write, close: vi.fn() }) });
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
+    clear();
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      fireEvent.click(prompt().getByRole('button', { name: 'Save' }));
+      await screen.findByRole('dialog', { name: 'Clear workspace?' });
+      expect(picker).toHaveBeenCalledTimes(attempt);
+      expect(stored().model).toEqual(prior);
+      expect(screen.getByLabelText('Note 1 text')).toHaveValue('Unsaved decision');
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    }
+    expect(write).toHaveBeenCalledOnce();
+    fireEvent.click(prompt().getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(undoButton());
+    expect(screen.getByLabelText('Note 1 text')).toHaveValue('Before');
+  });
+
+  it('does not discard on an unconfirmed download-only save', async () => {
+    const prior = await dirtyWorkspace();
+    Reflect.deleteProperty(window, 'showSaveFilePicker');
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:clear-test');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    try {
+      clear();
+      fireEvent.click(prompt().getByRole('button', { name: 'Save' }));
+      await screen.findByRole('dialog', { name: 'Clear workspace?' });
+      expect(download).toHaveBeenCalledOnce();
+      expect(stored().model).toEqual(prior);
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+      fireEvent.click(prompt().getByRole('button', { name: 'Cancel' }));
+    } finally { download.mockRestore(); create.mockRestore(); revoke.mockRestore(); }
+  });
+
+  it.each([false, true])('restores all discarded content in one Undo (reload first: %s)', async reload => {
+    const prior = await dirtyWorkspace();
+    clear();
+    fireEvent.click(prompt().getByRole('button', { name: 'Discard' }));
+    await expectPersisted({ elements: [], flows: [] });
+    expect(stored().model.analysis).toBeUndefined();
+    expect(stored().beforeClear).toBeDefined();
+    if (reload) {
+      cleanup();
+      vi.resetModules();
+      const { Editor } = await import('./Editor');
+      render(<ReactFlowProvider><Editor /></ReactFlowProvider>);
+    }
+    expect(undoButton()).toBeEnabled();
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(stored().model).toEqual(prior), { timeout: 3000 });
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getByLabelText('Note 1 text')).toHaveValue('Unsaved decision');
+    expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    expect(stored().beforeClear).toBeUndefined();
+  });
+
+  it('clears only after a successful save and restores the saved binding on Undo', async () => {
+    const prior = await dirtyWorkspace();
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    const close = vi.fn(async () => undefined);
+    const picker = vi.fn(async () => ({ name: 'before-clear.tmforge.json', createWritable: async () => ({ write, close }) }));
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
+    clear();
+    fireEvent.click(prompt().getByRole('button', { name: 'Save' }));
+    await expectPersisted({ elements: [], flows: [] });
+    expect(close).toHaveBeenCalledOnce();
+    expect(JSON.parse(await write.mock.calls[0][0].text())).toEqual(prior);
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(stored().model).toEqual(prior), { timeout: 3000 });
+    expect(screen.getByTitle('Editing before-clear.tmforge.json')).toBeInTheDocument();
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+    expect(picker).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Browser document replacement', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'showOpenFilePicker');
+    Reflect.deleteProperty(window, 'showSaveFilePicker');
+  });
+
+  it.each(['picker', 'file input'])('preserves dirty work until an explicit decision using the %s', async method => {
+    const { offlineEngine } = await import('./engineClient');
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      label: 'replacement engine', preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+    });
+    await mountEditor(chain());
+    await screen.findByText('replacement engine');
+    selectNodes('a');
+    addCustomProperty('Draft', 'Never written');
+    const incoming = chain();
+    incoming.elements[0].name = 'Incoming Alpha';
+    const file = new File([JSON.stringify(incoming)], 'incoming.tmforge.json');
+    const incomingWrite = vi.fn();
+    const close = vi.fn();
+    const incomingHandle = { name: file.name, getFile: async () => file, createWritable: async () => ({ write: incomingWrite, close }) };
+    const open = async () => {
+      if (method === 'picker') {
+        Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: async () => [incomingHandle] });
+        fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+      } else {
+        fireEvent.change(document.querySelector('.app input[type="file"]')!, { target: { files: [file] } });
+      }
+      return within(await screen.findByRole('dialog', { name: 'Replace workspace?' }));
+    };
+    let prompt = await open();
+    expect(prompt.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    fireEvent.click(prompt.getByRole('button', { name: 'Cancel' }));
+    expect(flow!.getNode('a')?.data.properties).toEqual({ Draft: 'Never written' });
+    expect(undoButton()).toBeEnabled();
+    expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    prompt = await open();
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    const pick = vi.fn().mockRejectedValueOnce(new DOMException('Cancel', 'AbortError'))
+      .mockResolvedValue({ name: 'original.tmforge.json', createWritable: async () => ({ write, close }) });
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: pick });
+    fireEvent.click(prompt.getByRole('button', { name: 'Save' }));
+    prompt = within(await screen.findByRole('dialog', { name: 'Replace workspace?' }));
+    expect(incomingWrite).not.toHaveBeenCalled();
+    expect(flow!.getNode('a')?.data.properties).toEqual({ Draft: 'Never written' });
+    fireEvent.click(prompt.getByRole('button', { name: method === 'picker' ? 'Save' : 'Discard' }));
+    await screen.findByTitle('Editing incoming.tmforge.json');
+    expect(flow!.getNode('a')?.data.label).toBe('Incoming Alpha');
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
+    if (method === 'picker') {
+      expect(JSON.parse(await write.mock.calls[0][0].text()).elements[0].properties).toEqual({ Draft: 'Never written' });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(incomingWrite).toHaveBeenCalledOnce());
+    } else expect(write).not.toHaveBeenCalled();
+  });
+
+  it('does not reopen stale bytes after saving to the same physical file', async () => {
+    const { offlineEngine } = await import('./engineClient');
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      label: 'same file engine', preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+    });
+    const file = new File([JSON.stringify(chain())], 'working.tmforge.json');
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    const bound = { name: file.name, getFile: async () => file, createWritable: async () => ({ write, close: vi.fn() }) };
+    const sameEntry = vi.fn(async (other: unknown) => other === bound);
+    const pick = vi.fn().mockResolvedValueOnce([bound]).mockResolvedValueOnce([{ ...bound, isSameEntry: sameEntry }]);
+    Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: pick });
+    await mountEditor(chain());
+    await screen.findByText('same file engine');
+    fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+    await screen.findByTitle('Editing working.tmforge.json');
+    selectNodes('a');
+    addCustomProperty('Draft', 'Just saved');
+    fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+    const prompt = within(await screen.findByRole('dialog', { name: 'Replace workspace?' }));
+    fireEvent.click(prompt.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sameEntry).toHaveBeenCalledWith(bound));
+    await waitFor(() => expect(document.querySelector('.app')).not.toHaveAttribute('inert'));
+    expect(flow!.getNode('a')?.data.properties).toEqual({ Draft: 'Just saved' });
+    expect(JSON.parse(await write.mock.calls[0][0].text()).elements[0].properties).toEqual({ Draft: 'Just saved' });
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
+  });
+
+  it('restores an untitled edit as unsaved until it is explicitly written', async () => {
+    await mountEditor(chain());
+    selectNodes('a');
+    addCustomProperty('Draft', 'Recovery only');
+    await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Recovery only'), { timeout: 3000 });
+    cleanup();
+    vi.resetModules();
+    const { Editor } = await import('./Editor');
+    render(<ReactFlowProvider><Editor /><FlowHandle /></ReactFlowProvider>);
+    expect(flow!.getNode('a')?.data.properties).toEqual({ Draft: 'Recovery only' });
+    expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    expect(document.querySelector('.file-chip')).toBeNull();
+  });
+});
+
 describe('Hosted Studio documents', () => {
   async function makeHost(): Promise<EditorHost> {
     const { offlineEngine } = await import('./engineClient');
@@ -424,6 +691,111 @@ describe('Hosted Studio documents', () => {
     await act(async () => { finish({ findings: [], threats: [], rulePacks: [], diagnostics: [] }); });
     expect(screen.getByText('New source')).toBeInTheDocument();
     expect(host.onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('Analysis result freshness', () => {
+  type Result = Awaited<ReturnType<IEngineClient['runAnalysis']>>;
+  const result = (message?: string): Result => ({
+    threats: [], rulePacks: [], diagnostics: [],
+    findings: message ? [{ id: 'check:ledger', severity: 'warning', ruleId: 'CHECK', message, elementIds: ['ledger'] }] : [],
+  });
+  const rename = (name: string) => {
+    selectNodes('ledger');
+    fireEvent.change(within(inspector()).getByLabelText('Name'), { target: { value: name } });
+  };
+
+  async function setup() {
+    const { offlineEngine } = await import('./engineClient');
+    const run = vi.fn<IEngineClient['runAnalysis']>();
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, { label: 'freshness engine', runAnalysis: run });
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'main', name: 'Main', elements: model.elements, flows: model.flows },
+      { id: 'storage', name: 'Storage', elements: [{ ...model.elements[0], id: 'ledger', name: 'Ledger' }], flows: [] }];
+    await mountEditor(model);
+    await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('freshness engine'));
+    return run;
+  }
+
+  it('keeps results through page navigation and deselection; only a successful current rerun replaces them', async () => {
+    const run = await setup();
+    let finish!: (value: Result) => void;
+    run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
+    await act(async () => finish(result('Original finding')));
+    expect(await screen.findByText('Original finding')).toBeInTheDocument();
+    expect(nodeEl('ledger')).toHaveClass('flagged');
+    fireEvent.click(document.querySelector('.react-flow__pane')!);
+    expect(nodeEl('ledger')).not.toHaveClass('flagged');
+    expect(screen.getByText('Original finding')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Main/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
+    expect(nodeEl('ledger')).not.toHaveClass('flagged');
+    expect(screen.queryByText('Results out of date')).not.toBeInTheDocument();
+    expect(run).toHaveBeenCalledOnce();
+    rename('Updated ledger');
+    const rerun = () => fireEvent.click(screen.getByRole('button', { name: 'Re-run analysis' }));
+    expect(screen.getByText('Results out of date')).toBeInTheDocument();
+    run.mockRejectedValueOnce(new Error('Engine unavailable'));
+    rerun();
+    await screen.findByText('Engine unavailable');
+    expect(screen.getByText('Original finding')).toBeInTheDocument();
+    run.mockResolvedValueOnce({ ...result(), findings: [{ id: 'engine-error', message: 'Evaluation failed', severity: 'error', elementIds: [] }] });
+    rerun();
+    await screen.findByText('Evaluation failed');
+    expect(screen.getByText('Original finding')).toBeInTheDocument();
+
+    run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    rerun();
+    rename('Latest ledger');
+    await act(async () => finish(result('Superseded finding')));
+    expect(screen.queryByText('Superseded finding')).not.toBeInTheDocument();
+    expect(screen.getByText('Original finding')).toBeInTheDocument();
+    run.mockResolvedValueOnce(result('Replacement finding'));
+    rerun();
+    await screen.findByText('Replacement finding');
+    expect(screen.queryByText('Original finding')).not.toBeInTheDocument();
+    expect(screen.queryByText('Results out of date')).not.toBeInTheDocument();
+    expect(run).toHaveBeenCalledTimes(5);
+  });
+
+  it('can collapse and reopen an empty result and rerun it after edits', async () => {
+    const run = await setup();
+    run.mockResolvedValue(result());
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    await screen.findByText('No findings to display.');
+    const toggle = screen.getByRole('button', { name: 'Analysis results' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('No findings to display.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
+    rename('Updated ledger');
+    expect(screen.getByText('Results out of date')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.getByText('No findings to display.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Re-run analysis' }));
+    await waitFor(() => expect(screen.queryByText('Results out of date')).not.toBeInTheDocument());
+    expect(screen.getByText('No findings to display.')).toBeInTheDocument();
+  });
+
+  it('keeps the most recent run when undoing an edit that predates that run', async () => {
+    const run = await setup();
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
+    selectNodes('ledger');
+    const name = within(inspector()).getByLabelText('Name');
+    fireEvent.focus(name);
+    fireEvent.change(name, { target: { value: 'Evaluated name' } });
+    run.mockResolvedValue(result('Latest run'));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    await screen.findByText('Latest run');
+    fireEvent.click(undoButton());
+    expect(await screen.findByText('Results out of date')).toBeInTheDocument();
+    expect(screen.getByText('Latest run')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+    expect(screen.getByText('Latest run')).toBeInTheDocument();
+    expect(screen.queryByText('Results out of date')).not.toBeInTheDocument();
+    expect(run).toHaveBeenCalledOnce();
   });
 });
 
@@ -1530,6 +1902,130 @@ describe('Editor source-preserving imports', () => {
       expect(saved?.threats).toEqual(imported.threats);
       expect(saved?.diagrams?.[0]).toMatchObject({ id: 'source-page', name: 'Imported page' });
       expect(saved?.diagrams?.[0].source).toEqual(imported.diagrams[0].source);
+    } finally {
+      Reflect.deleteProperty(window, 'showOpenFilePicker');
+      Reflect.deleteProperty(window, 'showSaveFilePicker');
+    }
+  });
+});
+
+describe('Lone page names', () => {
+  it('keeps untouched saves flat and carries a renamed page through recovery and file reopen', async () => {
+    const { offlineEngine } = await import('./engineClient');
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    const picker = vi.fn(async () => ({ name: 'single.tmforge.json', createWritable: async () => ({ write, close: async () => undefined }) }));
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
+    try {
+      await mountEditor(chain());
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      const flat = await offlineEngine.read(await write.mock.calls[0][0].text());
+      expect(flat.diagrams).toBeUndefined();
+      const tab = screen.getByRole('tab', { name: 'Page 1' });
+      fireEvent.keyDown(tab, { key: 'F2' });
+      const input = within(tab).getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'Payments' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+      await waitFor(() => expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!).model.diagrams?.[0]?.name).toBe('Payments'), { timeout: 3000 });
+
+      cleanup();
+      vi.resetModules();
+      const { Editor } = await import('./Editor');
+      render(<ReactFlowProvider><Editor /></ReactFlowProvider>);
+      expect(screen.getByRole('tab', { name: 'Payments' })).toBeInTheDocument();
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(document.querySelector('.save-status')).toHaveClass('clean'));
+      const saved = await offlineEngine.read(await write.mock.calls[1][0].text());
+      expect(saved.diagrams).toEqual([{ id: pagesFromModel(flat)[0].id, name: 'Payments', elements: flat.elements, flows: flat.flows }]);
+      expect(pagesFromModel(saved)[0].name).toBe('Payments');
+    } finally { Reflect.deleteProperty(window, 'showSaveFilePicker'); }
+  });
+});
+
+describe('Browser merge drafts', () => {
+  it('isolates canvas shortcuts, traps focus and returns it to the Merge command', async () => {
+    await mountEditor(chain());
+    selectNodes('a');
+    const trigger = screen.getByRole('button', { name: 'Merge' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = within(screen.getByRole('dialog', { name: 'Merge models' }));
+    const close = dialog.getByRole('button', { name: 'Close' });
+    expect(close).toHaveFocus();
+    expect(document.querySelector('.app')).toHaveAttribute('inert');
+    fireEvent.keyDown(close, { key: 'Backspace' });
+    fireEvent.keyDown(window, { key: 'Delete' });
+    fireEvent.keyUp(window, { key: 'Delete' });
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(dialog.getByLabelText('Theirs (incoming)')).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(close).toHaveFocus();
+    expect(canvasNodeIds()).toContain('a');
+    fireEvent.keyDown(close, { key: 'Escape' });
+    expect(trigger).toHaveFocus();
+    expect(document.querySelector('.app')).not.toHaveAttribute('inert');
+    fireEvent.keyDown(document.querySelector('.react-flow')!, { key: 'Delete' });
+    await waitFor(() => expect(canvasNodeIds()).not.toContain('a'));
+    fireEvent.click(undoButton());
+    expect(canvasNodeIds()).toContain('a');
+  });
+
+  it('detaches from the original, stays unsaved through cancellation and only becomes clean after the canonical write closes', async () => {
+    const { offlineEngine } = await import('./engineClient');
+    const source: TmForgeModel = { ...chain() as TmForgeModel, notes: [{ id: 1, date: '2026-11-20T00:00:00Z', message: 'Reviewed decision' }] };
+    const merged = structuredClone(source);
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      label: 'merge draft engine', merge: async () => ({ merged, conflicts: [] }),
+      preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+    });
+    const originalWrite = vi.fn();
+    let finishOriginal!: () => void;
+    const originalClose = vi.fn(() => new Promise<void>(resolve => { finishOriginal = resolve; }));
+    const bytes = new TextEncoder().encode(JSON.stringify(source));
+    const open = vi.fn(async () => [{ name: 'original.tmforge.json', getFile: async () => new Blob([bytes]), createWritable: async () => ({ write: originalWrite, close: originalClose }) }]);
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    let finishClose!: () => void;
+    const close = vi.fn(() => new Promise<void>(resolve => { finishClose = resolve; }));
+    const pick = vi.fn().mockRejectedValueOnce(new DOMException('Canceled', 'AbortError'))
+      .mockResolvedValueOnce({ name: 'merged.tmforge.json', createWritable: async () => ({ write, close }) });
+    Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: open });
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: pick });
+    try {
+      await mountEditor(source);
+      await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('merge draft engine'));
+      fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+      await screen.findByText('original.tmforge.json');
+      const status = document.querySelector('.save-status');
+      expect(status).toHaveClass('clean');
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(originalClose).toHaveBeenCalledOnce());
+      fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+      const dialog = within(screen.getByRole('dialog', { name: 'Merge models' }));
+      for (const side of ['Ours (your version)', 'Theirs (incoming)']) {
+        fireEvent.change(dialog.getByLabelText(side), { target: { files: [new File([bytes], 'side.tmforge.json')] } });
+      }
+      fireEvent.click(dialog.getByRole('button', { name: 'Merge' }));
+      fireEvent.click(await dialog.findByRole('button', { name: 'Load into editor' }));
+      expect(status).toHaveClass('dirty');
+      await act(async () => finishOriginal());
+      expect(status).toHaveClass('dirty');
+      expect(screen.getByText('merged.tmforge.json')).toBeInTheDocument();
+      const save = screen.getByRole('button', { name: 'Save' });
+      await act(async () => { fireEvent.click(save); });
+      expect(pick).toHaveBeenNthCalledWith(1, { suggestedName: 'merged.tmforge.json' });
+      expect(write).not.toHaveBeenCalled();
+      expect(status).toHaveClass('dirty');
+      fireEvent.click(save);
+      await waitFor(() => expect(close).toHaveBeenCalledOnce());
+      expect(status).toHaveClass('dirty');
+      await act(async () => finishClose());
+      expect(status).toHaveClass('clean');
+      expect(originalWrite).toHaveBeenCalledOnce();
+      const saved = write.mock.calls[0][0];
+      expect(saved.type).toBe('application/json');
+      expect((await offlineEngine.read(await saved.text())).notes).toEqual(merged.notes);
     } finally {
       Reflect.deleteProperty(window, 'showOpenFilePicker');
       Reflect.deleteProperty(window, 'showSaveFilePicker');

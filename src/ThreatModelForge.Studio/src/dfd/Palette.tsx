@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { StencilIcon } from './icons';
 import type { PackInfo, StencilInfo } from './engineClient';
 
@@ -13,6 +13,8 @@ interface PaletteProps {
   disabledPacks: string[];
   onTogglePack: (packId: string) => void;
   onToggleFavorite: (stencilId: string) => void;
+  onPlace: (stencil: StencilInfo) => void;
+  searchRef?: Ref<HTMLInputElement>;
 }
 
 /** Groups stencils by category, preserving the catalog's insertion order. */
@@ -66,27 +68,28 @@ function StencilItem({
   stencil,
   isFavorite,
   onToggleFavorite,
+  onPlace,
 }: {
   stencil: StencilInfo;
   isFavorite: boolean;
   onToggleFavorite: (stencilId: string) => void;
+  onPlace: (stencil: StencilInfo) => void;
 }) {
   return (
-    <div
-      className="stencil"
-      draggable
-      onDragStart={(e) => {
-        e.dataTransfer.setData('application/tmforge-stencil', stencil.id);
-        e.dataTransfer.effectAllowed = 'move';
-      }}
-    >
-      <span className={`stencil-glyph glyph-${stencil.base}`} aria-hidden>
-        <StencilIcon id={stencil.id} base={stencil.base} size={20} />
-      </span>
-      <span className="stencil-text">
-        <span className="stencil-label">{stencil.label}</span>
-        <span className="stencil-blurb">{stencil.blurb}</span>
-      </span>
+    <div className="stencil">
+      <button type="button" className="stencil-place" draggable aria-label={`Place ${stencil.label}`} title={`Place ${stencil.label}`}
+        onClick={() => onPlace(stencil)} onDragStart={event => {
+          event.dataTransfer.setData('application/tmforge-stencil', stencil.id);
+          event.dataTransfer.effectAllowed = 'move';
+        }}>
+        <span className={`stencil-glyph glyph-${stencil.base}`} aria-hidden>
+          <StencilIcon id={stencil.id} base={stencil.base} size={20} />
+        </span>
+        <span className="stencil-text">
+          <span className="stencil-label">{stencil.label}</span>
+          <span className="stencil-blurb">{stencil.blurb}</span>
+        </span>
+      </button>
       <button
         type="button"
         className={`stencil-fav${isFavorite ? ' is-fav' : ''}`}
@@ -114,6 +117,8 @@ export function Palette({
   disabledPacks,
   onTogglePack,
   onToggleFavorite,
+  onPlace,
+  searchRef,
 }: PaletteProps) {
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -145,11 +150,17 @@ export function Palette({
     <aside className="palette">
       <h2 className="palette-title">Stencils</h2>
       <input
+        ref={searchRef}
         className="palette-search"
         type="search"
         placeholder="Search stencils"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.repeat || event.nativeEvent.isComposing || !searching) return;
+          const first = visible.find(item => item.label.toLowerCase() === needle || item.id.toLowerCase() === needle) ?? packGroups[0]?.categories[0]?.[1][0];
+          if (first) { event.preventDefault(); onPlace(first); }
+        }}
         aria-label="Search stencils"
       />
 
@@ -177,7 +188,7 @@ export function Palette({
         <div className="palette-group">
           <h3 className="palette-group-title">Favorites</h3>
           {favoriteStencils.map((s) => (
-            <StencilItem key={`fav-${s.id}`} stencil={s} isFavorite onToggleFavorite={onToggleFavorite} />
+            <StencilItem key={`fav-${s.id}`} stencil={s} isFavorite onToggleFavorite={onToggleFavorite} onPlace={onPlace} />
           ))}
         </div>
       )}
@@ -189,6 +200,7 @@ export function Palette({
             <StencilItem
               key={`recent-${s.id}`}
               stencil={s}
+              onPlace={onPlace}
               isFavorite={favorites.has(s.id)}
               onToggleFavorite={onToggleFavorite}
             />
@@ -228,6 +240,7 @@ export function Palette({
                       <StencilItem
                         key={s.id}
                         stencil={s}
+                        onPlace={onPlace}
                         isFavorite={favorites.has(s.id)}
                         onToggleFavorite={onToggleFavorite}
                       />

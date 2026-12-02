@@ -407,6 +407,7 @@ export function ThreatsPanel({
           onCancel={() => setAdding(false)}
         />
       ) : null}
+      {threats.length === 0 && findings.length === 0 && <p className="val-empty">No findings to display.</p>}
       {ordered.map((category) => {
         const items = byCategory.get(category) ?? [];
         return (
