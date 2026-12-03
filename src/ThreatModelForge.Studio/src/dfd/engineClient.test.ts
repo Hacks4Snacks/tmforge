@@ -25,9 +25,9 @@ describe('OfflineEngineClient — the honest fallback contract', () => {
     const stencils = await offlineEngine.getStencils();
     const packs = await offlineEngine.getStencilPacks();
 
-    expect(stencils.length).toBeGreaterThan(0);
-    expect(stencils.every((s) => typeof s.id === 'string' && s.id.length > 0)).toBe(true);
-    expect(packs.length).toBeGreaterThan(0);
+    expect(stencils.map(stencil => stencil.id)).toEqual(['process', 'datastore', 'external', 'boundary', 'human-actor']);
+    expect(stencils.every(stencil => stencil.pack === 'generic')).toBe(true);
+    expect(packs).toEqual([{ id: 'generic', name: 'Generic', count: 5 }]);
   });
 
   it('has no rule catalog or property schema without the engine', async () => {

@@ -111,6 +111,10 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M3.6 7.2l8.4 6 8.4-6" />
     </>
   ),
+  bucket: <><ellipse cx="12" cy="5.5" rx="8" ry="2.5" /><path d="m4 5.5 2 13c.5 3 11.5 3 12 0l2-13" /></>,
+  journal: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8 3v18m3-13h5m-5 4h5m-5 4h3" /></>,
+  branch: <><path d="M7 6.5v11m2-5c5 0 8-2 8-6" /><circle cx="7" cy="4.5" r="2" /><circle cx="7" cy="19.5" r="2" /><circle cx="17" cy="4.5" r="2" /></>,
+  inspect: <><path d="M11 20H5V3h12v5M8 7h5" /><circle cx="15" cy="14" r="4" /><path d="m18 17 3 3" /></>,
 
   // --- identity / secrets ---
   idbadge: (
@@ -136,6 +140,7 @@ const ICONS: Record<string, ReactNode> = {
   ),
 
   // --- network ---
+  firewall: <><rect x="2.5" y="4.5" width="19" height="15" rx="1" /><path d="M3 9.5h18M3 14.5h18M8 4.5v5m8-5v5m-4 0v5m-4 0v5m8-5v5" /></>,
   network: (
     <>
       <circle cx="12" cy="5" r="2.3" />
@@ -188,6 +193,32 @@ const STENCIL_ICON: Record<string, string> = {
   'azure-subnet': 'grid',
   'app-gateway': 'gateway',
   'private-endpoint': 'plug',
+  'azure-api-management': 'api',
+  'k8s-admission-webhook': 'plug',
+  'k8s-operator': 'hexnode',
+  'audit-log': 'journal',
+  'message-queue': 'relay',
+  'network-firewall': 'firewall',
+  'network-load-balancer': 'gateway',
+  'network-reverse-proxy': 'network',
+  'network-dns-resolver': 'globe',
+  'network-vpn-gateway': 'plug',
+  'network-bastion-host': 'server',
+  'aws-api-gateway': 'gateway',
+  'aws-lambda': 'bolt',
+  'aws-ec2': 'server',
+  'aws-s3': 'bucket',
+  'aws-sqs': 'relay',
+  'aws-iam-role': 'idbadge',
+  'source-repository': 'branch',
+  'build-runner': 'server',
+  'signing-service': 'key',
+  'provenance-store': 'journal',
+  'deployment-verifier': 'inspect',
+  'gcp-cloud-run': 'hexnode',
+  'gcp-cloud-storage': 'bucket',
+  'gcp-pubsub-topic': 'relay',
+  'gcp-service-account': 'idbadge',
 };
 
 const BASE_ICON: Record<DfdKind, string> = {

@@ -46,6 +46,22 @@ Stencil pack visibility does not change analysis rules. Stencils specialize thes
 | **External Entity** | An actor or system outside your control (user, browser, third party). |
 | **Trust Boundary** | A resizable region where the trust level changes (VNet, DMZ, subnet). |
 
+The engine adds specialized packs without expanding them on first use. Open a pack heading or
+search by role or service name (for example, `jump host`, `S3`, `APIM`, or `Cloud Run`).
+
+| Pack | What to place |
+| --- | --- |
+| **Network & Edge** | Firewall, load balancer, reverse proxy, DNS resolver, VPN gateway, bastion host. |
+| **AWS Core** | API Gateway, Lambda, EC2, S3 bucket, SQS queue, RDS, IAM role, AWS account boundary. |
+| **CI/CD & Software Supply Chain** | Source repository, build runner, signing service, provenance store, deployment verifier. For container images, reuse **Kubernetes > Container Registry**. |
+| **Google Cloud Core** | Cloud Run, Cloud Storage bucket, Pub/Sub topic, Cloud SQL, service account, project boundary. |
+
+For vendor-neutral **Audit Log** and **Message Queue**, open **Web & Client > Application Data**.
+**Admission Webhook** and **Operator / Controller** are in Kubernetes; **Azure API Management** is in Azure.
+These additions start with security controls set to `Unknown` where applicable. Audit Log identifies
+that it holds log data, not that it is encrypted or immutable. Likewise, placing a signing service
+does not establish that deployments verify signatures; model the verifier separately when it exists.
+
 ### Drawing data flows
 
 Hover a node to reveal its ports, then drag from any port to another node. Connections use React
