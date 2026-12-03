@@ -559,8 +559,10 @@ describe('Browser document replacement', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByPlaceholderText('Why is this risk accepted?'), { target: { value: 'Reviewed rationale' } });
     expect(document.querySelector('.save-status')).toHaveClass('dirty');
-    const toggle = screen.getByRole('button', { name: 'Analysis results' });
-    fireEvent.click(toggle);
+    const toggle = screen.getByRole('button', { name: 'Analysis Results' });
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByPlaceholderText('Why is this risk accepted?')).not.toBeVisible();
     fireEvent.click(toggle);
     expect(screen.getByPlaceholderText('Why is this risk accepted?')).toHaveValue('Reviewed rationale');
     if (method === 'shortcut') fireEvent.keyDown(screen.getByPlaceholderText('Why is this risk accepted?'), { key: 's', ctrlKey: true });
@@ -917,7 +919,9 @@ describe('Analysis result freshness', () => {
   async function setup() {
     const { offlineEngine } = await import('./engineClient');
     const run = vi.fn<IEngineClient['runAnalysis']>();
-    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, { label: 'freshness engine', runAnalysis: run });
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, { label: 'freshness engine', runAnalysis: run,
+      getRules: async () => [{ id: 'CHECK', pack: 'core-hygiene', severity: 'warning', description: 'Check the ledger.', helpText: 'Review the model.' }],
+      getRulePacks: async () => [{ id: 'core-hygiene', name: 'Model hygiene', count: 1 }] });
     const model = chain() as TmForgeModel;
     model.diagrams = [{ id: 'main', name: 'Main', elements: model.elements, flows: model.flows },
       { id: 'storage', name: 'Storage', elements: [{ ...model.elements[0], id: 'ledger', name: 'Ledger' }], flows: [] }];
@@ -973,18 +977,86 @@ describe('Analysis result freshness', () => {
     expect(run).toHaveBeenCalledTimes(5);
   });
 
+  it('opens only the requested analysis panel and allows both panels to be collapsed', async () => {
+    const run = await setup();
+    run.mockResolvedValue(result('Panel finding'));
+    const rules = screen.getByRole('button', { name: /^Analysis Rules$/i });
+    fireEvent.click(rules);
+    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByTitle('What does this rule check?'));
+    const help = screen.getByText('Review the model.');
+    expect(help).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    const results = await screen.findByRole('button', { name: /^Analysis results$/i });
+    const finding = await screen.findByText('Panel finding');
+    expect(results).toHaveAttribute('aria-expanded', 'true');
+    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('region', { name: /^Analysis results$/i })).toHaveAttribute('id', results.getAttribute('aria-controls'));
+    expect(screen.queryByRole('region', { name: /^Analysis rules$/i })).toBeNull();
+    expect(help).not.toBeVisible();
+    expect(finding).toBeVisible();
+    fireEvent.click(rules);
+    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    expect(help).toBeVisible();
+    expect(results).toHaveAttribute('aria-expanded', 'false');
+    expect(finding).not.toBeVisible();
+    fireEvent.click(results);
+    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    expect(finding).toBeVisible();
+    fireEvent.click(results);
+    expect(results).toHaveAttribute('aria-expanded', 'false');
+    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    expect(finding).not.toBeVisible();
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the chosen disclosure on a failed or superseded reveal and during a background rule refresh', async () => {
+    const run = await setup();
+    const analyze = screen.getByRole('button', { name: 'Analyze' });
+    const rules = screen.getByRole('button', { name: /^Analysis Rules/i });
+    fireEvent.click(rules);
+    run.mockRejectedValueOnce(new Error('Cannot evaluate'));
+    fireEvent.click(analyze);
+    await screen.findByText('Cannot evaluate');
+    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('button', { name: /^Analysis Results$/i })).toBeNull();
+
+    let finish!: (value: Result) => void;
+    run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(analyze);
+    fireEvent.click(rules);
+    await act(async () => finish(result('Finished in the background')));
+    const results = screen.getByRole('button', { name: /^Analysis Results$/i });
+    expect(results).toHaveAttribute('aria-expanded', 'false');
+    expect(rules).toHaveAttribute('aria-expanded', 'false');
+
+    run.mockResolvedValue(result('Latest result'));
+    fireEvent.click(analyze);
+    expect(await screen.findByText('Latest result')).toBeVisible();
+    fireEvent.click(rules);
+    const pack = within(screen.getByRole('region', { name: /^Analysis Rules/i })).getByTitle(/^Disable the /);
+    run.mockResolvedValueOnce(result('Refreshed without switching'));
+    fireEvent.click(pack);
+    expect(await screen.findByText('Refreshed without switching')).not.toBeVisible();
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    expect(results).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('can collapse and reopen an empty result and rerun it after edits', async () => {
     const run = await setup();
     run.mockResolvedValue(result());
     fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
     await screen.findByText('No findings to display.');
-    const toggle = screen.getByRole('button', { name: 'Analysis results' });
+    const toggle = screen.getByRole('button', { name: 'Analysis Results' });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByText('No findings to display.')).not.toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
     rename('Updated ledger');
     expect(screen.getByText('Results out of date')).toBeInTheDocument();
+    expect(toggle).toHaveAccessibleDescription('Results out of date');
+    expect(screen.queryByRole('button', { name: 'Re-run analysis' })).toBeNull();
     fireEvent.click(toggle);
     expect(screen.getByText('No findings to display.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Re-run analysis' }));

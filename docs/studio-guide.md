@@ -294,8 +294,13 @@ and are **overlaid on the offending nodes and edges**, so you can see exactly wh
 multi-page model, tabs that carry findings are badged. Click a threat or finding to narrow the overlay
 to only the objects it impacts and jump to their page. Open the inspector, set the missing property
 (e.g. a flow's protocol), and re-analyze. Clicking blank canvas clears the highlights, not the results.
-After an edit the previous results remain visible as **Results out of date** until a successful rerun.
-A completed analysis with zero findings still opens the register and offers **Add threat**.
+**Analysis Rules** and **Analysis Results** open one at a time. Select the open button again to
+collapse it. Switching panels preserves rule help, result filters, and unfinished threat edits.
+**Analyze** opens Results on success unless you choose another panel while it runs. Changing rule
+selections refreshes existing results without leaving Rules. A run with zero findings still offers **Add threat**.
+
+After an analysis-relevant edit, the closed Results button indicates stale findings. Open it for
+**Results out of date** and **Re-run analysis**; the previous register stays available until a successful rerun.
 
 On startup Studio first probes HTTP, then tries a staged in-browser WASM engine. A static demo build
 skips the HTTP probe. If neither is available, offline authoring remains usable, but the offline

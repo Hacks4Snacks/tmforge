@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   ReactFlow,
@@ -545,7 +545,18 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const ruleWrites = useRef(Promise.resolve());
   const acceptedRuleSources = useRef(new WeakMap<IEngineClient, RuleSource[]>());
   useEffect(() => () => { ruleRequest.current++; }, [engine]);
-  const [showRules, setShowRules] = useState(false);
+  const [analysisPanel, setAnalysisPanel] = useState<'rules' | 'results' | null>(null);
+  const [rulesVisited, setRulesVisited] = useState(false);
+  const analysisPanelChoice = useRef(0);
+  const toggleAnalysisPanel = (panel: 'rules' | 'results') => {
+    analysisPanelChoice.current++;
+    if (panel === 'rules') setRulesVisited(true);
+    setAnalysisPanel(current => current === panel ? null : panel);
+  };
+  const analysisId = useId();
+  const rulesId = `${analysisId}-rules`, resultsId = `${analysisId}-results`;
+  const showRules = analysisPanel === 'rules';
+  const resultsExpanded = analysisPanel === 'results';
   const [compactPanel, setCompactPanel] = useState<'canvas' | 'stencils' | 'inspector'>('canvas');
   const [railPinned, setRailPinned] = useState(() => {
     try { return window.localStorage.getItem(RAIL_PIN_KEY) === 'true'; } catch { return false; }
@@ -622,7 +633,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const analysisRequestRef = useRef(0);
   const [pendingAnalysis, setPendingAnalysis] = useState<number>();
   const [analysisAnnouncement, setAnalysisAnnouncement] = useState('');
-  const [resultsExpanded, setResultsExpanded] = useState(true);
   const threatDraft = useRef<ThreatDraftAction | null>(null);
   const [hasThreatDraft, setHasThreatDraft] = useState(false);
   const registerThreatDraft = useCallback((apply: ThreatDraftAction | null) => {
@@ -654,6 +664,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const latestAnalysisInput = useRef(analysisInput);
   latestAnalysisInput.current = analysisInput;
   const [analysisBasis, setAnalysisBasis] = useState<typeof analysisInput>();
+  const hasAnalysisResults = Boolean(analysisBasis || threats.length || findings.length);
   const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== analysisJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
   const [savedJson, setSavedJson] = useState(initialWorkspace.savedJson ?? currentJson);
   const dirty = hasThreatDraft || (host?.dirty ?? (currentJson !== savedJson));
@@ -1255,7 +1266,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     let issue: string | undefined;
     flushSync(() => { issue = apply(); });
     if (issue) {
-      setResultsExpanded(true);
+      setAnalysisPanel('results');
       toast(issue, 'error');
     }
     return !issue;
@@ -1688,8 +1699,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   // register and the model-hygiene findings projected from the same detection pass, so they share one
   // panel: the register leads, non-threat findings trail. The register carries the model's acceptance
   // triage, so accepted risks come back Accepted.
-  const runAnalyze = useCallback(async () => {
+  const runAnalyze = useCallback(async (revealResults = false) => {
     const request = ++analysisRequestRef.current;
+    const panelChoice = analysisPanelChoice.current;
     const key = documentKey.current;
     const review = reviewVersionRef.current;
     const isCurrent = () => request === analysisRequestRef.current && key === documentKey.current && analysisInput === latestAnalysisInput.current && review === reviewVersionRef.current;
@@ -1720,6 +1732,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setFindings(analysis.otherFindings);
     setRuleBundle(analysis.ruleBundle);
     setAnalysisBasis({ ...analysisInput });
+    if (revealResults && panelChoice === analysisPanelChoice.current) setAnalysisPanel('results');
     const threatCount = analysis.threats.length;
     const findingCount = analysis.otherFindings.length;
     setAnalysisAnnouncement(`Analysis complete: ${threatCount} ${threatCount === 1 ? 'threat' : 'threats'}, ${findingCount} other ${findingCount === 1 ? 'finding' : 'findings'}.`);
@@ -2047,7 +2060,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         setFindings([]);
         setThreats([]);
         setAnalysisBasis(undefined);
-        setResultsExpanded(true);
+        setAnalysisPanel(null);
+        setRulesVisited(false);
       }
       setThreatTriage(model.threats ?? []);
       setMetadata(model.metadata);
@@ -2232,7 +2246,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     analysisRequestRef.current++;
     setPendingAnalysis(undefined);
     setAnalysisBasis(undefined);
-    setResultsExpanded(true);
+    setAnalysisPanel(null);
+    setRulesVisited(false);
     setSelection({ nodes: [], edges: [] });
   }, [currentJson, currentModel, activePageId, fileName, savedJson, nativeSource, dirty, host, takeSnapshot, setNodes, setEdges]);
 
@@ -2369,6 +2384,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor],
   );
 
+  const rulesContent = useMemo(() => rulesVisited && <AnalysisSettings
+    rules={rules} packs={rulePacks} disabledPacks={disabledRulePacks} disabledRuleIds={disabledRuleIds}
+    ruleBundle={ruleBundle} expectedPacks={expectedPacks} onTogglePack={toggleRulePack} onToggleRule={toggleRule}
+    onLoadRuleFile={file => void changeRuleFile(file)} onClearRuleFile={() => void changeRuleFile()} />,
+  [rulesVisited, rules, rulePacks, disabledRulePacks, disabledRuleIds, ruleBundle, expectedPacks, toggleRulePack, toggleRule, changeRuleFile]);
+
   const selectedNodes = useMemo(() => {
     const ids = new Set(selection.nodes);
     return nodes.filter((n) => ids.has(n.id));
@@ -2402,7 +2423,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         }}
         dirty={dirty}
         fileName={host?.fileName ?? fileName}
-        onAnalyze={() => { setResultsExpanded(true); void runAnalyze(); }}
+        onAnalyze={() => void runAnalyze(true)}
         onReport={downloadReport}
         onClear={() => requestReplacement({ kind: 'clear' })}
         analyzing={pendingAnalysis !== undefined}
@@ -2514,59 +2535,46 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                   />
                 )}
               </div>
-                <div className="val-panel">
-                  <button
-                    type="button"
-                    className="val-panel-toggle"
-                    onClick={() => setShowRules((v) => !v)}
-                    aria-expanded={showRules}
-                  >
-                    <span className={`val-caret${showRules ? ' open' : ''}`} aria-hidden>
-                      ▸
-                    </span>
-                    Analysis Rules
-                    {disabledRulePacks.length + disabledRuleIds.length > 0 ? (
+              <div className="val-panel">
+                <div className="analysis-triggers" role="group" aria-label="Analysis panels">
+                  <button type="button" id={`${rulesId}-toggle`} className="val-panel-toggle" aria-controls={rulesId}
+                    aria-expanded={showRules} onClick={() => toggleAnalysisPanel('rules')}>
+                    <span className={`val-caret${showRules ? ' open' : ''}`} aria-hidden>▸</span> Analysis Rules
+                    {disabledRulePacks.length + disabledRuleIds.length > 0 && (
                       <span className="val-off-count">{disabledRulePacks.length + disabledRuleIds.length} off</span>
-                    ) : null}
+                    )}
                   </button>
-                  {showRules && (
-                    <AnalysisSettings
-                      rules={rules}
-                      packs={rulePacks}
-                      disabledPacks={disabledRulePacks}
-                      disabledRuleIds={disabledRuleIds}
-                      ruleBundle={ruleBundle}
-                      expectedPacks={expectedPacks}
-                      onTogglePack={toggleRulePack}
-                      onToggleRule={toggleRule}
-                      onLoadRuleFile={file => void changeRuleFile(file)}
-                      onClearRuleFile={() => void changeRuleFile()}
-                    />
-                  )}
-                  {(analysisBasis || threats.length > 0 || findings.length > 0) && <>
-                    <button type="button" className="val-panel-toggle" aria-expanded={resultsExpanded} onClick={() => setResultsExpanded(value => !value)}>
-                      <span className={`val-caret${resultsExpanded ? ' open' : ''}`} aria-hidden>▸</span> Analysis results
-                    </button>
-                    {analysisStale && <div className="analysis-stale">
-                      <span role="status">Results out of date</span>
-                      <button type="button" className="threat-action" disabled={pendingAnalysis !== undefined} onClick={() => void runAnalyze()}>
-                        {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing...'}
-                      </button>
-                    </div>}
-                    <div hidden={!resultsExpanded}><ThreatsPanel
-                      pages={pages}
-                      onPendingDraft={registerThreatDraft}
-                      threats={threats}
-                      findings={findings}
-                      onSelect={jumpToElements}
-                      offPageLabel={offPageLabel}
-                      onEditThreat={editThreat}
-                      onAddThreat={addThreat}
-                      onDeleteThreat={deleteThreat}
-                      scopeOptions={scopeOptions}
-                    /></div>
-                  </>}
+                  {hasAnalysisResults && <button type="button" id={`${resultsId}-toggle`} className="val-panel-toggle" aria-controls={resultsId}
+                    aria-expanded={resultsExpanded} onClick={() => toggleAnalysisPanel('results')}
+                    data-stale={analysisStale || undefined} aria-describedby={analysisStale ? `${resultsId}-status` : undefined}
+                    title={analysisStale ? 'Results out of date' : undefined}>
+                    <span className={`val-caret${resultsExpanded ? ' open' : ''}`} aria-hidden>▸</span> Analysis Results
+                  </button>}
                 </div>
+                <div id={rulesId} role="region" aria-labelledby={`${rulesId}-toggle`} className="analysis-panel-content" hidden={!showRules}>
+                  {rulesContent}
+                </div>
+                {hasAnalysisResults && <div id={resultsId} role="region" aria-labelledby={`${resultsId}-toggle`} className="analysis-panel-content" hidden={!resultsExpanded}>
+                  {analysisStale && <div className="analysis-stale">
+                    <span id={`${resultsId}-status`} role="status">Results out of date</span>
+                    <button type="button" className="threat-action" disabled={pendingAnalysis !== undefined} onClick={() => void runAnalyze()}>
+                      {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing...'}
+                    </button>
+                  </div>}
+                  <ThreatsPanel
+                    pages={pages}
+                    onPendingDraft={registerThreatDraft}
+                    threats={threats}
+                    findings={findings}
+                    onSelect={jumpToElements}
+                    offPageLabel={offPageLabel}
+                    onEditThreat={editThreat}
+                    onAddThreat={addThreat}
+                    onDeleteThreat={deleteThreat}
+                    scopeOptions={scopeOptions}
+                  />
+                </div>}
+              </div>
             </Panel>
           </ReactFlow>
           <input
