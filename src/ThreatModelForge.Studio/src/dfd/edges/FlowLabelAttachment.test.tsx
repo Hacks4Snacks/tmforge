@@ -3,11 +3,13 @@ import { createPortal } from 'react-dom';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DfdActionsContext } from '../editorContext';
-import { FlowLabelAttachment } from './FlowEdge';
+import { Position } from '@xyflow/react';
+import { FlowEdge, FlowLabelAttachment } from './FlowEdge';
 
-vi.mock('@xyflow/react', () => ({ EdgeLabelRenderer: ({ children }: { children: ReactNode }) => createPortal(children, document.body),
+vi.mock('@xyflow/react', async importOriginal => ({ ...await importOriginal<typeof import('@xyflow/react')>(),
+  EdgeLabelRenderer: ({ children }: { children: ReactNode }) => createPortal(children, document.body),
   useStore: () => 2,
-  useReactFlow: () => ({ screenToFlowPosition: ({ x, y }: { x: number; y: number }, options: { snapToGrid: boolean }) => {
+  useReactFlow: () => ({ getZoom: () => 2, screenToFlowPosition: ({ x, y }: { x: number; y: number }, options: { snapToGrid: boolean }) => {
     expect(options.snapToGrid).toBe(false);
     return { x: x / 2, y: y / 2 };
   } }),
@@ -32,7 +34,7 @@ function Fixture({ width = 100, value, editable = true }: { width?: number; valu
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  commit.mockClear();
+  vi.clearAllMocks();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -44,6 +46,68 @@ function grip() {
 
 const start = { pointerId: 7, button: 0, clientX: 100, clientY: 0 };
 const end = { ...start, clientX: 207, clientY: 100 };
+
+function LabelFixture({ text = 'Transfer' }: { text?: string }) {
+  return <DfdActionsContext.Provider value={actions}><svg><FlowEdge id="flow1" source="a" target="b" label={text}
+    sourceX={0} sourceY={0} targetX={100} targetY={100} sourcePosition={Position.Right} targetPosition={Position.Left}
+    data={{ labelOffset: { x: -40, y: 30 }, labelAnchor: 0.7 }} /></svg></DfdActionsContext.Provider>;
+}
+
+function renderLabel() {
+  render(<LabelFixture />);
+  const label = screen.getByRole('button', { name: 'Transfer' });
+  Object.assign(label, { setPointerCapture: vi.fn() });
+  return label;
+}
+
+describe('Flow text box', () => {
+  it('discards canceled drags and zero-net movement without recording history', () => {
+    const label = renderLabel();
+    const original = label.parentElement!.style.transform;
+    for (const abort of [() => fireEvent.pointerCancel(label, end), () => fireEvent.lostPointerCapture(label, end), () => fireEvent.keyDown(label, { key: 'Escape' }), () => fireEvent.pointerUp(label, start)]) {
+      fireEvent.pointerDown(label, start); fireEvent.pointerMove(label, end);
+      expect(label.parentElement!.style.transform).not.toBe(original);
+      abort(); fireEvent.pointerUp(label, end);
+      expect(label.parentElement!.style.transform).toBe(original);
+    }
+    expect(actions.beginEdit).not.toHaveBeenCalled();
+    expect(actions.setEdgeLabelOffset).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('commits only the initiating pointer release once at the final position', () => {
+    const label = renderLabel();
+    fireEvent.pointerDown(label, start); fireEvent.pointerMove(label, end);
+    fireEvent.pointerUp(label, { ...end, pointerId: 8 });
+    expect(actions.beginEdit).not.toHaveBeenCalled();
+    fireEvent.pointerUp(label, { ...end, clientX: 200 }); fireEvent.lostPointerCapture(label, end);
+    expect(actions.setEdgeLabelOffset.mock.calls).toEqual([['flow1', { x: 10, y: 80 }]]);
+    expect(actions.beginEdit).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('records only a changed inline rename, not Escape, untouched blur or a second blur after Enter', () => {
+    renderLabel();
+    const edit = () => { fireEvent.doubleClick(screen.getByRole('button', { name: 'Transfer' })); return screen.getByRole('textbox'); };
+    const canceled = edit(); fireEvent.change(canceled, { target: { value: 'Draft' } }); fireEvent.keyDown(canceled, { key: 'Escape' }); fireEvent.blur(canceled);
+    fireEvent.blur(edit());
+    expect(actions.beginEdit).not.toHaveBeenCalled();
+    expect(actions.renameEdge).not.toHaveBeenCalled();
+    const renamed = edit(); fireEvent.change(renamed, { target: { value: '  Signed request  ' } }); fireEvent.keyDown(renamed, { key: 'Enter' }); fireEvent.blur(renamed);
+    expect(actions.beginEdit).toHaveBeenCalledTimes(1);
+    expect(actions.renameEdge.mock.calls).toEqual([['flow1', 'Signed request']]);
+  });
+
+  it('does not overwrite a newer host label when an untouched draft loses focus', () => {
+    const view = render(<LabelFixture />);
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Transfer' }));
+    view.rerender(<LabelFixture text="Renamed in source" />);
+    fireEvent.blur(screen.getByRole('textbox'));
+    expect(screen.getByRole('button', { name: 'Renamed in source' })).toBeDefined();
+    expect(actions.renameEdge).not.toHaveBeenCalled();
+    expect(actions.beginEdit).not.toHaveBeenCalled();
+  });
+});
 
 describe('Flow label attachment', () => {
   it('projects onto a bent route at non-unit zoom, commits once on release and never moves the label', () => {

@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { render, screen, fireEvent, waitFor, within, act, cleanup } from '@testing-library/react';
 import { ReactFlowProvider, useReactFlow, type ReactFlowInstance } from '@xyflow/react';
 import { STORAGE_KEY } from './Editor';
-import type { IEngineClient, LayoutElement, ModelCompareResult } from './engineClient';
+import type { IEngineClient, LayoutElement, ModelCompareResult, StencilInfo } from './engineClient';
 import type { TmForgeModel } from './types';
 import type { EditorHost } from './editorContext';
 import { ReviewDiagram, reviewPageId } from './ReviewDiagram';
@@ -292,6 +292,54 @@ describe('Model notes in Studio', () => {
 });
 
 describe('Direct stencil placement', () => {
+  it('matches words across catalog fields, ranks names first, and places the highlighted enabled result', async () => {
+    const { offlineEngine } = await import('./engineClient');
+    const packIds = ['generic', 'azure', 'kubernetes', 'identity', 'web', 'network', 'aws', 'supply-chain', 'gcp'];
+    const packs = await Promise.all(packIds.map(async id => (await import(`../../../ThreatModelForge.Editing/Stencils/${id}.pack.json`)).default as
+      { id: string; name: string; stencils: Omit<StencilInfo, 'pack'>[] }));
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      getStencils: async () => packs.flatMap(pack => pack.stencils.map(stencil => ({ ...stencil, pack: pack.id, defaults: stencil.defaults ?? {} }))),
+      getStencilPacks: async () => packs.map(pack => ({ id: pack.id, name: pack.name, count: pack.stencils.length })),
+    });
+    await mountEditor(chain());
+    await screen.findByRole('button', { name: /AWS Core/ });
+    const search = screen.getByRole('searchbox', { name: 'Search stencils' });
+    const change = (value: string) => fireEvent.change(search, { target: { value } });
+    const matches = () => within(screen.getByRole('group', { name: 'Matching stencils' }));
+    const current = () => matches().getByRole('button', { current: true });
+    for (const [query, label] of [['Queue AWS', 'Amazon SQS Queue'], ['GcP bucket', 'Cloud Storage Bucket'],
+      ['k8s webhook', 'Admission Webhook'], ['edge bastion', 'Bastion Host'], ['aws-sqs', 'Amazon SQS Queue'], ['queue', 'Message Queue']]) {
+      change(query);
+      expect(current()).toHaveAccessibleName(`Place ${label}`);
+      expect(matches().getByRole('status')).toHaveTextContent(label);
+    }
+    expect(matches().getAllByRole('button', { name: /^Place / }).slice(0, 2).map(button => button.getAttribute('aria-label')))
+      .toEqual(['Place Message Queue', 'Place Amazon SQS Queue']);
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(current()).toHaveAccessibleName('Place Amazon SQS Queue');
+    fireEvent.click(screen.getByRole('button', { name: /Packs/ }));
+    const aws = within(screen.getByRole('group', { name: 'Show or hide stencil packs' })).getByRole('button', { name: 'AWS Core' });
+    fireEvent.click(aws);
+    expect(current()).toHaveAccessibleName('Place Message Queue');
+    change('aws queue');
+    expect(matches().getByRole('status')).toHaveTextContent('No stencils match');
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(canvasNodeIds()).toHaveLength(3);
+    fireEvent.click(aws);
+    change('queue');
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter', repeat: true });
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
+    expect(undoButton()).toBeDisabled();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Amazon SQS Queue');
+    expect(canvasNodeIds()).toHaveLength(4);
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toHaveValue('');
+    expect(screen.queryByRole('group', { name: 'Matching stencils' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Recently used' })).toBeInTheDocument();
+  });
+
   it('places a generic process on first use without opening a pack', async () => {
     await mountEditor(chain());
     expect(screen.queryByRole('group', { name: 'Show or hide stencil packs' })).toBeNull();
@@ -1491,6 +1539,66 @@ describe('Editor — guarded Tidy', () => {
 });
 
 describe('Editor — deleting from the canvas', () => {
+  it('keeps Undo and Redo across page visits and returns to the edited page', async () => {
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'one', name: 'Context', elements: model.elements, flows: model.flows }, { id: 'two', name: 'Payments', elements: [], flows: [] }];
+    await mountEditor(model);
+    const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(name) });
+    const redo = () => screen.getByRole('button', { name: 'Redo' });
+    fireEvent.click(screen.getByRole('button', { name: 'Place Data Store' }));
+    const editedIds = canvasNodeIds();
+    expect(editedIds).toHaveLength(4);
+    fireEvent.click(tab('Payments'));
+    expect(canvasNodeIds()).toEqual([]);
+    expect(undoButton()).toBeEnabled();
+    fireEvent.click(undoButton());
+    expect(tab('Context')).toHaveAttribute('aria-selected', 'true');
+    expect(canvasNodeIds()).toEqual(['a', 'b', 'c']);
+    expect(undoButton()).toBeDisabled();
+    fireEvent.click(tab('Payments'));
+    expect(redo()).toBeEnabled();
+    fireEvent.click(redo());
+    expect(tab('Context')).toHaveAttribute('aria-selected', 'true');
+    expect(canvasNodeIds()).toEqual(editedIds);
+    expect(redo()).toBeDisabled();
+    fireEvent.click(tab('Payments'));
+    expect(canvasNodeIds()).toEqual([]);
+  });
+
+  it('replays edits from different pages and page creation in order; a real edit branches after navigation', async () => {
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'one', name: 'Context', elements: model.elements, flows: model.flows }, { id: 'two', name: 'Payments', elements: [], flows: [] }];
+    await mountEditor(model);
+    const visit = (name: string) => fireEvent.click(screen.getByRole('tab', { name: new RegExp(name) }));
+    const active = () => screen.getByRole('tab', { selected: true }).getAttribute('title');
+    const redo = () => screen.getByRole('button', { name: 'Redo' });
+    fireEvent.click(screen.getByRole('button', { name: 'Place Data Store' }));
+    const context = canvasNodeIds();
+    visit('Payments');
+    fireEvent.click(screen.getByRole('button', { name: 'Place Process' }));
+    const payments = canvasNodeIds();
+    fireEvent.click(screen.getByRole('button', { name: 'Add page' }));
+    visit('Context');
+    fireEvent.click(undoButton());
+    expect([active(), canvasNodeIds()]).toEqual(['Payments', payments]);
+    expect(screen.queryByRole('tab', { name: /Page 3/ })).toBeNull();
+    fireEvent.click(undoButton());
+    expect([active(), canvasNodeIds()]).toEqual(['Payments', []]);
+    fireEvent.click(undoButton());
+    expect([active(), canvasNodeIds()]).toEqual(['Context', ['a', 'b', 'c']]);
+    fireEvent.click(redo());
+    expect([active(), canvasNodeIds()]).toEqual(['Context', context]);
+    fireEvent.click(redo());
+    expect([active(), canvasNodeIds()]).toEqual(['Payments', payments]);
+    fireEvent.click(redo());
+    expect([active(), canvasNodeIds()]).toEqual(['Page 3', []]);
+    fireEvent.click(undoButton());
+    visit('Context');
+    expect(redo()).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Place Human Actor' }));
+    expect(redo()).toBeDisabled();
+  });
+
   it.each(['rename', 'reorder'])('records page %s independently when undo includes page state', async operation => {
     const model = chain() as TmForgeModel;
     model.diagrams = [

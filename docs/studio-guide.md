@@ -33,7 +33,10 @@ Studio gives you a DFD canvas with a stencil palette, an inspector, and engine-b
 ### Stencils
 
 On first use, **Generic** is expanded: click **Process** to place your first node, or drag a stencil
-to a specific position. You can also search the palette and press `Enter` to place the first match.
+to a specific position. Search combines words across a stencil's name, pack, category, tags, and
+description in any order: `aws queue`, `gcp bucket`, and `k8s webhook` all work. Name matches rank
+ahead of description-only matches. `Enter` places the highlighted result; use `Up` or `Down` to choose
+another, or `Escape` to return to browsing. Hidden packs stay out of search results.
 Direct placement selects the new object's name for editing; one Undo removes the placement and its
 initial name. Star a stencil to keep it in **Favorites**. On return, **Favorites** and **Recently used**
 appear above the catalog. Use **Packs** to hide or restore stencil packs without losing favorites.
@@ -73,7 +76,8 @@ select the flow and drag the **round handle** along the line. When the box cover
 the handle sits just above it. At either endpoint, a short stem keeps the handle clear of the node
 port. Moving the handle leaves the box in place, even around a bend.
 With the handle focused, arrow keys move one percent, `Shift` + arrow moves ten percent, and
-`Home` / `End` choose the source / target. `Escape` cancels a drag; one Undo reverses a completed drag.
+`Home` / `End` choose the source / target. `Escape` cancels dragging either the box or its handle;
+a canceled drag or inline rename leaves the model and Redo untouched. One Undo reverses a completed move.
 
 Studio remembers the attachment's fraction of the routed path, so it follows the flow when nodes move.
 **Inspector > Label attachment > Reset to automatic** restores the router's default without moving
@@ -135,8 +139,9 @@ A model can hold several diagrams. The **page tab strip** below the canvas lets 
 | Reorder pages | Drag a tab. |
 | Delete a page | Click the tab's **×** (the last page can't be deleted). |
 
-Each page is an independent canvas. In the browser, undo records up to 50 edit snapshots for the
-current session; switching or adding pages or loading a model resets that history. Deletion snapshots
+Each page is an independent canvas. Browser Studio keeps the last 50 edits in one document history.
+Visiting another page does not consume Undo or clear Redo. Undo and Redo return to the page of the
+edit; adding a page is itself undoable. Opening another model starts a new history. Deletion snapshots
 include removed objects and their decisions, including page deletion. Recovery storage retains the
 workspace and active page when available, not the general undo stack. One exception is **Document > Clear workspace**:
 the pre-Clear workspace remains recoverable with one Undo after reloading the still-empty workspace.

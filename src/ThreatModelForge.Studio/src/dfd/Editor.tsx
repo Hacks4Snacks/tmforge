@@ -659,7 +659,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const dirty = hasThreatDraft || (host?.dirty ?? (currentJson !== savedJson));
   const liveDraft = useRef({ json: currentJson, dirty });
   liveDraft.current = { json: currentJson, dirty };
-  const historyState = { pages, activePageId, threatTriage, threats, findings, analysisBasis, flagged: flaggedIdsRef.current, notes, metadata, disabledRulePacks, disabledRuleIds, expectedPacks, nativeSource,
+  const historyState = { pages: allPages, activePageId, threatTriage, threats, findings, analysisBasis, flagged: flaggedIdsRef.current, notes, metadata, disabledRulePacks, disabledRuleIds, expectedPacks, nativeSource,
     key: documentKey.current, fileName, format: fileFormatRef.current, handle: fileHandleRef.current, savedJson, clearRecovery };
   const history = useUndoRedo(nodes, edges, setNodes, setEdges, {
     value: historyState,
@@ -679,6 +679,10 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       analysisRequestRef.current++;
       setPages(snapshot.pages);
       setActivePageId(snapshot.activePageId);
+      if (snapshot.activePageId !== activePageId) {
+        setSelection({ nodes: [], edges: [] });
+        window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 200 }), 0);
+      }
       setThreatTriage(snapshot.threatTriage);
       setNotes(snapshot.notes);
       setMetadata(snapshot.metadata);
@@ -713,6 +717,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const redo = host?.redo ?? history.redo;
   const canUndo = host ? true : history.canUndo;
   const canRedo = host ? true : history.canRedo;
+  const beforePageVisit = history.beforePageVisit;
   const reset = history.reset;
 
   const [theme, setTheme] = useState<Theme>(() => host?.theme ?? initialTheme());
@@ -984,27 +989,27 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       if (!target) {
         return;
       }
+      beforePageVisit();
       setPages(committed);
       setActivePageId(targetId);
       const applied = applyFlags(target.nodes, target.edges, flaggedIdsRef.current);
       setNodes(applied.nodes);
       setEdges(applied.edges);
       setSelection({ nodes: [], edges: [] });
-      reset();
       if (framePage) window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 200 }), 0);
     },
-    [allPages, activePageId, setNodes, setEdges, reset, fitView],
+    [allPages, activePageId, setNodes, setEdges, beforePageVisit, fitView],
   );
 
   const addPage = useCallback(() => {
     const id = crypto.randomUUID();
+    takeSnapshot();
     setPages([...allPages, { id, name: `Page ${pages.length + 1}`, nodes: [], edges: [] }]);
     setActivePageId(id);
     setNodes([]);
     setEdges([]);
     setSelection({ nodes: [], edges: [] });
-    reset();
-  }, [allPages, pages.length, setNodes, setEdges, reset]);
+  }, [allPages, pages.length, setNodes, setEdges, takeSnapshot]);
 
   const renamePage = useCallback((id: string, name: string) => {
     takeSnapshot();

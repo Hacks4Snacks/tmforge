@@ -1,7 +1,7 @@
 import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, useReactFlow, useStore, type EdgeProps, type XYPosition } from '@xyflow/react';
-import { DfdActionsContext, DfdReadOnlyContext } from '../editorContext';
+import { DfdActionsContext, DfdReadOnlyContext, useInlineLabelEdit } from '../editorContext';
 import type { DfdEdge } from '../types';
 
 /**
@@ -38,68 +38,56 @@ export function FlowEdge({
   const labelBox = useRef<HTMLDivElement>(null);
   const { getZoom } = useReactFlow();
   const text = typeof label === 'string' ? label : '';
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(text);
+  const rename = useInlineLabelEdit(text, value => actions.renameEdge(id, value), 'data flow');
 
   // Keep the text relative to the router's label point, independent of the leader attachment.
   const committed = data?.labelOffset ?? { x: 0, y: 0 };
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
-  const dragRef = useRef<{ startX: number; startY: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{ pointer: number; startX: number; startY: number } | null>(null);
   const offsetX = committed.x + (drag?.x ?? 0);
   const offsetY = committed.y + (drag?.y ?? 0);
   const moved = offsetX !== 0 || offsetY !== 0;
 
-  const startEdit = () => {
-    actions.beginEdit();
-    setDraft(text);
-    setEditing(true);
-  };
-
-  const commit = () => {
-    actions.renameEdge(id, draft.trim() || 'data flow');
-    setEditing(false);
-  };
-
-  const onLabelPointerDown = (event: ReactPointerEvent) => {
-    if (editing || event.button !== 0) {
+  const onLabelPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (rename.editing || event.button !== 0 || dragRef.current) {
       return;
     }
     event.stopPropagation();
-    dragRef.current = { startX: event.clientX, startY: event.clientY, moved: false };
+    event.currentTarget.focus({ preventScroll: true });
+    dragRef.current = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
-  const onLabelPointerMove = (event: ReactPointerEvent) => {
+  const labelDelta = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const state = dragRef.current;
-    if (!state) {
-      return;
-    }
+    if (!state || state.pointer !== event.pointerId) return null;
+    const dx = event.clientX - state.startX, dy = event.clientY - state.startY;
+    if (Math.hypot(dx, dy) < 3) return null;
     const zoom = getZoom() || 1;
-    const dx = (event.clientX - state.startX) / zoom;
-    const dy = (event.clientY - state.startY) / zoom;
-    // Ignore sub-threshold jitter so a plain click still selects and a double-click still renames.
-    if (!state.moved && Math.hypot(dx, dy) < 3) {
-      return;
-    }
-    if (!state.moved) {
-      state.moved = true;
-      actions.beginEdit(); // one undo snapshot per drag
-    }
-    setDrag({ x: dx, y: dy });
+    return { x: dx / zoom, y: dy / zoom };
   };
 
-  const onLabelPointerUp = (event: ReactPointerEvent) => {
-    const state = dragRef.current;
+  const cancelDrag = (button: HTMLButtonElement) => {
+    const pointer = dragRef.current?.pointer;
     dragRef.current = null;
-    if (state?.moved && drag) {
-      actions.setEdgeLabelOffset(id, { x: committed.x + drag.x, y: committed.y + drag.y });
-    }
     setDrag(null);
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      /* pointer already released */
+    if (pointer !== undefined && button.hasPointerCapture?.(pointer)) button.releasePointerCapture(pointer);
+  };
+
+  const onLabelPointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (dragRef.current?.pointer !== event.pointerId) return;
+    const delta = labelDelta(event);
+    cancelDrag(event.currentTarget);
+    if (delta) {
+      const offset = { x: Math.round(committed.x + delta.x), y: Math.round(committed.y + delta.y) };
+      if (offset.x !== Math.round(committed.x) || offset.y !== Math.round(committed.y)) {
+        actions.beginEdit();
+        actions.setEdgeLabelOffset(id, offset);
+      }
     }
+  };
+  const onLabelCancel = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (dragRef.current?.pointer === event.pointerId) cancelDrag(event.currentTarget);
   };
 
   return (
@@ -113,30 +101,22 @@ export function FlowEdge({
         >
           {readOnly ? (
             <span className="edge-label">{text || 'data flow'}</span>
-          ) : editing ? (
-            <input
-              className="edge-label-input"
-              autoFocus
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onBlur={commit}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  commit();
-                } else if (event.key === 'Escape') {
-                  setDraft(text);
-                  setEditing(false);
-                }
-              }}
-            />
+          ) : rename.editing ? (
+            <input className="edge-label-input" autoFocus {...rename.input} />
           ) : (
             <button
               className={`edge-label${drag ? ' dragging' : ''}`}
-              onDoubleClick={startEdit}
+              onDoubleClick={rename.start}
               onPointerDown={onLabelPointerDown}
-              onPointerMove={onLabelPointerMove}
+              onPointerMove={event => { if (dragRef.current?.pointer === event.pointerId) setDrag(labelDelta(event)); }}
               onPointerUp={onLabelPointerUp}
-              onPointerCancel={onLabelPointerUp}
+              onPointerCancel={onLabelCancel}
+              onLostPointerCapture={onLabelCancel}
+              onKeyDown={event => {
+                if (event.key === 'Escape' && dragRef.current) {
+                  event.preventDefault(); event.stopPropagation(); cancelDrag(event.currentTarget);
+                }
+              }}
               title="Drag to move · double-click to rename"
             >
               {text || 'data flow'}
@@ -147,7 +127,7 @@ export function FlowEdge({
       {(moved || data?.labelAnchor !== undefined || (selected && !readOnly)) &&
         <FlowLabelAttachment id={id} name={text || 'data flow'} route={edgePath} pathGroup={pathGroup} labelBox={labelBox}
           autoX={labelX} autoY={labelY} textX={labelX + offsetX} textY={labelY + offsetY}
-          value={data?.labelAnchor} editable={Boolean(selected && !readOnly && !editing)} />}
+          value={data?.labelAnchor} editable={Boolean(selected && !readOnly && !rename.editing)} />}
     </>
   );
 }

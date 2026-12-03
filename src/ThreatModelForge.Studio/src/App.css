@@ -319,6 +319,9 @@
   border-radius: 7px;
 }
 
+.palette-search[aria-controls] { position: sticky; top: 0; z-index: 1; }
+.palette-results .stencil { scroll-margin-block-start: 44px; }
+
 .palette-search:focus {
   outline: none;
   border-color: var(--accent);
@@ -1092,6 +1095,11 @@
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
   border-color: var(--border);
+}
+
+.stencil[data-current='true'] {
+  border-color: var(--action-bg);
+  box-shadow: inset 3px 0 var(--action-bg);
 }
 
 .stencil-place {
