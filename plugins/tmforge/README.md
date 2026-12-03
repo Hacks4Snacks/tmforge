@@ -1,8 +1,7 @@
 # tmforge Copilot plugin
 
-**Strider** builds evidence-backed STRIDE threat models from code, configuration,
-documentation, and existing artifacts. It preserves stable threat IDs, separates
-observed controls from assumptions, and validates reports against a canonical ledger.
+Use **Strider** in Copilot to review a system against its code and configuration, produce a STRIDE
+report, or update an existing threat model. Markdown reports do not require the tmforge CLI.
 
 ## Included
 
@@ -11,10 +10,6 @@ observed controls from assumptions, and validates reports against a canonical le
 | [Strider](com.github.copilot/agents/strider.agent.md) | Copilot agent coordinating discovery, modeling, verification, and updates. |
 | [threat-modeling](skills/threat-modeling/SKILL.md) | Portable evidence, STRIDE coverage, risk, review, rendering, and validation workflow. |
 | [threat-modeling-tmforge](skills/threat-modeling-tmforge/SKILL.md) | Product-specific manifest and `.tm7` authoring, inspection, and candidate validation. |
-
-The package uses **Agent Plugins 1.0**. Skills load on demand; the README is
-human-facing documentation, not automatically loaded agent instructions. There are
-no hooks, bundled MCP servers, or embedded CLI binaries.
 
 ## Prerequisites
 
@@ -26,8 +21,7 @@ no hooks, bundled MCP servers, or embedded CLI binaries.
 
 ## Install from a marketplace
 
-Register the repository marketplace once and install through the supported
-`plugin@marketplace` route:
+Register the marketplace and install the plugin:
 
 ```bash
 copilot plugin marketplace add Hacks4Snacks/tmforge
@@ -50,10 +44,8 @@ setup requires the exact matching release; it never falls back to an older versi
 - "Verify this model against the implementation without rewriting it."
 - "Update this model for the change, preserving IDs and review decisions."
 
-The default `analyze` mode produces one Markdown report. `formal-package` retains
-the ledger, documents, manifest, diagram, and lifecycle evidence. `verify` is
-read-only unless changes are requested; `update` preserves the existing convention.
-Generated models remain drafts until a human approves them against an evidence baseline.
+Use `analyze` for one Markdown report, `formal-package` for a ledger and diagram, `verify` for a
+read-only check, or `update` to revise an existing model. Review generated drafts before approval.
 
 ## CLI setup for diagrams
 
@@ -77,9 +69,6 @@ security policy if execution is blocked; checksums do not replace code signing.
   rendering, package rebuilds, and changed-package validation.
 - [CLI workflow](skills/threat-modeling-tmforge/references/cli-workflow.md): authoring,
   layout checks, suppressions, nested quoting, no-op rebuilds, and troubleshooting.
-
-These bundled resources are the authoritative operational guidance. Use resources
-from the installed plugin, not similarly named scripts in the repository under review.
 
 ## Local development
 

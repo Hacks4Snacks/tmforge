@@ -1,27 +1,30 @@
 # Threat Model Forge Studio
 
-The Threat Model Forge front end: a React + TypeScript single‑page app whose DFD canvas is
-built on [React Flow](https://reactflow.dev) (`@xyflow/react`, MIT). The UI depends only on an
-`IEngineClient` interface; the shared .NET engine sits behind HTTP, browser WASM, or the VS Code
-extension's worker transport. Only the HTTP transport uses the generated OpenAPI client.
+To edit a model, use the [Studio guide](../../docs/studio-guide.md). This directory contains the
+React and TypeScript editor built with [React Flow](https://reactflow.dev). It runs against the
+HTTP API, a browser WASM engine, or the VS Code extension's local worker.
 
 The .NET build produces the SPA and serves it from `ThreatModelForge.Api` (`wwwroot`), so
 `dotnet build dirs.proj` builds the API **and** this UI into one hosted artifact.
 
 ## Run
 
-Use a [supported Node.js LTS release](../../docs/installation.md#from-source) and the pinned .NET SDK. Commands below run from this directory.
+Use the [source build prerequisites](../../docs/installation.md#from-source). In one terminal,
+start the API from the repository root:
 
 ```bash
-# 1. Dev server (hot reload): talks to the API on :5205 (start the API separately).
-npm ci
-npm run dev          # http://localhost:5199
-
-# 2. Hosted: build, then run the API, which serves this SPA at its root.
-dotnet run --project ../ThreatModelForge.Api -- --urls http://localhost:5205
+dotnet run --project src/ThreatModelForge.Api -- --urls http://localhost:5205
 ```
 
-For static WASM builds and transport selection, see [Deployment](../../docs/deployment.md#studio-static-demo-in-browser-engine-no-backend).
+In a second terminal, also from the repository root:
+
+```bash
+cd src/ThreatModelForge.Studio
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5199` for hot reload. For static WASM builds, see [Deployment](../../docs/deployment.md#studio-static-demo-in-browser-engine-no-backend).
 For the extension build, see [contributor instructions](../README.md#vs-code-extension-development).
 
 ## Regenerate the API client
@@ -31,21 +34,6 @@ After changing the `/v1` contract, refresh the typed client from the engine's Op
 ```bash
 npm run gen:api      # openapi-typescript ../ThreatModelForge.Api/openapi/v1.json -> src/dfd/engine/schema.d.ts
 ```
-
-## What it exercises
-
-- **Multi-pack stencil palette** over four DFD primitives: Process, Data Store, External Entity,
-  and Trust Boundary.
-- **Connectors**: drag from any port (hover a node) to any other; `ConnectionMode.Loose`
-  lets a flow start/end on any side.
-- **Editing feel**: double‑click a node or flow to rename; `Delete` removes selection;
-  the Trust Boundary is a resizable region; pan / zoom / minimap / fit.
-- **Analysis**: Analyze uses the selected HTTP/WASM engine and overlays findings on affected
-  objects. Offline authoring remains available without a working engine, but is not full analysis.
-  The schema-driven inspector edits the recorded properties; changing a property is not proof that
-  a real control exists. See [history limits](../../docs/studio-guide.md#pages) for browser undo/redo.
-- **Documents**: canonical JSON editing and native TM7 preservation, with explicit conversion review
-  for other formats. The [Studio guide](../../docs/studio-guide.md) covers current UI workflows.
 
 ## Engine Integration
 
