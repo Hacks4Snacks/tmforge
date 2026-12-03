@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.5](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.4...v0.14.5) (2026-12-03)
+
+
+### Bug Fixes
+
+* Address tech debt and documentation updates ([#163](https://github.com/Hacks4Snacks/tmforge/issues/163)) ([3cccbf4](https://github.com/Hacks4Snacks/tmforge/commit/3cccbf4bc4c0cf437d323e23d826bb1e5f9e6255))
+
 ## [0.14.4](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.3...v0.14.4) (2026-11-30)
 
 
