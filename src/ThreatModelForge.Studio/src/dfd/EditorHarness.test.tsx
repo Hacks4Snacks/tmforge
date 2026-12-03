@@ -1780,6 +1780,24 @@ describe('Editor — the outline highlights what it picks', () => {
   });
 });
 
+describe('Flow label attachment', () => {
+  it('resets only the selected attachment and restores it in one Undo', async () => {
+    const model = chain() as TmForgeModel;
+    Object.assign(model.flows[0], { labelAnchor: 0, labelOffset: { x: 18, y: -42 }, sourceHandle: 'r' });
+    await mountEditor(model);
+    act(() => flow!.setEdges(current => current.map(edge => ({ ...edge, selected: edge.id === 'ab' }))));
+    const reset = await screen.findByRole('button', { name: 'Reset to automatic' });
+    expect(screen.getByText('0% from source')).toBeInTheDocument();
+    fireEvent.click(reset);
+    const readFlow = () => modelFromPages([{ id: 'one', name: 'One', nodes: [], edges: flow!.getEdges() }]).flows[0];
+    expect(readFlow()).not.toHaveProperty('labelAnchor');
+    expect(readFlow()).toMatchObject({ id: 'ab', source: 'a', target: 'b', labelOffset: { x: 18, y: -42 }, sourceHandle: 'r' });
+    fireEvent.click(undoButton());
+    expect(readFlow().labelAnchor).toBe(0);
+    expect(undoButton()).toBeDisabled();
+  });
+});
+
 describe('Editor URL sharing', () => {
   const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 

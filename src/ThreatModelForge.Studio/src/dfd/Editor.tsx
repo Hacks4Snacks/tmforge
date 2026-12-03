@@ -39,7 +39,7 @@ import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatE
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline } from './ModelOutline';
 import { buildOutline, type OutlineOrder } from './outline';
-import { DEFAULT_NODE_SIZE, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
+import { DEFAULT_NODE_SIZE, analysisModelJson, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
 import { useUndoRedo } from './useUndoRedo';
@@ -649,11 +649,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const currentModel = useMemo(() => modelFromPages(allPages, buildAnalysis(disabledRulePacks, disabledRuleIds, expectedPacks), threatTriage, metadata, notes),
     [allPages, disabledRulePacks, disabledRuleIds, expectedPacks, threatTriage, metadata, notes]);
   const currentJson = useMemo(() => JSON.stringify(currentModel), [currentModel]);
-  const analysisInput = useMemo(() => ({ json: currentJson, engine, rules: ruleCatalogToken }), [currentJson, engine, ruleCatalogToken]);
+  const analysisJson = useMemo(() => analysisModelJson(currentModel, currentJson), [currentModel, currentJson]);
+  const analysisInput = useMemo(() => ({ json: analysisJson, engine, rules: ruleCatalogToken }), [analysisJson, engine, ruleCatalogToken]);
   const latestAnalysisInput = useRef(analysisInput);
   latestAnalysisInput.current = analysisInput;
   const [analysisBasis, setAnalysisBasis] = useState<typeof analysisInput>();
-  const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== currentJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
+  const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== analysisJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
   const [savedJson, setSavedJson] = useState(initialWorkspace.savedJson ?? currentJson);
   const dirty = hasThreatDraft || (host?.dirty ?? (currentJson !== savedJson));
   const liveDraft = useRef({ json: currentJson, dirty });
@@ -1567,6 +1568,14 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [setEdges],
   );
 
+  const setEdgeLabelAnchor = useCallback((id: string, fraction: number | undefined) => {
+    const edge = layoutStateRef.current.edges.find(candidate => candidate.id === id);
+    if (!edge || edge.data?.labelAnchor === fraction) return;
+    takeSnapshot();
+    setEdges(current => current.map(candidate => candidate.id === id
+      ? { ...candidate, data: { ...candidate.data, labelAnchor: fraction } } : candidate));
+  }, [setEdges, takeSnapshot]);
+
   // The property writers take a set of ids so a bulk edit is one state update under one snapshot.
   // A single selection is just the one-element case, so there is only ever one code path.
   const setEdgeProperty = useCallback(
@@ -2351,8 +2360,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [engine, nodes, edges, allPages, activePageId, setNodes, setEdges, takeSnapshot, fitView]);
 
   const actions = useMemo<DfdActions>(
-    () => ({ beginEdit: takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset }),
-    [takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset],
+    () => ({ beginEdit: takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor }),
+    [takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor],
   );
 
   const selectedNodes = useMemo(() => {
@@ -2635,6 +2644,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           onPlacedNameFocus={() => setPlacedNameId(undefined)}
           onRenameNode={renameNode}
           onRenameEdge={renameEdge}
+          onResetLabelAnchor={id => setEdgeLabelAnchor(id, undefined)}
           onSetEdgeProperty={setEdgeProperty}
           onSetNodeProperty={setNodeProperty}
           onRemoveNodeProperty={removeNodeProperty}

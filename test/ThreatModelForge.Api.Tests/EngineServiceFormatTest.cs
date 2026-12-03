@@ -668,6 +668,33 @@ namespace ThreatModelForge.Api.Tests
             CollectionAssert.AreEqual(bytes, EngineService.SaveTm7(bytes, restored));
         }
 
+        /// <summary>An attachment alone is sufficient to persist Studio state, change it, and reset it.</summary>
+        [TestMethod]
+        public void SaveTm7RetainsAndResetsIndependentLabelAnchor()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto flow = seed.Flows!.Single();
+            TmForgeModelDto At(double? anchor) => new TmForgeModelDto
+            {
+                Schema = seed.Schema, Version = seed.Version, Elements = seed.Elements,
+                Flows = new[] { new TmForgeFlowDto { Id = flow.Id, Source = flow.Source, Target = flow.Target, Name = flow.Name, Properties = flow.Properties, LabelAnchor = anchor } },
+            };
+
+            byte[] initial = EngineService.Convert(At(0), "tm7");
+            Assert.AreEqual(0.0, EngineService.ReadModel(initial, "tm7").Flows!.Single().LabelAnchor);
+            byte[] moved = EngineService.SaveTm7(initial, At(0.8125));
+            TmForgeFlowDto restored = EngineService.ReadModel(moved, "tm7").Flows!.Single();
+            Assert.AreEqual(0.8125, restored.LabelAnchor);
+            Assert.IsNull(restored.LabelOffset);
+            Assert.AreEqual(flow.Id, restored.Id);
+            Assert.AreEqual(flow.Source, restored.Source);
+            Assert.AreEqual(flow.Target, restored.Target);
+            byte[] reset = EngineService.SaveTm7(moved, At(null));
+            TmForgeModelDto reopened = EngineService.ReadModel(reset, "tm7");
+            Assert.IsNull(reopened.Flows!.Single().LabelAnchor);
+            CollectionAssert.AreEqual(reset, EngineService.SaveTm7(reset, reopened));
+        }
+
         /// <summary>Native input is bounded and never resolves XML DTDs or accepts malformed XML.</summary>
         /// <param name="xml">The rejected input.</param>
         [TestMethod]

@@ -158,7 +158,7 @@ namespace ThreatModelForge.Engine
             });
             bool needsState = canvas.Analysis != null || offsets.Values.Any(offset => offset.X != 0 || offset.Y != 0)
                 || (canvas.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? canvas.Flows ?? Array.Empty<TmForgeFlowDto>())
-                    .Any(flow => flow.LabelOffset != null || flow.SourceHandle != null || flow.TargetHandle != null);
+                    .Any(flow => flow.LabelOffset != null || flow.LabelAnchor != null || flow.SourceHandle != null || flow.TargetHandle != null);
             if (!needsState)
             {
                 model.Save(output);
@@ -330,7 +330,7 @@ namespace ThreatModelForge.Engine
         {
             model.Analysis,
             Flows = (model.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? model.Flows ?? Array.Empty<TmForgeFlowDto>())
-                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.LabelOffset, flow.SourceHandle, flow.TargetHandle }),
+                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.LabelOffset, flow.LabelAnchor, flow.SourceHandle, flow.TargetHandle }),
         };
 
         private static TmForgePointDto Anchor(DrawingSurfaceModel page)

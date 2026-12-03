@@ -629,6 +629,7 @@ export function toModel(dto: components['schemas']['TmForgeModelDto']): TmForgeM
     name: f.name ?? '',
     properties: f.properties ?? {},
     ...(f.labelOffset ? { labelOffset: { x: Number(f.labelOffset.x ?? 0), y: Number(f.labelOffset.y ?? 0) } } : {}),
+    ...(typeof f.labelAnchor === 'number' && f.labelAnchor >= 0 && f.labelAnchor <= 1 ? { labelAnchor: f.labelAnchor } : {}),
     ...(f.sourceHandle ? { sourceHandle: f.sourceHandle } : {}),
     ...(f.targetHandle ? { targetHandle: f.targetHandle } : {}),
   }));

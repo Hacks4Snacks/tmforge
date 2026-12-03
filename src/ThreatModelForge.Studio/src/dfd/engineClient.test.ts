@@ -134,9 +134,9 @@ describe('engine model normalization', () => {
     ]);
   });
 
-  it('restores native canvas labels and ports', () => {
-    const model = toModel({ flows: [{ id: 'flow', source: 'a', target: 'b', labelOffset: { x: 32, y: -20 }, sourceHandle: 'r', targetHandle: 'l' }] });
-    expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, sourceHandle: 'r', targetHandle: 'l' });
+  it.each([0, 0.72, 1])('restores native canvas labels, ports and attachment %s', labelAnchor => {
+    const model = toModel({ flows: [{ id: 'flow', source: 'a', target: 'b', labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' }] });
+    expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' });
   });
 
   it('preserves imported metadata and threat provenance', () => {

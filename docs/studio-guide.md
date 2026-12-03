@@ -68,6 +68,17 @@ Hover a node to reveal its ports, then drag from any port to another node. Conne
 Flow's **loose** mode, so a flow can start or end on any side of a node. You focus on the logical
 connection, not the geometry.
 
+Drag a flow's **text box** to move the text. To change where its dotted leader meets the connector,
+select the flow and drag the **round handle** along the line. When the box covers the attachment,
+the handle sits just above it. At either endpoint, a short stem keeps the handle clear of the node
+port. Moving the handle leaves the box in place, even around a bend.
+With the handle focused, arrow keys move one percent, `Shift` + arrow moves ten percent, and
+`Home` / `End` choose the source / target. `Escape` cancels a drag; one Undo reverses a completed drag.
+
+Studio remembers the attachment's fraction of the routed path, so it follows the flow when nodes move.
+**Inspector > Label attachment > Reset to automatic** restores the router's default without moving
+the text box. This is a layout edit: it neither reconnects the flow nor changes its threat analysis.
+
 ### Editing
 
 On narrow screens, **Open File**, **Save**, **Analyze**, **Undo**, and **Redo** stay in the toolbar.
@@ -411,7 +422,7 @@ also retains the original native document separately:
   deleted-ID list. Use version history for recovery after closing the editing session.
 - Renaming, moving, changing properties or disabling rules does not delete recorded decisions.
   Missing rule packs are not evidence that a threat should be removed.
-- Manual label offsets, routing, rule selection and pre-normalization canvas positions are stored
+- Manual label offsets and attachments, routing, rule selection and pre-normalization canvas positions are stored
   in a versioned Studio extension inside the `.tm7`, including on the first export. Native geometry
   is translated by whole pages for MTMT compatibility without resizing or changing relative layout.
   Studio restores its layout only while it matches the native document; external edits invalidate

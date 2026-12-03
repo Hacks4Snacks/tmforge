@@ -32,6 +32,7 @@ export interface DfdActions {
   renameEdge: (id: string, label: string) => void;
   /** Persist a label's drag offset (px, in flow coordinates) so parallel-flow labels can be separated. */
   setEdgeLabelOffset: (id: string, offset: { x: number; y: number }) => void;
+  setEdgeLabelAnchor: (id: string, fraction: number | undefined) => void;
 }
 
 export const DfdActionsContext = createContext<DfdActions>({
@@ -39,4 +40,5 @@ export const DfdActionsContext = createContext<DfdActions>({
   renameNode: () => {},
   renameEdge: () => {},
   setEdgeLabelOffset: () => {},
+  setEdgeLabelAnchor: () => {},
 });
