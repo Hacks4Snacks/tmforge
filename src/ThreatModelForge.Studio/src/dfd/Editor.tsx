@@ -5,6 +5,7 @@ import {
   Background,
   BackgroundVariant,
   Controls,
+  ControlButton,
   MiniMap,
   Panel,
   addEdge,
@@ -30,9 +31,10 @@ import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
 import { Palette } from './Palette';
 import { Toolbar } from './Toolbar';
 import { Inspector } from './Inspector';
+import { MapIcon, RailIcon } from './icons';
 import { AnalysisSettings } from './AnalysisSettings';
 import { FALLBACK_PACKS, FALLBACK_STENCILS } from './stencils';
-import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlineEngine, probeEngine, toBase64, type AnalysisReportFormat, type Finding, type FormatInfo, type IEngineClient, type PackInfo, type PreflightResult, type PropertyDescriptorInfo, type RuleBundle, type RuleInfo, type RulePackInfo, type RuleSource, type StencilInfo, type Threat } from './engineClient';
+import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlineEngine, probeEngine, toBase64, WasmEngineClient, type AnalysisReportFormat, type Finding, type FormatInfo, type IEngineClient, type PackInfo, type PreflightResult, type PropertyDescriptorInfo, type RuleBundle, type RuleInfo, type RulePackInfo, type RuleSource, type StencilInfo, type Threat } from './engineClient';
 import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatEdit, type ThreatScopeOption } from './ThreatsPanel';
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline } from './ModelOutline';
@@ -89,6 +91,7 @@ const PASTE_OFFSET = { x: GRID_SIZE * 2, y: GRID_SIZE * 2 };
 const PACKS_DISABLED_KEY = 'tmforge.studio.disabledPacks.v1';
 const FAVORITES_KEY = 'tmforge.studio.favoriteStencils.v1';
 export const OUTLINE_ORDER_KEY = 'tmforge.studio.outlineOrder.v1';
+const RAIL_PIN_KEY = 'tmforge.studio.inspectorPinned.v1';
 
 /** The saved outline order, defaulting to the order the model stores. */
 export function loadOutlineOrder(): OutlineOrder {
@@ -544,7 +547,35 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   useEffect(() => () => { ruleRequest.current++; }, [engine]);
   const [showRules, setShowRules] = useState(false);
   const [compactPanel, setCompactPanel] = useState<'canvas' | 'stencils' | 'inspector'>('canvas');
+  const [railPinned, setRailPinned] = useState(() => {
+    try { return window.localStorage.getItem(RAIL_PIN_KEY) === 'true'; } catch { return false; }
+  });
+  const [railOverride, setRailOverride] = useState<{ key: string; open: boolean; notes?: boolean } | null>(null);
+  const [showMinimap, setShowMinimap] = useState(true);
+  const railKey = JSON.stringify([activePageId, selection.nodes, selection.edges]);
+  const railVisible = railOverride?.key === railKey ? railOverride.open : Boolean(railPinned || selection.nodes.length || selection.edges.length || notes?.length);
+  const railTrigger = useRef<HTMLButtonElement>(null);
+  const railCollapse = useRef<HTMLButtonElement>(null);
+  const focusOpenedRail = useRef(false);
+  const restoreRailFocus = useRef(false);
+  const placementToFrame = useRef<string | null>(null);
   const canvasTab = useRef<HTMLButtonElement>(null);
+  const notesView = railOverride?.key === railKey && railOverride.notes;
+  const openRail = (showNotes = false) => {
+    focusOpenedRail.current = true;
+    setRailOverride({ key: railKey, open: true, notes: showNotes }); setCompactPanel('inspector');
+  };
+  const collapseRail = () => {
+    restoreRailFocus.current = true;
+    setRailOverride({ key: railKey, open: false }); setCompactPanel('canvas');
+  };
+  useLayoutEffect(() => {
+    if (railOverride && railOverride.key !== railKey) setRailOverride(null);
+    if (railVisible && focusOpenedRail.current) { focusOpenedRail.current = false; railCollapse.current?.focus({ preventScroll: true }); }
+    if (!restoreRailFocus.current || railVisible) return;
+    restoreRailFocus.current = false;
+    (canvasTab.current?.getClientRects().length ? canvasTab : railTrigger).current?.focus();
+  }, [railKey, railOverride, railVisible]);
   const canvasPane = useRef<HTMLDivElement>(null);
   const stencilSearch = useRef<HTMLInputElement>(null);
   const openStencils = () => {
@@ -590,6 +621,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [outlineCrossingOnly, setOutlineCrossingOnly] = useState(false);
   const analysisRequestRef = useRef(0);
   const [pendingAnalysis, setPendingAnalysis] = useState<number>();
+  const [analysisAnnouncement, setAnalysisAnnouncement] = useState('');
   const [resultsExpanded, setResultsExpanded] = useState(true);
   const threatDraft = useRef<ThreatDraftAction | null>(null);
   const [hasThreatDraft, setHasThreatDraft] = useState(false);
@@ -884,12 +916,14 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   layoutStateRef.current = { workspaceJson, nodes, edges };
   useEffect(() => {
     const pane = canvasPane.current;
-    if (compactPanel !== 'inspector' || !pane || (!selection.nodes.length && !selection.edges.length)) return;
+    if (compactPanel !== 'inspector' || !pane || !placementToFrame.current || !selection.nodes.includes(placementToFrame.current)) return;
     const keepSelectionVisible = () => {
-      if (!canvasTab.current?.getClientRects().length || !pane.clientWidth || !pane.clientHeight) return;
+      if (!placementToFrame.current || !pane.clientWidth || !pane.clientHeight) return;
+      if (!canvasTab.current?.getClientRects().length) { placementToFrame.current = null; return; }
       const endpoints = layoutStateRef.current.edges.filter(edge => selection.edges.includes(edge.id)).flatMap(edge => [edge.source, edge.target]);
       const bounds = getNodesBounds([...selection.nodes, ...endpoints]);
       if (!(bounds.width > 0 && bounds.height > 0)) return;
+      placementToFrame.current = null;
       const { x, y, zoom } = getViewport();
       const left = x + bounds.x * zoom;
       const top = y + bounds.y * zoom;
@@ -1446,6 +1480,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       takeSnapshot();
       if (nameOnPlacement) {
         node.selected = true;
+        placementToFrame.current = id;
         setNodes(current => [...current.map(item => item.selected ? { ...item, selected: false } : item), node]);
         setEdges(current => current.map(item => item.selected ? { ...item, selected: false } : item));
         setSelection({ nodes: [id], edges: [] });
@@ -1645,9 +1680,17 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     const review = reviewVersionRef.current;
     const isCurrent = () => request === analysisRequestRef.current && key === documentKey.current && analysisInput === latestAnalysisInput.current && review === reviewVersionRef.current;
     const initialHighlights = flaggedIdsRef.current;
+    setAnalysisAnnouncement('');
     setPendingAnalysis(request);
     let analysis: Awaited<ReturnType<typeof analyzeModel>>;
     try {
+      if (engine instanceof WasmEngineClient && engine.runsOnMainThread && document.visibilityState === 'visible') {
+        await new Promise<void>(resolve => {
+          const frame = requestAnimationFrame(() => { clearTimeout(fallback); window.setTimeout(resolve, 0); });
+          const fallback = window.setTimeout(() => { cancelAnimationFrame(frame); resolve(); }, 100);
+        });
+        if (!isCurrent()) return;
+      }
       analysis = await analyzeModel(engine, currentModel);
     } catch (err) {
       if (isCurrent()) toast(err instanceof Error ? err.message : 'Analysis failed.', 'error');
@@ -1663,6 +1706,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setFindings(analysis.otherFindings);
     setRuleBundle(analysis.ruleBundle);
     setAnalysisBasis({ ...analysisInput });
+    const threatCount = analysis.threats.length;
+    const findingCount = analysis.otherFindings.length;
+    setAnalysisAnnouncement(`Analysis complete: ${threatCount} ${threatCount === 1 ? 'threat' : 'threats'}, ${findingCount} other ${findingCount === 1 ? 'finding' : 'findings'}.`);
     if (initialHighlights !== flaggedIdsRef.current) return;
     flaggedIdsRef.current = analysis.flaggedIds;
     const applied = applyFlags(layoutStateRef.current.nodes, layoutStateRef.current.edges, analysis.flaggedIds);
@@ -1792,7 +1838,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
 
   // The elements and flows a manual threat can be scoped to (reuses the canvas search index).
   const scopeOptions = useMemo<ThreatScopeOption[]>(
-    () => searchItems.map((item) => ({ id: item.id, label: `${item.name} · ${item.kind} · ${item.pageName}` })),
+    () => searchItems.map((item) => ({ ...item, label: `${item.name} · ${item.kind} · ${item.pageName}` })),
     [searchItems],
   );
 
@@ -1956,6 +2002,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const loadModel = useCallback(
     (model: TmForgeModel, preserveView = false, source?: NativeSource, retainResults = false) => {
       setCompactPanel('canvas');
+      setRailOverride(null);
       documentKey.current = Symbol();
       setReplacement(null);
       setClearRecovery(undefined);
@@ -2153,6 +2200,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     fileFormatRef.current = 'tmforge-json';
     setFileName(null);
     setCompactPanel('canvas');
+    setRailOverride(null);
     setPages([page]);
     setActivePageId(page.id);
     setNodes([]);
@@ -2328,12 +2376,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         onImport={openFile}
         onSave={saveDocument}
         onShare={host ? undefined : () => beginShare({ mode: 'create', json: currentJson, pageUrl: window.location.href })}
-        onNotes={() => {
-          setCompactPanel('inspector');
-          setNodes(current => current.map(node => node.selected ? { ...node, selected: false } : node));
-          setEdges(current => current.map(edge => edge.selected ? { ...edge, selected: false } : edge));
-          setSelection({ nodes: [], edges: [] });
-        }}
+        onNotes={() => openRail(true)}
         onMerge={() => {
           mergeOpener.current = document.activeElement as HTMLElement | null;
           interruptEditorWork();
@@ -2348,7 +2391,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         onAnalyze={() => { setResultsExpanded(true); void runAnalyze(); }}
         onReport={downloadReport}
         onClear={() => requestReplacement({ kind: 'clear' })}
-        onFit={() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 300 })}
+        analyzing={pendingAnalysis !== undefined}
         onTidy={tidyActivePage}
         tidying={tidying}
         onUndo={undo}
@@ -2358,12 +2401,13 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         theme={theme}
         onToggleTheme={toggleTheme}
       />
+      <span className="studio-sr-only" role="status" aria-live="polite" aria-atomic="true">{analysisBasis && analysisAnnouncement}</span>
       <div className="workspace-views" role="group" aria-label="Workspace panels" onKeyDown={event => {
         if (event.key === 'Escape') closeCompactPanel();
       }}>
         <button type="button" ref={canvasTab} aria-pressed={compactPanel === 'canvas'} onClick={closeCompactPanel}>Canvas</button>
         <button type="button" aria-pressed={compactPanel === 'stencils'} onClick={openStencils}>Stencils</button>
-        <button type="button" aria-pressed={compactPanel === 'inspector'} onClick={() => setCompactPanel('inspector')}>Inspector</button>
+        <button type="button" aria-pressed={compactPanel === 'inspector'} onClick={() => openRail()}>Inspector</button>
       </div>
       <div className="body" data-panel={compactPanel} onKeyDown={event => {
         if (event.key === 'Escape' && compactPanel !== 'canvas' && (event.target as Element).closest('.palette, .inspector')) {
@@ -2411,7 +2455,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             fitViewOptions={{ padding: 0.25, maxZoom: 1.15 }}
           >
             <Background variant={BackgroundVariant.Dots} gap={GRID_SIZE} size={1} color={theme === 'dark' ? '#26344c' : '#cbd5e1'} />
-            <MiniMap
+            {nodes.length > 0 && showMinimap && <MiniMap
               pannable
               zoomable
               nodeStrokeWidth={2}
@@ -2421,8 +2465,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
               nodeStrokeColor={(n) => KIND_COLOR[(n.type as DfdKind) ?? 'process'] ?? '#94a3b8'}
               maskColor={theme === 'dark' ? 'rgba(0, 0, 0, 0.4)' : 'rgba(15, 23, 42, 0.06)'}
               bgColor={theme === 'dark' ? '#0f1728' : '#f8fafc'}
-            />
-            <Controls />
+            />}
+            <Controls>{nodes.length > 0 && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
+              onClick={() => setShowMinimap(value => !value)}><MapIcon /></ControlButton>}</Controls>
             <Panel position="top-left" className="canvas-tools">
               <div className="outline-panel">
                 <CanvasSearch items={searchItems} onJump={jumpToSearchItem} />
@@ -2494,7 +2539,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                         {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing…'}
                       </button>
                     </div>}
-                    {(resultsExpanded || hasThreatDraft) && <div hidden={!resultsExpanded}><ThreatsPanel
+                    <div hidden={!resultsExpanded}><ThreatsPanel
+                      pages={pages}
                       onPendingDraft={registerThreatDraft}
                       threats={threats}
                       findings={findings}
@@ -2504,7 +2550,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                       onAddThreat={addThreat}
                       onDeleteThreat={deleteThreat}
                       scopeOptions={scopeOptions}
-                    /></div>}
+                    /></div>
                   </>}
                 </div>
             </Panel>
@@ -2553,7 +2599,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             </div>
           )}
           </div>
-          <PageTabs
+          <div className="canvas-footer"><PageTabs
             pages={pages}
             activePageId={activePageId}
             findingPageIds={findingPageIds}
@@ -2563,15 +2609,26 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             onDelete={deletePage}
             onReorder={reorderPage}
           />
+          {!railVisible && <button type="button" ref={railTrigger} className="rail-button rail-reveal" aria-label="Show inspector" title="Show inspector" onClick={() => openRail()}><RailIcon /></button>}
+          </div>
         </div>
-        <Inspector
-          nodes={selectedNodes}
-          edges={selectedEdges}
+        {railVisible && <Inspector
+          railControls={<div className="rail-actions">
+            {notesView && (selectedNodes.length > 0 || selectedEdges.length > 0) && <button type="button" className="threat-action" onClick={() => openRail()}>Selection</button>}
+            <button type="button" className="rail-button" aria-label="Pin inspector" title={railPinned ? 'Unpin inspector' : 'Pin inspector'} aria-pressed={railPinned} onClick={() => {
+              setRailPinned(!railPinned);
+              setRailOverride({ key: railKey, open: true, notes: notesView });
+              try { window.localStorage.setItem(RAIL_PIN_KEY, String(!railPinned)); } catch { /* preference is session-only */ }
+            }}><RailIcon pin /></button>
+            <button type="button" ref={railCollapse} className="rail-button" aria-label="Collapse inspector" title="Collapse inspector" onClick={collapseRail}>&#215;</button>
+          </div>}
+          nodes={notesView ? [] : selectedNodes}
+          edges={notesView ? [] : selectedEdges}
           stencils={stencils}
           propertySchema={propertySchema}
           notes={notes}
           notesOpen={compactPanel === 'inspector'}
-          onCloseNotes={closeCompactPanel}
+          onCloseNotes={collapseRail}
           onChangeNotes={setNotes}
           onBeginNameEdit={takeSnapshot}
           placedNameId={placedNameId}
@@ -2582,7 +2639,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           onSetNodeProperty={setNodeProperty}
           onRemoveNodeProperty={removeNodeProperty}
           onDelete={deleteSelected}
-        />
+        />}
       </div>
     </div>
     {replacement?.phase === 'confirm' && <div className="modal-backdrop" role="dialog" aria-modal="true"

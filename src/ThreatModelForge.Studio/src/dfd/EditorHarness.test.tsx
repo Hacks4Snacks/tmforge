@@ -180,6 +180,13 @@ function undoButton(): HTMLButtonElement {
   return screen.getByTitle(/Undo/i) as HTMLButtonElement;
 }
 
+function toolbarAction(menu: 'Document' | 'Review', name: string) {
+  const trigger = screen.getByRole('button', { name: menu });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitem', { name }));
+  return trigger;
+}
+
 /** Presses undo until it is exhausted, reporting how many steps that took. */
 async function undoToExhaustion(limit = 6): Promise<number> {
   let steps = 0;
@@ -250,7 +257,7 @@ describe('Model notes in Studio', () => {
     expect(screen.getByLabelText('Note 7 text')).toHaveValue(note.message);
     selectNodes('a');
     await waitFor(() => expect(within(inspector()).getByLabelText('Name')).toBeInTheDocument());
-    fireEvent.click(screen.getByTitle('Model notes'));
+    toolbarAction('Document', 'Model notes');
     expect(document.querySelector('.save-status')).toHaveClass('clean');
     expect(undoButton()).toBeDisabled();
 
@@ -285,6 +292,16 @@ describe('Model notes in Studio', () => {
 });
 
 describe('Direct stencil placement', () => {
+  it('places a generic process on first use without opening a pack', async () => {
+    await mountEditor(chain());
+    expect(screen.queryByRole('group', { name: 'Show or hide stencil packs' })).toBeNull();
+    const before = canvasNodeIds().length;
+    fireEvent.click(screen.getByRole('button', { name: 'Place Process' }));
+    expect(canvasNodeIds()).toHaveLength(before + 1);
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Process');
+    expect(screen.getByRole('heading', { name: 'Recently used' })).toBeInTheDocument();
+  });
+
   it.each(['Enter', 'button'])('places on the active page with %s and groups initial naming into one Undo', async method => {
     const model = chain() as TmForgeModel;
     model.diagrams = [{ id: 'one', name: 'Overview', elements: model.elements, flows: model.flows }, { id: 'two', name: 'Payments', elements: [], flows: [] }];
@@ -325,6 +342,31 @@ describe('Direct stencil placement', () => {
 });
 
 describe('Compact workspace panels', () => {
+  it('collapses an unused rail, persists its pin, and never mutates the selected graph', async () => {
+    await mountEditor(chain());
+    expect(screen.queryByRole('complementary', { name: 'Model notes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show inspector' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pin inspector' }));
+    selectNodes('b');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse inspector' }));
+    expect(nodeEl('b')).toHaveClass('selected');
+    expect(screen.getByRole('button', { name: 'Show inspector' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Show inspector' }));
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Bravo');
+    toolbarAction('Document', 'Model notes');
+    expect(nodeEl('b')).toHaveClass('selected');
+    fireEvent.click(screen.getByRole('button', { name: 'Selection' }));
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Bravo');
+    fireEvent.click(screen.getByRole('button', { name: 'Minimap' }));
+    expect(screen.getByRole('button', { name: 'Minimap' })).toHaveAttribute('aria-pressed', 'false');
+    selectNodes();
+    expect(screen.getByRole('button', { name: 'Pin inspector' })).toHaveAttribute('aria-pressed', 'true');
+    expect(undoButton()).toBeDisabled();
+    cleanup();
+    await mountEditor(chain());
+    expect(screen.getByRole('button', { name: 'Pin inspector' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('switches panels without clearing the selection or losing a property edit', async () => {
     await mountEditor(chain());
     const views = within(screen.getByRole('group', { name: 'Workspace panels' }));
@@ -349,7 +391,7 @@ describe('Compact workspace panels', () => {
 
 describe('Clear workspace', () => {
   const prompt = () => within(screen.getByRole('dialog', { name: 'Clear workspace?' }));
-  const clear = () => fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+  const clear = () => toolbarAction('Document', 'Clear workspace…');
   const stored = () => JSON.parse(window.localStorage.getItem(STORAGE_KEY)!) as { model: TmForgeModel; beforeClear?: unknown };
 
   async function dirtyWorkspace() {
@@ -841,8 +883,11 @@ describe('Analysis result freshness', () => {
     let finish!: (value: Result) => void;
     run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    expect(screen.getByRole('button', { name: 'Analyzing…' })).toBeDisabled();
     fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
     await act(async () => finish(result('Original finding')));
+    expect(screen.getByText('Analysis complete: 0 threats, 1 other finding.')).toHaveAttribute('aria-live', 'polite');
+    expect(screen.getByRole('button', { name: 'Analyze' })).toBeEnabled();
     expect(await screen.findByText('Original finding')).toBeInTheDocument();
     expect(nodeEl('ledger')).toHaveClass('flagged');
     fireEvent.click(document.querySelector('.react-flow__pane')!);
@@ -859,6 +904,7 @@ describe('Analysis result freshness', () => {
     run.mockRejectedValueOnce(new Error('Engine unavailable'));
     rerun();
     await screen.findByText('Engine unavailable');
+    expect(screen.queryByText(/^Analysis complete:/)).toBeNull();
     expect(screen.getByText('Original finding')).toBeInTheDocument();
     run.mockResolvedValueOnce({ ...result(), findings: [{ id: 'engine-error', message: 'Evaluation failed', severity: 'error', elementIds: [] }] });
     rerun();
@@ -887,7 +933,7 @@ describe('Analysis result freshness', () => {
     const toggle = screen.getByRole('button', { name: 'Analysis results' });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('No findings to display.')).not.toBeInTheDocument();
+    expect(screen.getByText('No findings to display.')).not.toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
     rename('Updated ledger');
     expect(screen.getByText('Results out of date')).toBeInTheDocument();
@@ -996,7 +1042,7 @@ describe('Editor comparison review', () => {
     selectNodes('a');
     addCustomProperty('Owner', 'reviewed');
     await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain('reviewed'), { timeout: 3000 });
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    toolbarAction('Review', 'Compare');
     return { compare, dialog: screen.getByRole('dialog', { name: 'Model Review' }) };
   }
 
@@ -1186,7 +1232,7 @@ describe('Editor comparison review', () => {
     fireEvent.change(document.querySelector('.app input[type="file"]')!, { target: { files: [file] } });
     await waitFor(() => expect(started).toHaveBeenCalledOnce());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    toolbarAction('Review', 'Compare');
     fireEvent.click(screen.getByRole('button', { name: 'Close review' }));
     await act(async () => { finish(); });
 
@@ -1195,7 +1241,7 @@ describe('Editor comparison review', () => {
     expect(flow!.getNodes()).toEqual(nodesBefore);
     expect(flow!.getEdges()).toEqual(edgesBefore);
     expect(document.querySelector('.file-chip')).toBeNull();
-    expect(document.querySelector('.save-status')).toHaveTextContent('Saved');
+    expect(document.querySelector('.save-status')).toHaveTextContent('Untitled model');
     expect(undoButton()).toBeDisabled();
   });
 
@@ -1251,7 +1297,7 @@ describe('Editor comparison review', () => {
         fireEvent.change(document.querySelector('.app input[type="file"]')!, { target: { files: [file] } });
       }
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-      fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+      toolbarAction('Review', 'Compare');
       const dialog = screen.getByRole('dialog', { name: 'Model Review' });
       if (closeBeforeResponse) {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Close review' }));
@@ -1390,7 +1436,7 @@ describe('Editor — guarded Tidy', () => {
     await tidy();
     await waitFor(() => expect(layout).toHaveBeenCalledOnce());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    toolbarAction('Review', 'Compare');
     const dialog = screen.getByRole('dialog', { name: 'Model Review' });
     if (closeBeforeResponse) {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Close review' }));
@@ -1789,7 +1835,7 @@ describe('Editor URL sharing', () => {
     await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain('PendingEdit'), { timeout: 3000 });
     const before = window.localStorage.getItem(STORAGE_KEY);
     const json = JSON.stringify(JSON.parse(before!).model);
-    fireEvent.click(screen.getByRole('button', { name: 'Share model' }));
+    toolbarAction('Document', 'Share model');
     const dialog = await screen.findByRole('dialog', { name: 'Share model' });
     const input = await within(dialog).findByRole('textbox', { name: 'Share link' });
     expect(await readShareFragment(new URL((input as HTMLInputElement).value).hash)).toBe(json);
@@ -1942,7 +1988,7 @@ describe('Editor URL sharing', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tidy' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Tidy' }));
     await waitFor(() => expect(layout).toHaveBeenCalledOnce());
-    fireEvent.click(screen.getByRole('button', { name: 'Share model' }));
+    toolbarAction('Document', 'Share model');
     const dialog = await screen.findByRole('dialog', { name: 'Share model' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await act(async () => finish(chain().elements.map(element => ({ id: element.id, x: element.x + 800, y: element.y, width: element.width, height: element.height }))));
@@ -1963,7 +2009,7 @@ describe('Editor URL sharing', () => {
     await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('local share engine'));
     fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
     await waitFor(() => expect(read).toHaveBeenCalledOnce());
-    fireEvent.click(screen.getByRole('button', { name: 'Share model' }));
+    toolbarAction('Document', 'Share model');
     const dialog = await screen.findByRole('dialog', { name: 'Share model' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await act(async () => finish(incoming));
@@ -2086,9 +2132,7 @@ describe('Browser merge drafts', () => {
   it('isolates canvas shortcuts, traps focus and returns it to the Merge command', async () => {
     await mountEditor(chain());
     selectNodes('a');
-    const trigger = screen.getByRole('button', { name: 'Merge' });
-    trigger.focus();
-    fireEvent.click(trigger);
+    const trigger = toolbarAction('Review', 'Merge');
     const dialog = within(screen.getByRole('dialog', { name: 'Merge models' }));
     const close = dialog.getByRole('button', { name: 'Close' });
     expect(close).toHaveFocus();
@@ -2139,7 +2183,7 @@ describe('Browser merge drafts', () => {
       expect(status).toHaveClass('clean');
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(originalClose).toHaveBeenCalledOnce());
-      fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+      toolbarAction('Review', 'Merge');
       const dialog = within(screen.getByRole('dialog', { name: 'Merge models' }));
       for (const side of ['Ours (your version)', 'Theirs (incoming)']) {
         fireEvent.change(dialog.getByLabelText(side), { target: { files: [new File([bytes], 'side.tmforge.json')] } });

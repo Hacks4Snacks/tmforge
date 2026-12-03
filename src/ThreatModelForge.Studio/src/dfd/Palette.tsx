@@ -1,4 +1,4 @@
-import { useState, type Ref } from 'react';
+import { useId, useState, type Ref } from 'react';
 import { StencilIcon } from './icons';
 import type { PackInfo, StencilInfo } from './engineClient';
 
@@ -121,7 +121,10 @@ export function Palette({
   searchRef,
 }: PaletteProps) {
   const [query, setQuery] = useState('');
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => ({ generic: Boolean(recentIds.length || favoriteIds.length) }));
+  const [packsOpen, setPacksOpen] = useState(false);
+  const packsId = useId();
+  const hiddenCount = packs.filter(pack => disabledPacks.includes(pack.id)).length;
 
   const needle = query.trim().toLowerCase();
   const searching = needle.length > 0;
@@ -148,7 +151,11 @@ export function Palette({
 
   return (
     <aside className="palette">
-      <h2 className="palette-title">Stencils</h2>
+      <div className="palette-heading">
+        <h2 className="palette-title">Stencils</h2>
+        {(packs.length > 1 || hiddenCount > 0) && <button type="button" className="btn packs-filter" aria-expanded={packsOpen} aria-controls={packsId}
+          onClick={() => setPacksOpen(open => !open)}>Packs{hiddenCount > 0 ? ` (${packs.length - hiddenCount}/${packs.length})` : ''} <span aria-hidden>▾</span></button>}
+      </div>
       <input
         ref={searchRef}
         className="palette-search"
@@ -164,8 +171,8 @@ export function Palette({
         aria-label="Search stencils"
       />
 
-      {packs.length > 1 && (
-        <div className="palette-packs" role="group" aria-label="Show or hide stencil packs">
+      {packsOpen && (
+        <div id={packsId} className="palette-packs" role="group" aria-label="Show or hide stencil packs">
           {packs.map((p) => {
             const on = !disabled.has(p.id);
             return (
@@ -210,12 +217,10 @@ export function Palette({
 
       {packGroups.length === 0 ? (
         <p className="palette-empty">
-          {searching ? `No stencils match “${query.trim()}”.` : 'All packs are hidden — enable one above.'}
+          {searching ? `No stencils match “${query.trim()}”.` : 'All stencil packs are hidden.'}
         </p>
       ) : (
         packGroups.map(({ pack, categories, count }) => {
-          // Groups start collapsed; a search always reveals its matches, and once a group is
-          // expanded that choice is remembered until it is toggled shut again.
           const isCollapsed = !searching && (collapsed[pack.id] ?? true);
           const showSubheads = categories.length > 1;
           return (

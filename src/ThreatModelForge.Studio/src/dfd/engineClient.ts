@@ -1199,8 +1199,10 @@ export type EngineInvoker = (method: keyof WasmEngineExports, ...args: string[])
  */
 export class WasmEngineClient implements IEngineClient {
   private readonly invoke: EngineInvoker;
+  public readonly runsOnMainThread: boolean;
 
   public constructor(wasm: WasmEngineExports | EngineInvoker, public readonly label = 'engine (wasm)') {
+    this.runsOnMainThread = typeof wasm !== 'function';
     this.invoke = typeof wasm === 'function' ? wasm : async (method, ...args) =>
       (wasm[method] as (...values: string[]) => string)(...args);
   }

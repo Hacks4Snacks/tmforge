@@ -32,10 +32,12 @@ Studio gives you a DFD canvas with a stencil palette, an inspector, and engine-b
 
 ### Stencils
 
-Drag a stencil to a specific position, or click or tap its placement button to insert it on the active page.
-You can also search the palette and press `Enter` to place the first match. Direct placement selects the
-new object's name for editing; one Undo removes the placement and its initial name. The star only changes
-favorites. Stencils specialize these four DFD primitives:
+On first use, **Generic** is expanded: click **Process** to place your first node, or drag a stencil
+to a specific position. You can also search the palette and press `Enter` to place the first match.
+Direct placement selects the new object's name for editing; one Undo removes the placement and its
+initial name. Star a stencil to keep it in **Favorites**. On return, **Favorites** and **Recently used**
+appear above the catalog. Use **Packs** to hide or restore stencil packs without losing favorites.
+Stencil pack visibility does not change analysis rules. Stencils specialize these four DFD primitives:
 
 | Stencil | Represents |
 | --- | --- |
@@ -52,8 +54,9 @@ connection, not the geometry.
 
 ### Editing
 
-On narrow screens, **Open File**, **Save**, and **Analyze** stay in the toolbar. **More commands**
-contains the other actions. Use **Stencils** or **Inspector** to open a panel below the diagram;
+On narrow screens, **Open File**, **Save**, **Analyze**, **Undo**, and **Redo** stay in the toolbar.
+**More commands** contains the other actions, including **Document** and **Review**.
+Use **Stencils** or **Inspector** to open a panel below the diagram;
 **Canvas** closes the panel without losing the selection.
 
 | Action | How |
@@ -64,7 +67,7 @@ contains the other actions. Use **Stencils** or **Inspector** to open a panel be
 | Delete the selection | `Delete` or `Backspace`. Deleting an element takes its incident flows and scoped threats/decisions with it, as one undo step. |
 | Resize a trust boundary | Drag its handles (it's a resizable region). |
 | Tidy the diagram | Click **Tidy** to clean up the existing arrangement: fit text, separate overlaps, route flows and deconflict labels. The adjacent **Tidy options** menu offers offline **Labels only** with fixed rectangles. |
-| Pan / zoom | Drag the canvas / scroll; use the minimap and **fit** control to navigate. |
+| Pan / zoom | Drag the canvas or scroll. Use the canvas **Fit view** control to frame the diagram. On a populated page, the adjacent **Minimap** control shows or hides the map. |
 | Step through the flows | `Alt+↓` / `Alt+↑` selects the next / previous flow in the outline's order. |
 | Undo / redo | `Cmd+Z` / `Shift+Cmd+Z` for recorded edits; see the history limits below. |
 
@@ -108,7 +111,7 @@ A model can hold several diagrams. The **page tab strip** below the canvas lets 
 Each page is an independent canvas. In the browser, undo records up to 50 edit snapshots for the
 current session; switching or adding pages or loading a model resets that history. Deletion snapshots
 include removed objects and their decisions, including page deletion. Recovery storage retains the
-workspace and active page when available, not the general undo stack. One exception is **Clear**:
+workspace and active page when available, not the general undo stack. One exception is **Document > Clear workspace**:
 the pre-Clear workspace remains recoverable with one Undo after reloading the still-empty workspace.
 Recovering an unsaved draft does not mark it saved to a file.
 The VS Code extension uses VS Code's document undo/redo instead of this browser stack.
@@ -163,6 +166,11 @@ Enum and boolean properties offer canonical values. An imported noncatalog value
 a typed field. Focusing a field leaves Redo intact; in browser Studio, typing in one field until blur
 creates one Undo step, including for a bulk selection.
 
+On desktop, an empty page with no selection or model notes leaves the full canvas available. Selecting
+an object opens its inspector. Use **Collapse inspector** to reclaim the space or **Show inspector**
+beside the page tabs to reopen it. **Pin inspector** keeps the panel available even without a selection.
+Opening or collapsing the panel preserves the selection and the current pan and zoom.
+
 Every control-like dropdown offers **Unknown** as its first value, and it is the default. Pick it when
 nobody has established the answer yet — it is different from `No`/`None`, which state that you checked
 and the control is not there. `Unknown` does **not** clear a finding: the rule still reports, and says
@@ -171,8 +179,8 @@ the property is not evidenced rather than that the control is absent. See
 
 #### Model notes
 
-Choose **Notes** in the toolbar, or clear the canvas selection, to open **Model notes** in the
-inspector. **Add note** creates a model-wide note with multiline text and an optional author.
+Choose **Document > Model notes** to open notes without clearing the canvas selection. Choose
+**Selection** to return to its properties. **Add note** creates a model-wide note with multiline text and an optional author.
 Existing author names and recorded dates are retained; editing text does not reset the date.
 Use the delete button to remove a note. Notes support undo/redo and workspace recovery, including
 the VS Code editor's document history.
@@ -205,7 +213,7 @@ Two cases deliberately offer delete but no property editing:
 
 ## Comparing model revisions
 
-Choose **Compare** in the toolbar to open **Model Review**, a separate read-only workspace.
+Choose **Review > Compare** to open **Model Review**, a separate read-only workspace.
 Select a **baseline** file, then compare it with the snapshot of your current canvas or choose a
 **proposed** file. Both sides accept the same model formats and explicitly versioned authoring
 manifests as Open File. Preflight blocks invalid input and requires confirmation for known import
@@ -247,8 +255,9 @@ pairs. Comparisons exceeding 10,000 changes are refused rather than silently tru
 
 ## Validating against the engine
 
-Click **Analyze** to analyze the whole model (every page) with the selected engine. HTTP mode sends
-the model to the configured API; WASM mode processes it locally. Findings come back
+Click **Analyze** to check every page. The button reads **Analyzing…** while the request runs.
+On completion, a screen reader announces separate counts for threats and other findings. HTTP mode
+sends the model to the configured API; WASM mode processes it locally. Findings come back
 and are **overlaid on the offending nodes and edges**, so you can see exactly what to fix. In a
 multi-page model, tabs that carry findings are badged. Click a threat or finding to narrow the overlay
 to only the objects it impacts and jump to their page. Open the inspector, set the missing property
@@ -281,8 +290,15 @@ configuration, so the loader reports that rather than pretending a local pack to
 
 ## Authoring & editing threats
 
-**Analyze** also returns the model's **STRIDE threat register** — the threat-bearing findings framed as
-threats, grouped by category. Click **Edit** in the register to set a threat's
+**Analyze** also returns the model's **STRIDE threat register**, grouped by category. Each row names
+the affected flow, object, or model-wide scope before the threat statement. Use **Details** for the
+full text of a shortened statement, rule and record IDs, scope IDs, and any recorded rationale or references.
+
+Combine **Page**, **State**, and **Severity** to narrow the register. A state filter shows threats
+only; other findings have no lifecycle state. **Unrated (manual)** selects manual threats, which
+have an author-assigned priority but no rule severity. **Reset filters** restores the full register.
+
+Click **Edit** in the register to set a threat's
 
 - **title** — your wording in place of the rule's; clear it to restore the rule's;
 - **state** — Open, Needs investigation, Mitigated, or Accepted (accepting reveals a justification field);
@@ -309,7 +325,9 @@ regenerated from the rules on demand — only your author-owned overlay (edits a
 stored on the wire.
 
 An edited threat marks the Studio workspace unsaved. **Apply changes** updates the model without
-writing the file; **Cancel** drops the form edits. Collapsing results keeps the draft. Studio's
+writing the file; **Cancel** drops the form edits. Applying returns focus to the same entry, or to
+a neighboring entry if the edit moved it out of the filter, without selecting a different object on
+the canvas. Collapsing results keeps the filters, review position, and draft. Studio's
 document **Save** (`Cmd/Ctrl+S`) applies a valid draft before writing; replacing a dirty browser
 workspace offers **Save**, **Discard**, and **Cancel**. A new manual threat must have a title.
 
@@ -350,7 +368,8 @@ and DOT still save as new canonical JSON files.
 If the current browser workspace has unsaved edits, opening a validated file, loading a merge, or
 clearing it offers **Save**, **Discard**, and **Cancel**. Canceling a picker or failing to write keeps
 the draft. In a download-only browser, verify the downloaded copy before choosing **Discard**.
-**Clear** starts a blank model without the previous model's disabled rules, packs, or pack pins.
+**Document > Clear workspace** starts a blank model without the previous model's disabled rules,
+packs, or pack pins. A fresh workspace shows **Untitled model**, not **Saved**.
 
 Studio edits a canonical **`tmforge-json`** canvas projection. When the browser opens a `.tm7`, it
 also retains the original native document separately:
@@ -484,7 +503,7 @@ Mermaid and DOT are not export targets. See the [supported subset](formats.md#me
 
 Sharing is a browser Studio feature; it is not offered by the VS Code editor.
 
-Choose **Share model** in the toolbar, then **Copy link**. The link contains a frozen snapshot of
+Choose **Document > Share model**, then **Copy link**. The link contains a frozen snapshot of
 the current canonical `tmforge-json` model: every page, element, flow, property, saved geometry,
 metadata, manual threat and triage edit, plus analysis selections and expected rule-pack fingerprints.
 Copying or downloading the snapshot does not mark the workspace saved or consume an undo step.
@@ -525,7 +544,7 @@ operations. The static demo's WASM operations remain local.
 
 ## Merging edits from two branches
 
-When two people edit the same model on different branches, click **Merge** in the toolbar to
+When two people edit the same model on different branches, choose **Review > Merge** to
 reconcile them visually, the canvas equivalent of the [`tmforge merge`](cli-reference.md#merge) git
 driver. The modal takes:
 

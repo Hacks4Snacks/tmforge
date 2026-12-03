@@ -17,7 +17,6 @@ function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineO
       onClear={vi.fn()}
       onUndo={vi.fn()}
       onRedo={vi.fn()}
-      onFit={vi.fn()}
       onTidy={onTidy}
       tidying={tidying}
       onToggleTheme={vi.fn()}
@@ -35,6 +34,18 @@ function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineO
 }
 
 describe('report menu', () => {
+  it('keeps Clear under Document and separates Review actions from canvas controls', () => {
+    renderToolbar(vi.fn(), vi.fn(), false);
+    expect(screen.getByText('Untitled model')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fit' })).toBeNull();
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Document' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear workspace…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    expect(screen.getByRole('menuitem', { name: /Compare/ })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Merge' })).toHaveFocus();
+  });
+
   it('runs a secondary report command and returns focus to the compact disclosure', () => {
     const report = vi.fn();
     renderToolbar(report);

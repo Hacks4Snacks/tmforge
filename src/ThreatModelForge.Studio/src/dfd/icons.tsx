@@ -301,3 +301,13 @@ export function ShareIcon({ size = 18 }: { size?: number }) {
     </LineIcon>
   );
 }
+
+export function RailIcon({ pin = false }: { pin?: boolean }) {
+  return <LineIcon size={16}>{pin ? <path d="M8 3h8l-1 6 3 4v2H6v-2l3-4-1-6Zm4 12v6" /> : <>
+    <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" />
+  </>}</LineIcon>;
+}
+
+export function MapIcon() {
+  return <LineIcon size={16}><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2V5Zm6-2v15m6-12v15" /></LineIcon>;
+}

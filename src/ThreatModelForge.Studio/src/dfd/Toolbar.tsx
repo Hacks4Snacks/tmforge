@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { UndoIcon, RedoIcon, ShareIcon } from './icons';
+import { UndoIcon, RedoIcon } from './icons';
 
 interface ExportFormat {
   id: string;
@@ -10,6 +10,7 @@ interface ExportFormat {
 interface MenuOption {
   id: string;
   label: string;
+  disabled?: boolean;
   /** Secondary line explaining what the artifact actually is. */
   hint?: string;
 }
@@ -47,7 +48,7 @@ function ToolbarMenu({
       }
     };
     document.addEventListener('mousedown', onPointer);
-    ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
     return () => {
       document.removeEventListener('mousedown', onPointer);
     };
@@ -62,7 +63,7 @@ function ToolbarMenu({
         } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
           event.preventDefault();
           if (!open) { setOpen(true); return; }
-          const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+          const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
           const index = items.indexOf(document.activeElement as HTMLButtonElement);
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
             : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
@@ -72,7 +73,7 @@ function ToolbarMenu({
       <button
         ref={trigger}
         className="btn"
-        disabled={disabled || options.length === 0}
+        disabled={disabled || !options.some(option => !option.disabled)}
         aria-haspopup="menu"
         aria-label={ariaLabel}
         aria-expanded={open}
@@ -88,6 +89,7 @@ function ToolbarMenu({
               key={option.id}
               type="button"
               role="menuitem"
+              disabled={option.disabled}
               className="menu-item"
               onClick={() => {
                 if (ref.current?.contains(document.activeElement)) trigger.current?.focus();
@@ -152,7 +154,7 @@ interface ToolbarProps {
   /** Downloads a report from the engine, by report format id. */
   onReport: (reportId: string) => void;
   onClear: () => void;
-  onFit: () => void;
+  analyzing?: boolean;
   /** Tidies the existing layout with engine validation, or only its visual labels. */
   onTidy: (mode: 'tidy' | 'labels') => void;
   tidying?: boolean;
@@ -165,6 +167,8 @@ interface ToolbarProps {
 }
 
 export function Toolbar(props: ToolbarProps) {
+  const untitled = !props.fileName && !props.dirty;
+  const busyLabel = 'Analyzing…';
   const [moreOpen, setMoreOpen] = useState(false);
   const moreId = useId();
   const moreTrigger = useRef<HTMLButtonElement>(null);
@@ -178,7 +182,7 @@ export function Toolbar(props: ToolbarProps) {
     const outside = (event: PointerEvent) => {
       if (!secondary.current?.contains(event.target as Node) && !moreTrigger.current?.contains(event.target as Node)) setMoreOpen(false);
     };
-    const media = window.matchMedia?.('(max-width: 880px)');
+    const media = window.matchMedia?.('(max-width: 1100px)');
     const resized = () => { if (!media?.matches) setMoreOpen(false); };
     document.addEventListener('pointerdown', outside);
     media?.addEventListener('change', resized);
@@ -200,13 +204,12 @@ export function Toolbar(props: ToolbarProps) {
         <button className="btn" onClick={props.onImport}>Open File</button>
         <button className="btn" onClick={props.onSave}
           title={props.fileName ? `Save to ${props.fileName} (⌘S)` : 'Save to a file (⌘S)'}>Save</button>
-        <button className="btn btn-primary" onClick={props.onAnalyze}
-          title="Analyze the model: generate the categorized threat register and check model hygiene">Analyze</button>
+        <button className="btn btn-primary analyze-command" onClick={props.onAnalyze} disabled={props.analyzing} aria-busy={Boolean(props.analyzing)}
+          title="Analyze the model: generate the categorized threat register and check model hygiene"><span className="analyze-measure" aria-hidden="true">{busyLabel}</span><span>{props.analyzing ? busyLabel : 'Analyze'}</span></button>
       </div>
       <button ref={moreTrigger} type="button" className="btn btn-icon toolbar-more" aria-label="More commands" title="More commands"
         aria-expanded={moreOpen} aria-controls={moreId} onClick={() => setMoreOpen(!moreOpen)}>⋯</button>
-      <div ref={secondary} id={moreId} className="toolbar-secondary" data-open={moreOpen} role="group" aria-label="More Studio commands">
-      <div className="toolbar-group">
+      <div className="toolbar-group toolbar-history">
         <button className="btn btn-icon" onClick={() => runCommand(props.onUndo)} disabled={!props.canUndo} aria-label="Undo" title="Undo (⌘Z)">
           <UndoIcon />
         </button>
@@ -215,24 +218,20 @@ export function Toolbar(props: ToolbarProps) {
         </button>
       </div>
 
+      <div ref={secondary} id={moreId} className="toolbar-secondary" data-open={moreOpen} role="group" aria-label="More Studio commands">
       <span className="toolbar-div" />
 
       <div className="toolbar-group">
+        <ToolbarMenu label="Document" ariaLabel="Document" title="Document actions" options={[
+          ...(props.onNotes ? [{ id: 'notes', label: 'Model notes' }] : []),
+          ...(props.onShare ? [{ id: 'share', label: 'Share model' }] : []),
+          { id: 'clear', label: 'Clear workspace…' },
+        ]} onSelect={id => runCommand(id === 'clear' ? props.onClear : id === 'share' ? props.onShare : props.onNotes)} />
         <ExportMenu formats={props.exportFormats} onExport={format => runCommand(() => props.onExport(format))} />
-        {props.onShare && <button className="btn btn-icon" onClick={() => runCommand(props.onShare)} aria-label="Share model" title="Share model as a URL">
-          <ShareIcon />
-        </button>}
-        <button className="btn" onClick={() => runCommand(props.onCompare)} disabled={!props.engineOnline}
-          title={props.engineOnline ? 'Review model changes without editing the canvas' : 'Comparison requires the engine'}>
-          Compare
-        </button>
-        <button
-          className="btn"
-          onClick={() => runCommand(props.onMerge)}
-          title="Three-way merge two edited .tm7 files against their common ancestor"
-        >
-          Merge
-        </button>
+        <ToolbarMenu label="Review" ariaLabel="Review" title="Compare or merge models" options={[
+          { id: 'compare', label: 'Compare', disabled: !props.engineOnline, hint: props.engineOnline ? undefined : 'Requires the analysis engine' },
+          { id: 'merge', label: 'Merge' },
+        ]} onSelect={id => runCommand(id === 'compare' ? props.onCompare : props.onMerge)} />
       </div>
 
       <span className="toolbar-div" />
@@ -243,7 +242,6 @@ export function Toolbar(props: ToolbarProps) {
         options={REPORT_OPTIONS}
         onSelect={format => runCommand(() => props.onReport(format))}
       />
-      {props.onNotes && <button className="btn" onClick={() => runCommand(props.onNotes)} title="Model notes">Notes</button>}
 
       <span className="toolbar-div" />
 
@@ -255,9 +253,6 @@ export function Toolbar(props: ToolbarProps) {
           title={props.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
         >
           {props.theme === 'dark' ? '☀' : '☾'}
-        </button>
-        <button className="btn" onClick={() => runCommand(props.onFit)}>
-          Fit
         </button>
         <button
           className="btn"
@@ -277,20 +272,17 @@ export function Toolbar(props: ToolbarProps) {
           ]}
           onSelect={() => runCommand(() => props.onTidy('labels'))}
         />
-        <button className="btn" onClick={() => runCommand(props.onClear)}>
-          Clear
-        </button>
       </div>
       </div>
       <span className="toolbar-spacer" />
-      <span className={`save-status ${props.dirty ? 'dirty' : 'clean'}`} title={props.dirty ? 'You have unsaved changes' : 'All changes saved'}>
-        {props.dirty ? '● Unsaved' : '✓ Saved'}
+      <span className={`save-status ${props.dirty ? 'dirty' : 'clean'}${untitled ? ' untitled' : ''}`} title={untitled ? 'Untitled model' : props.dirty ? 'You have unsaved changes' : 'All changes saved'}>
+        {untitled ? 'Untitled model' : props.dirty ? '● Unsaved' : '✓ Saved'}
       </span>
       <div className="toolbar-identity">
         {props.fileName && <span className="file-chip" title={`Editing ${props.fileName}`}>{props.fileName}</span>}
         <span className={`engine-pill ${props.engineOnline ? 'online' : 'offline'}`}
           title={props.demo ? 'Runs entirely in your browser — no server. Your model never leaves this page.' : props.engineLabel}>
-          <span className="engine-dot" />{props.engineLabel}
+          <span className="engine-dot" /><span className="engine-label">{props.engineLabel}</span>
         </span>
       </div>
     </header>

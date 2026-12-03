@@ -69,6 +69,7 @@ function useTextHistory(begin: () => void) {
 }
 
 interface InspectorProps {
+  railControls?: React.ReactNode;
   /** Every selected element: none, one, or many. */
   nodes: DfdNode[];
   /** Every selected data flow: none, one, or many. */
@@ -226,6 +227,7 @@ function PropertyFields(props: {
 /** The shell every selection shape shares: a title, a body, and the delete button. */
 function Panel(props: {
   title: string;
+  railControls?: React.ReactNode;
   subtitle?: string;
   deleteLabel: string;
   onDelete: () => void;
@@ -233,7 +235,7 @@ function Panel(props: {
 }) {
   return (
     <aside className="inspector">
-      <h2 className="inspector-title">{props.title}</h2>
+      <div className="inspector-heading"><h2 className="inspector-title">{props.title}</h2>{props.railControls}</div>
       {props.subtitle && <p className="inspector-type">{props.subtitle}</p>}
       {props.children}
       <button className="btn btn-danger" onClick={props.onDelete}>
@@ -272,8 +274,8 @@ export function Inspector(props: InspectorProps) {
         }}>
         <div className="model-note-heading">
           <h2 className="inspector-title">Model notes</h2>
-          {props.onCloseNotes && <button className="inspector-prop-del model-notes-close" title="Close model notes"
-            aria-label="Close model notes" onClick={props.onCloseNotes}>&#215;</button>}
+          {props.railControls ?? (props.onCloseNotes && <button className="inspector-prop-del model-notes-close" title="Close model notes"
+            aria-label="Close model notes" onClick={props.onCloseNotes}>&#215;</button>)}
         </div>
         <button className="btn" onClick={() => {
           const ids = new Set(notes.map(note => note.id));
@@ -314,7 +316,7 @@ export function Inspector(props: InspectorProps) {
   if (total === 0) {
     return (
       <aside className="inspector">
-        <h2 className="inspector-title">Inspector</h2>
+        <div className="inspector-heading"><h2 className="inspector-title">Inspector</h2>{props.railControls}</div>
         <p className="inspector-empty">Select an element or data flow to edit its name and properties.</p>
       </aside>
     );
@@ -326,6 +328,7 @@ export function Inspector(props: InspectorProps) {
     return (
       <Panel
         title={`${total} items selected`}
+        railControls={props.railControls}
         subtitle={`${nodes.length} ${nodes.length === 1 ? 'element' : 'elements'} · ${edges.length} ${
           edges.length === 1 ? 'data flow' : 'data flows'
         }`}
@@ -346,6 +349,7 @@ export function Inspector(props: InspectorProps) {
     return (
       <Panel
         title={single ? 'Data flow' : `${edges.length} data flows`}
+        railControls={props.railControls}
         deleteLabel={single ? 'Delete flow' : `Delete ${edges.length} flows`}
         onDelete={props.onDelete}
       >
@@ -385,6 +389,7 @@ export function Inspector(props: InspectorProps) {
     return (
       <Panel
         title={`${nodes.length} elements selected`}
+        railControls={props.railControls}
         subtitle={kinds.map((kind) => KIND_LABEL[kind] ?? kind).join(' · ')}
         deleteLabel={`Delete ${nodes.length} elements`}
         onDelete={props.onDelete}
@@ -405,6 +410,7 @@ export function Inspector(props: InspectorProps) {
 
   return (
     <Panel
+      railControls={props.railControls}
       title={
         single
           ? stencil?.label ?? KIND_LABEL[baseKind] ?? 'Element'
