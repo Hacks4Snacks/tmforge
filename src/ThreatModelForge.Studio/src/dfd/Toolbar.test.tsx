@@ -40,7 +40,7 @@ describe('report menu', () => {
     expect(screen.queryByRole('button', { name: 'Fit' })).toBeNull();
     expect(screen.queryByRole('menuitem')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Document' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear workspace…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear workspace' }));
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(screen.getByRole('menuitem', { name: /Compare/ })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: 'Merge' })).toHaveFocus();

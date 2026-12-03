@@ -192,7 +192,7 @@ engine evaluate every enabled rule twice for one user action, so a UI that shows
 ```bash
 curl -s -X POST http://localhost:8080/v1/model/analysis \
   -H 'Content-Type: application/json' --data @model.tmforge.json
-# { "findings": […], "threats": […], "rulePacks": […], "diagnostics": [] }
+# { "findings": [...], "threats": [...], "rulePacks": [...], "diagnostics": [] }
 ```
 
 `POST /v1/model/analyze` and `POST /v1/model/threats` remain available and return exactly what the
@@ -309,7 +309,7 @@ Confirm what actually loaded before trusting a clean run:
 
 ```bash
 curl http://localhost:8080/v1/rule-bundle
-# { "rulePacks": [ { "id": "corporate", "version": "2.1", "fingerprint": "sha256:…", "ruleCount": 12 } ],
+# { "rulePacks": [ { "id": "corporate", "version": "2.1", "fingerprint": "sha256:...", "ruleCount": 12 } ],
 #   "diagnostics": [] }
 ```
 
@@ -361,19 +361,19 @@ finding against a previous run. See
 {
   "schema": "tmforge-analysis",
   "version": 1,
-  "model":    { "name": "Payments", "fingerprint": "sha256:b5c79b9a…" },
-  "analyzer": { "name": "ThreatModelForge.Analysis", "version": "0.7.0.0", "fingerprint": "sha256:6f6d4de7…" },
+  "model":    { "name": "Payments", "fingerprint": "sha256:b5c79b9a..." },
+  "analyzer": { "name": "ThreatModelForge.Analysis", "version": "0.7.0.0", "fingerprint": "sha256:6f6d4de7..." },
   "rulePacks": [],
   "findings": [
     {
-      "id": "TM1013:7e3f1d52…:f1:0",
+      "id": "TM1013:7e3f1d52...:f1:0",
       "ruleId": "TM1013",
       "severity": "warning",
-      "message": "…",
-      "diagram": "7e3f1d52…",
+      "message": "...",
+      "diagram": "7e3f1d52...",
       "elementIds": ["f1"],
       "disposition": "generated-threat",
-      "threatId": "80f5b13b…:TM1013"
+      "threatId": "80f5b13b...:TM1013"
     }
   ],
   "diagnostics": []

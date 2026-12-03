@@ -123,7 +123,7 @@ function RegisterEntry({ entry, statement, subject, page, threat, current, onCho
   current: boolean; onChoose: () => void; children?: React.ReactNode;
 }) {
   const readable = threat?.manual ? statement : statement.replace(/\[([^\[\]\n]+?) \([^\[\]\n]*?\) ID=\{?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?\]/gi, '$1');
-  const summary = readable.length > 180 ? `${readable.slice(0, 177).replace(/\s+\S*$/, '')}…` : readable;
+  const summary = readable.length > 180 ? `${readable.slice(0, 177).replace(/\s+\S*$/, '')}...` : readable;
   const severity = threat?.manual ? severityClassForPriority(threat.priority) : entry.severity;
   return <div className="threat" data-current={current || undefined}>
     <button type="button" className="threat-head" data-review-id={threat?.id} aria-current={current || undefined} onClick={onChoose}>

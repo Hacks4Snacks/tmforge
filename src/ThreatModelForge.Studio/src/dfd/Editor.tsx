@@ -2536,7 +2536,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                     {analysisStale && <div className="analysis-stale">
                       <span role="status">Results out of date</span>
                       <button type="button" className="threat-action" disabled={pendingAnalysis !== undefined} onClick={() => void runAnalyze()}>
-                        {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing…'}
+                        {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing...'}
                       </button>
                     </div>}
                     <div hidden={!resultsExpanded}><ThreatsPanel

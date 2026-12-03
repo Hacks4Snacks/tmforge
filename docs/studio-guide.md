@@ -255,7 +255,7 @@ pairs. Comparisons exceeding 10,000 changes are refused rather than silently tru
 
 ## Validating against the engine
 
-Click **Analyze** to check every page. The button reads **Analyzing…** while the request runs.
+Click **Analyze** to check every page. The button reads **Analyzing...** while the request runs.
 On completion, a screen reader announces separate counts for threats and other findings. HTTP mode
 sends the model to the configured API; WASM mode processes it locally. Findings come back
 and are **overlaid on the offending nodes and edges**, so you can see exactly what to fix. In a
@@ -272,7 +272,7 @@ fallback is not a full security analysis. Supply a working API or WASM engine to
 
 ### Custom rule packs
 
-Open **Analysis Rules** and choose **Load rule pack…** to analyze against your own declarative pack
+Open **Analysis Rules** and choose **Load rule pack...** to analyze against your own declarative pack
 (`*.tmrules.json`) alongside the built-in rules. The in-browser engine loads the pack locally — the
 file is never uploaded — and the panel then lists each pack that loaded with its id, version, rule
 count, and content fingerprint. A rejected replacement leaves the previous pack and its model pin

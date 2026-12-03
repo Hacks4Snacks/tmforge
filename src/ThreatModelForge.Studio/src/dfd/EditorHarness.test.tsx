@@ -391,7 +391,7 @@ describe('Compact workspace panels', () => {
 
 describe('Clear workspace', () => {
   const prompt = () => within(screen.getByRole('dialog', { name: 'Clear workspace?' }));
-  const clear = () => toolbarAction('Document', 'Clear workspace…');
+  const clear = () => toolbarAction('Document', 'Clear workspace');
   const stored = () => JSON.parse(window.localStorage.getItem(STORAGE_KEY)!) as { model: TmForgeModel; beforeClear?: unknown };
 
   async function dirtyWorkspace() {
@@ -544,7 +544,7 @@ describe('Browser document replacement', () => {
     });
     await mountEditor(chain());
     fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
-    await screen.findByText('Load rule pack…');
+    await screen.findByText('Load rule pack...');
     const file = Object.assign(new File(['{}'], 'first.tmrules.json'), { text: async () => {
       if (phase === 'file read') { started(); await pause; } return '{}';
     } });
@@ -883,7 +883,7 @@ describe('Analysis result freshness', () => {
     let finish!: (value: Result) => void;
     run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
-    expect(screen.getByRole('button', { name: 'Analyzing…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Analyzing...' })).toBeDisabled();
     fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
     await act(async () => finish(result('Original finding')));
     expect(screen.getByText('Analysis complete: 0 threats, 1 other finding.')).toHaveAttribute('aria-live', 'polite');

@@ -168,7 +168,7 @@ interface ToolbarProps {
 
 export function Toolbar(props: ToolbarProps) {
   const untitled = !props.fileName && !props.dirty;
-  const busyLabel = 'Analyzing…';
+  const busyLabel = 'Analyzing...';
   const [moreOpen, setMoreOpen] = useState(false);
   const moreId = useId();
   const moreTrigger = useRef<HTMLButtonElement>(null);
@@ -225,7 +225,7 @@ export function Toolbar(props: ToolbarProps) {
         <ToolbarMenu label="Document" ariaLabel="Document" title="Document actions" options={[
           ...(props.onNotes ? [{ id: 'notes', label: 'Model notes' }] : []),
           ...(props.onShare ? [{ id: 'share', label: 'Share model' }] : []),
-          { id: 'clear', label: 'Clear workspace…' },
+          { id: 'clear', label: 'Clear workspace' },
         ]} onSelect={id => runCommand(id === 'clear' ? props.onClear : id === 'share' ? props.onShare : props.onNotes)} />
         <ExportMenu formats={props.exportFormats} onExport={format => runCommand(() => props.onExport(format))} />
         <ToolbarMenu label="Review" ariaLabel="Review" title="Compare or merge models" options={[
@@ -260,7 +260,7 @@ export function Toolbar(props: ToolbarProps) {
           onClick={() => runCommand(() => props.onTidy('tidy'))}
           title={props.engineOnline ? 'Tidy the existing layout, preserving its arrangement and trust boundaries' : 'Tidy requires the engine; Labels only is available in Tidy options'}
         >
-          {props.tidying ? 'Tidying…' : 'Tidy'}
+          {props.tidying ? 'Tidying...' : 'Tidy'}
         </button>
         <ToolbarMenu
           label=""

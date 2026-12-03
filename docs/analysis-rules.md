@@ -262,7 +262,7 @@ the filesystem:
 | --- | --- | --- |
 | CLI | `--rules <file-or-directory>` on `analyze`, `threats`, `report`, `properties` | Paths are resolved by the CLI. |
 | HTTP API | `TmForge:Rules` configuration (a `;`-separated list, or an array) read once at startup | Packs are trusted deployment configuration; a request can never inject rules. |
-| Studio / in-browser engine | **Analysis Rules → Load rule pack…** | The pack is read in the browser and handed to the WebAssembly engine as content. |
+| Studio / in-browser engine | **Analysis Rules → Load rule pack...** | The pack is read in the browser and handed to the WebAssembly engine as content. |
 | MCP server | `rulesPath` on the `analyze`, `threats`, `report`, `rules`, and `rule_packs` tools | Resolved only through the configured MCP workspace root. |
 
 Ask any host what it actually loaded. The API exposes `GET /v1/rule-bundle`; the Studio shows the
@@ -626,14 +626,14 @@ The other artifacts are for people and dashboards. `<model>.analysis.json` is th
 {
   "schema": "tmforge-analysis",
   "version": 1,
-  "model":    { "name": "Webshop", "fingerprint": "sha256:187a6d5d…" },
-  "analyzer": { "name": "tmforge", "version": "0.7.0.0", "fingerprint": "sha256:5bf32a1d…" },
+  "model":    { "name": "Webshop", "fingerprint": "sha256:187a6d5d..." },
+  "analyzer": { "name": "tmforge", "version": "0.7.0.0", "fingerprint": "sha256:5bf32a1d..." },
   "findings": [
     {
-      "id": "TM1021:48761fb5…:6b3c361c…:0",
+      "id": "TM1021:48761fb5...:6b3c361c...:0",
       "ruleId": "TM1021",
       "disposition": "generated-threat",
-      "threatId": "6b3c361c…:TM1021"
+      "threatId": "6b3c361c...:TM1021"
     }
   ]
 }
@@ -706,7 +706,7 @@ Each finding then carries a `canonicalIds` array. Two properties are deliberate:
 Every finding carries a stable id of the form `{ruleId}:{diagram}:{target}:{occurrence}`:
 
 ```text
-TM1021:48761fb5…c0b5:6b3c361c…6686:0
+TM1021:48761fb5...c0b5:6b3c361c...6686:0
 ```
 
 Each segment names something that determines the finding, so the id survives the things that must not

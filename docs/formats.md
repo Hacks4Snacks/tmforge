@@ -46,11 +46,11 @@ stencil** so the tool's palette mirrors Threat Model Forge's. This happens on **
 (the CLI authoring verbs, `convert --to tm7`, and Studio/API export), so a `.tm7` is MTMT-ready at
 every step.
 
-- **Typed properties.** Schema properties (`Protocol`, `Encrypted`, `DataType`, …) are written as
+- **Typed properties.** Schema properties (`Protocol`, `Encrypted`, `DataType`, ...) are written as
   first-class **typed tool properties** — the drop-downs MTMT shows in its properties pane — rather
   than free-form custom attributes. Free-text properties (like `Port`) and any value outside a
   property's options are kept as custom attributes, so nothing is dropped.
-- **Stencils as element types.** An element placed from a stencil (`azure-sql`, `entra-id`, …) is
+- **Stencils as element types.** An element placed from a stencil (`azure-sql`, `entra-id`, ...) is
   exported as the matching standard element type, so it appears in MTMT as that stencil rather than a
   bare generic.
 - **Existing knowledge bases are retained.** A model that already carries a knowledge base, or one

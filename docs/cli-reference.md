@@ -724,8 +724,8 @@ since changed. Passing `--model` catches the second, which is the more dangerous
 report about last month's architecture reads exactly like a clean report about today's.
 
 ```text
-The document describes a different model: it records sha256:187a6d5d… but 'payments.tm7' is
-sha256:ca329391…. Re-run the analysis.
+The document describes a different model: it records sha256:187a6d5d... but 'payments.tm7' is
+sha256:ca329391.... Re-run the analysis.
 ```
 
 The command also refuses a document written by a **newer** build, rather than reading it on older
@@ -743,12 +743,12 @@ tmforge analysis diff before/payments.analysis.json after/payments.analysis.json
 
 ```text
 Introduced:
-  warning  TM1014:48761fb5…:f59d24bf…:0  (generated-threat)
-      Data store [Session Secrets …] stores credentials but is not encrypted at rest…
+  warning  TM1014:48761fb5...:f59d24bf...:0  (generated-threat)
+      Data store [Session Secrets ...] stores credentials but is not encrypted at rest...
 
 Resolved:
-  warning  TM1021:48761fb5…:6b3c361c…:0  (generated-threat)
-      Data store [Audit Log …] holds log or audit data and its Signed property is not evidenced…
+  warning  TM1021:48761fb5...:6b3c361c...:0  (generated-threat)
+      Data store [Audit Log ...] holds log or audit data and its Signed property is not evidenced...
 
 4 introduced, 1 resolved, 0 reclassified, 1 unchanged.
 ```
@@ -1149,7 +1149,7 @@ connectors' curve handles — nothing the analysis reads, and never a label some
 Run [`tmforge layout --check`](#layout) on the result to confirm none is still covered.
 
 A manifest is a model's *source*, not a model. The read-only verbs (`open`, `list`, `show`,
-`analyze`, …) take a model file, so pointing one at a manifest reports that and names the `apply`
+`analyze`, ...) take a model file, so pointing one at a manifest reports that and names the `apply`
 command to run first. The same recognition lets **Studio** open a manifest directly — see
 [Importing and exporting](studio-guide.md#opening-an-authoring-manifest).
 
