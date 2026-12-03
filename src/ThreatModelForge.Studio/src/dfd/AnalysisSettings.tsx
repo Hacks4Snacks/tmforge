@@ -52,7 +52,7 @@ function CustomRulePacks({
     <div className="val-custom-rules">
       <div className="val-custom-rules-actions">
         <button type="button" className="pack-chip" onClick={() => fileRef.current?.click()}>
-          Load rule pack…
+          Load rule pack...
         </button>
         {ruleBundle.rulePacks.length > 0 || expectedPacks.length > 0 ? (
           <button type="button" className="pack-chip" onClick={onClearRuleFile}>

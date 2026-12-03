@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { render, screen, fireEvent, waitFor, within, act, cleanup } from '@testing-library/react';
 import { ReactFlowProvider, useReactFlow, type ReactFlowInstance } from '@xyflow/react';
 import { STORAGE_KEY } from './Editor';
-import type { IEngineClient, LayoutElement, ModelCompareResult } from './engineClient';
+import type { IEngineClient, LayoutElement, ModelCompareResult, StencilInfo } from './engineClient';
 import type { TmForgeModel } from './types';
 import type { EditorHost } from './editorContext';
 import { ReviewDiagram, reviewPageId } from './ReviewDiagram';
@@ -180,6 +180,18 @@ function undoButton(): HTMLButtonElement {
   return screen.getByTitle(/Undo/i) as HTMLButtonElement;
 }
 
+function toolbarAction(menu: 'Document' | 'Review', name: string) {
+  const trigger = screen.getByRole('button', { name: menu });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole('menuitem', { name }));
+  return trigger;
+}
+
+function reportAction(name: RegExp) {
+  fireEvent.click(screen.getByRole('button', { name: /^Report/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name }));
+}
+
 /** Presses undo until it is exhausted, reporting how many steps that took. */
 async function undoToExhaustion(limit = 6): Promise<number> {
   let steps = 0;
@@ -206,13 +218,51 @@ beforeEach(() => {
 });
 
 describe('Model notes in Studio', () => {
+  it.each(['duplicate', 'paste'])('copies only internal flows along with both selected endpoints via %s', async method => {
+    await mountEditor(chain());
+    selectNodes('a', 'b');
+    expect(flow!.getEdges().every(edge => !edge.selected)).toBe(true);
+    if (method === 'paste') fireEvent.keyDown(window, { key: 'c', ctrlKey: true });
+    fireEvent.keyDown(window, { key: method === 'paste' ? 'v' : 'd', ctrlKey: true });
+    expect(flow!.getNodes()).toHaveLength(5);
+    expect(flow!.getEdges()).toHaveLength(3);
+    const clones = flow!.getNodes().filter(node => node.selected);
+    expect(flow!.getEdges().at(-1)).toMatchObject({ label: 'a to b', source: clones[0].id, target: clones[1].id });
+    fireEvent.click(undoButton());
+    expect(flow!.getNodes()).toHaveLength(3);
+    expect(flow!.getEdges()).toHaveLength(2);
+  });
+
+  it('preserves Redo on focus and coalesces a text edit into one snapshot', async () => {
+    const model = chain();
+    model.elements[0].properties = { Owner: 'Ops' };
+    await mountEditor(model);
+    selectNodes('a');
+    const name = within(inspector()).getByLabelText('Name');
+    fireEvent.change(name, { target: { value: 'Temporary' } });
+    fireEvent.blur(name);
+    fireEvent.click(undoButton());
+    const redo = screen.getByRole('button', { name: 'Redo' });
+    fireEvent.focus(name);
+    fireEvent.blur(name);
+    expect(redo).toBeEnabled();
+    const owner = within(inspector()).getByRole('textbox', { name: 'Owner' });
+    fireEvent.focus(owner);
+    for (const value of ['Ops1', 'Ops12', 'Ops123']) fireEvent.change(owner, { target: { value } });
+    fireEvent.blur(owner);
+    expect(redo).toBeDisabled();
+    fireEvent.click(undoButton());
+    expect(owner).toHaveValue('Ops');
+    expect(undoButton()).toBeDisabled();
+  });
+
   it('restores, edits, adds and deletes notes with undo/redo without changing the diagram', async () => {
     const note = { id: 7, message: 'Original scope', date: '2026-09-30T12:00:00.1234567Z', addedBy: 'Reviewer' };
     await mountEditor({ ...chain(), notes: [note] } as TmForgeModel);
     expect(screen.getByLabelText('Note 7 text')).toHaveValue(note.message);
     selectNodes('a');
     await waitFor(() => expect(within(inspector()).getByLabelText('Name')).toBeInTheDocument());
-    fireEvent.click(screen.getByTitle('Model notes'));
+    toolbarAction('Document', 'Model notes');
     expect(document.querySelector('.save-status')).toHaveClass('clean');
     expect(undoButton()).toBeDisabled();
 
@@ -246,6 +296,443 @@ describe('Model notes in Studio', () => {
   });
 });
 
+describe('Direct stencil placement', () => {
+  it('matches words across catalog fields, ranks names first, and places the highlighted enabled result', async () => {
+    const { offlineEngine } = await import('./engineClient');
+    const packIds = ['generic', 'azure', 'kubernetes', 'identity', 'web', 'network', 'aws', 'supply-chain', 'gcp'];
+    const packs = await Promise.all(packIds.map(async id => (await import(`../../../ThreatModelForge.Editing/Stencils/${id}.pack.json`)).default as
+      { id: string; name: string; stencils: Omit<StencilInfo, 'pack'>[] }));
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      getStencils: async () => packs.flatMap(pack => pack.stencils.map(stencil => ({ ...stencil, pack: pack.id, defaults: stencil.defaults ?? {} }))),
+      getStencilPacks: async () => packs.map(pack => ({ id: pack.id, name: pack.name, count: pack.stencils.length })),
+    });
+    await mountEditor(chain());
+    await screen.findByRole('button', { name: /AWS Core/ });
+    const search = screen.getByRole('searchbox', { name: 'Search stencils' });
+    const change = (value: string) => fireEvent.change(search, { target: { value } });
+    const matches = () => within(screen.getByRole('group', { name: 'Matching stencils' }));
+    const current = () => matches().getByRole('button', { current: true });
+    for (const [query, label] of [['Queue AWS', 'Amazon SQS Queue'], ['GcP bucket', 'Cloud Storage Bucket'],
+      ['k8s webhook', 'Admission Webhook'], ['edge bastion', 'Bastion Host'], ['aws-sqs', 'Amazon SQS Queue'], ['queue', 'Message Queue']]) {
+      change(query);
+      expect(current()).toHaveAccessibleName(`Place ${label}`);
+      expect(matches().getByRole('status')).toHaveTextContent(label);
+    }
+    expect(matches().getAllByRole('button', { name: /^Place / }).slice(0, 2).map(button => button.getAttribute('aria-label')))
+      .toEqual(['Place Message Queue', 'Place Amazon SQS Queue']);
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(current()).toHaveAccessibleName('Place Amazon SQS Queue');
+    fireEvent.click(screen.getByRole('button', { name: /Packs/ }));
+    const aws = within(screen.getByRole('group', { name: 'Show or hide stencil packs' })).getByRole('button', { name: 'AWS Core' });
+    fireEvent.click(aws);
+    expect(current()).toHaveAccessibleName('Place Message Queue');
+    change('aws queue');
+    expect(matches().getByRole('status')).toHaveTextContent('No stencils match');
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(canvasNodeIds()).toHaveLength(3);
+    fireEvent.click(aws);
+    change('queue');
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter', repeat: true });
+    fireEvent.keyDown(search, { key: 'Enter', isComposing: true });
+    expect(undoButton()).toBeDisabled();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Amazon SQS Queue');
+    expect(canvasNodeIds()).toHaveLength(4);
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toHaveValue('');
+    expect(screen.queryByRole('group', { name: 'Matching stencils' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Recently used' })).toBeInTheDocument();
+  });
+
+  it('places a generic process on first use without opening a pack', async () => {
+    await mountEditor(chain());
+    expect(screen.queryByRole('group', { name: 'Show or hide stencil packs' })).toBeNull();
+    const before = canvasNodeIds().length;
+    fireEvent.click(screen.getByRole('button', { name: 'Place Process' }));
+    expect(canvasNodeIds()).toHaveLength(before + 1);
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Process');
+    expect(screen.getByRole('heading', { name: 'Recently used' })).toBeInTheDocument();
+  });
+
+  it.each(['Enter', 'button'])('places on the active page with %s and groups initial naming into one Undo', async method => {
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'one', name: 'Overview', elements: model.elements, flows: model.flows }, { id: 'two', name: 'Payments', elements: [], flows: [] }];
+    await mountEditor(model);
+    fireEvent.click(screen.getByRole('tab', { name: /Payments/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a stencil' }));
+    const search = screen.getByRole('searchbox', { name: 'Search stencils' });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: 'absent stencil' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(canvasNodeIds()).toEqual([]);
+    fireEvent.change(search, { target: { value: 'storage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add Data Store to favorites' }));
+    expect(undoButton()).toBeDisabled();
+    const place = screen.getByRole('button', { name: 'Place Data Store' });
+    const transfer = { setData: vi.fn(), effectAllowed: '' };
+    fireEvent.dragStart(place, { dataTransfer: transfer });
+    expect(transfer.setData).toHaveBeenCalledWith('application/tmforge-stencil', 'datastore');
+    expect(canvasNodeIds()).toEqual([]);
+    if (method === 'Enter') fireEvent.keyDown(search, { key: 'Enter' });
+    else fireEvent.click(place);
+    const name = within(inspector()).getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
+    expect(name).toHaveFocus();
+    expect(name.selectionEnd! - name.selectionStart!).toBe('Data Store'.length);
+    fireEvent.change(name, { target: { value: 'Ledger' } });
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY)!).model as TmForgeModel;
+      expect(saved.diagrams?.[1].elements).toMatchObject([{ kind: 'datastore', name: 'Ledger' }]);
+      expect(saved.diagrams?.[0].elements.map(item => item.id)).toEqual(['a', 'b', 'c']);
+    }, { timeout: 3000 });
+    fireEvent.click(undoButton());
+    expect(canvasNodeIds()).toEqual([]);
+    expect(undoButton()).toBeDisabled();
+    fireEvent.drop(document.querySelector('.canvas-flow')!, { clientX: 120, clientY: 100, dataTransfer: { getData: () => 'datastore' } });
+    expect(canvasNodeIds()).toHaveLength(1);
+    expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Compact workspace panels', () => {
+  it('collapses an unused rail, persists its pin, and never mutates the selected graph', async () => {
+    await mountEditor(chain());
+    expect(screen.queryByRole('complementary', { name: 'Model notes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show inspector' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pin inspector' }));
+    selectNodes('b');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse inspector' }));
+    expect(nodeEl('b')).toHaveClass('selected');
+    expect(screen.getByRole('button', { name: 'Show inspector' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Show inspector' }));
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Bravo');
+    toolbarAction('Document', 'Model notes');
+    expect(nodeEl('b')).toHaveClass('selected');
+    fireEvent.click(screen.getByRole('button', { name: 'Selection' }));
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Bravo');
+    fireEvent.click(screen.getByRole('button', { name: 'Minimap' }));
+    expect(screen.getByRole('button', { name: 'Minimap' })).toHaveAttribute('aria-pressed', 'false');
+    selectNodes();
+    expect(screen.getByRole('button', { name: 'Pin inspector' })).toHaveAttribute('aria-pressed', 'true');
+    expect(undoButton()).toBeDisabled();
+    cleanup();
+    await mountEditor(chain());
+    expect(screen.getByRole('button', { name: 'Pin inspector' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('switches panels without clearing the selection or losing a property edit', async () => {
+    await mountEditor(chain());
+    const views = within(screen.getByRole('group', { name: 'Workspace panels' }));
+    const canvas = views.getByRole('button', { name: 'Canvas' });
+    fireEvent.click(views.getByRole('button', { name: 'Stencils' }));
+    fireEvent.keyDown(screen.getByRole('searchbox', { name: 'Search stencils' }), { key: 'Escape' });
+    expect(canvas).toHaveFocus();
+    selectNodes('b');
+    await waitFor(() => expect(within(inspector()).getByLabelText('Name')).toHaveValue('Bravo'));
+    expect(canvas).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(views.getByRole('button', { name: 'Inspector' }));
+    addCustomProperty('ReviewOwner', 'Team');
+    fireEvent.click(canvas);
+    expect(nodeEl('b')).toHaveClass('selected');
+    fireEvent.click(views.getByRole('button', { name: 'Inspector' }));
+    expect(within(inspector()).getByDisplayValue('Team')).toBeInTheDocument();
+    fireEvent.keyDown(within(inspector()).getByLabelText('Name'), { key: 'Escape' });
+    expect(canvas).toHaveAttribute('aria-pressed', 'true');
+    expect(canvas).toHaveFocus();
+  });
+});
+
+describe('Clear workspace', () => {
+  const prompt = () => within(screen.getByRole('dialog', { name: 'Clear workspace?' }));
+  const clear = () => toolbarAction('Document', 'Clear workspace');
+  const stored = () => JSON.parse(window.localStorage.getItem(STORAGE_KEY)!) as { model: TmForgeModel; beforeClear?: unknown };
+
+  async function dirtyWorkspace() {
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'one', name: 'Overview', elements: model.elements, flows: model.flows },
+      { id: 'two', name: 'Storage', elements: [{ ...model.elements[0], id: 'ledger' }], flows: [] }];
+    model.notes = [{ id: 1, message: 'Before', date: '2026-01-01T00:00:00Z' }];
+    model.threats = [{ id: 'manual:decision', manual: true, title: 'Reviewed', state: 'Accepted', justification: 'Owner accepted', elementIds: ['ledger'] }];
+    model.analysis = { disabledRuleIds: ['TM1021'], disabledPacks: ['core-hygiene'], expectedPacks: [{ id: 'local-review' }] };
+    model.metadata = { owner: 'Team' };
+    await mountEditor(model);
+    fireEvent.focus(screen.getByLabelText('Note 1 text'));
+    fireEvent.change(screen.getByLabelText('Note 1 text'), { target: { value: 'Unsaved decision' } });
+    await waitFor(() => expect(stored().model.notes?.[0].message).toBe('Unsaved decision'), { timeout: 3000 });
+    return stored().model;
+  }
+
+  afterEach(() => { Reflect.deleteProperty(window, 'showSaveFilePicker'); });
+
+  it('keeps unsaved work on Cancel, picker cancellation, or failed write', async () => {
+    const prior = await dirtyWorkspace();
+    clear();
+    fireEvent.click(prompt().getByRole('button', { name: 'Cancel' }));
+    expect(stored().model).toEqual(prior);
+    const write = vi.fn(async () => { throw new Error('disk full'); });
+    const picker = vi.fn().mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'))
+      .mockResolvedValueOnce({ name: 'model.tmforge.json', createWritable: async () => ({ write, close: vi.fn() }) });
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
+    clear();
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      fireEvent.click(prompt().getByRole('button', { name: 'Save' }));
+      await screen.findByRole('dialog', { name: 'Clear workspace?' });
+      expect(picker).toHaveBeenCalledTimes(attempt);
+      expect(stored().model).toEqual(prior);
+      expect(screen.getByLabelText('Note 1 text')).toHaveValue('Unsaved decision');
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    }
+    expect(write).toHaveBeenCalledOnce();
+    fireEvent.click(prompt().getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(undoButton());
+    expect(screen.getByLabelText('Note 1 text')).toHaveValue('Before');
+  });
+
+  it('does not discard on an unconfirmed download-only save', async () => {
+    const prior = await dirtyWorkspace();
+    Reflect.deleteProperty(window, 'showSaveFilePicker');
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:clear-test');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    try {
+      clear();
+      fireEvent.click(prompt().getByRole('button', { name: 'Save' }));
+      await screen.findByRole('dialog', { name: 'Clear workspace?' });
+      expect(download).toHaveBeenCalledOnce();
+      expect(stored().model).toEqual(prior);
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+      fireEvent.click(prompt().getByRole('button', { name: 'Cancel' }));
+    } finally { download.mockRestore(); create.mockRestore(); revoke.mockRestore(); }
+  });
+
+  it.each([false, true])('restores all discarded content in one Undo (reload first: %s)', async reload => {
+    const prior = await dirtyWorkspace();
+    clear();
+    fireEvent.click(prompt().getByRole('button', { name: 'Discard' }));
+    await expectPersisted({ elements: [], flows: [] });
+    expect(stored().model.analysis).toBeUndefined();
+    expect(stored().beforeClear).toBeDefined();
+    if (reload) {
+      cleanup();
+      vi.resetModules();
+      const { Editor } = await import('./Editor');
+      render(<ReactFlowProvider><Editor /></ReactFlowProvider>);
+    }
+    expect(undoButton()).toBeEnabled();
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(stored().model).toEqual(prior), { timeout: 3000 });
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getByLabelText('Note 1 text')).toHaveValue('Unsaved decision');
+    expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    expect(stored().beforeClear).toBeUndefined();
+  });
+
+  it('clears only after a successful save and restores the saved binding on Undo', async () => {
+    const prior = await dirtyWorkspace();
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    const close = vi.fn(async () => undefined);
+    const picker = vi.fn(async () => ({ name: 'before-clear.tmforge.json', createWritable: async () => ({ write, close }) }));
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
+    clear();
+    fireEvent.click(prompt().getByRole('button', { name: 'Save' }));
+    await expectPersisted({ elements: [], flows: [] });
+    expect(close).toHaveBeenCalledOnce();
+    expect(JSON.parse(await write.mock.calls[0][0].text())).toEqual(prior);
+    fireEvent.click(undoButton());
+    await waitFor(() => expect(stored().model).toEqual(prior), { timeout: 3000 });
+    expect(screen.getByTitle('Editing before-clear.tmforge.json')).toBeInTheDocument();
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
+    expect(picker).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Browser document replacement', () => {
+  it.each(['shortcut', 'replacement', 'share', 'model report', 'findings report'])('includes the visible threat draft in the %s output', async method => {
+    const { offlineEngine } = await import('./engineClient');
+    const decision = { id: 'manual:decision', manual: true, title: 'Review', category: 'Tampering', state: 'Accepted' as const, justification: 'Before', elementIds: ['a'] };
+    const report = vi.fn<IEngineClient['report']>(async () => new Blob());
+    const analysisReport = vi.fn<IEngineClient['analysisReport']>(async () => new Blob());
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      label: 'draft engine', report, analysisReport, preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+      runAnalysis: async () => ({ findings: [], threats: [{ ...decision, severity: 'warning', references: [], ruleId: '', interaction: 'Alpha' }], rulePacks: [], diagnostics: [] }),
+    });
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: async () => ({ name: 'decision.json', createWritable: async () => ({ write, close: vi.fn() }) }) });
+    await mountEditor({ ...chain() as TmForgeModel, threats: [decision] });
+    await screen.findByText('draft engine');
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByPlaceholderText('Why is this risk accepted?'), { target: { value: 'Reviewed rationale' } });
+    expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    const toggle = screen.getByRole('button', { name: 'Analysis Results' });
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByPlaceholderText('Why is this risk accepted?')).not.toBeVisible();
+    fireEvent.click(toggle);
+    expect(screen.getByPlaceholderText('Why is this risk accepted?')).toHaveValue('Reviewed rationale');
+    if (method === 'share') {
+      toolbarAction('Document', 'Share model');
+      const link = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Share link' });
+      const json = await readShareFragment(new URL(link.value).hash);
+      expect(JSON.parse(json!).threats[0].justification).toBe('Reviewed rationale');
+      expect(write).not.toHaveBeenCalled();
+      return;
+    }
+    if (method === 'model report' || method === 'findings report') {
+      const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      try {
+        reportAction(method === 'model report' ? /^Threat model report/ : /^Findings \(JSON\)/);
+        await waitFor(() => expect(download).toHaveBeenCalledOnce());
+        const [model, format] = method === 'model report' ? report.mock.calls[0] : analysisReport.mock.calls[0];
+        expect(model.threats?.[0].justification).toBe('Reviewed rationale');
+        expect(format).toBe(method === 'model report' ? 'html' : 'json');
+        expect(write).not.toHaveBeenCalled();
+      } finally { download.mockRestore(); }
+      return;
+    }
+    if (method === 'shortcut') fireEvent.keyDown(screen.getByPlaceholderText('Why is this risk accepted?'), { key: 's', ctrlKey: true });
+    else {
+      const pick = () => fireEvent.change(document.querySelector('.app input[hidden][type=file]')!, { target: { files: [new File([JSON.stringify(chain())], 'next.json')] } });
+      pick();
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Replace workspace?' })).getByText('Cancel'));
+      expect(screen.getByPlaceholderText('Why is this risk accepted?')).toHaveValue('Reviewed rationale');
+      pick();
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Replace workspace?' })).getByText('Save'));
+      await screen.findByTitle('Editing next.json');
+    }
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    expect((JSON.parse(await write.mock.calls[0][0].text()) as TmForgeModel).threats?.[0].justification).toBe('Reviewed rationale');
+  });
+
+  it.each(['file read', 'engine response'])('ignores a rule change from the previous document during %s', async phase => {
+    const { offlineEngine } = await import('./engineClient');
+    let release!: () => void;
+    const pause = new Promise<void>(resolve => { release = resolve; });
+    const started = vi.fn();
+    const setRules = vi.fn<IEngineClient['setRules']>(async sources => {
+      if (sources.length && phase === 'engine response') { started(); await pause; }
+      return { rulePacks: sources.map(() => ({ id: 'foreign', name: 'Foreign', dialect: 'flat', fingerprint: 'hash', ruleCount: 1 })), diagnostics: [] };
+    });
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      setRules, getRulePacks: async () => [{ id: 'local', name: 'Local', count: 1 }],
+      preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+    });
+    await mountEditor(chain());
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    await screen.findByText('Load rule pack...');
+    const file = Object.assign(new File(['{}'], 'first.tmrules.json'), { text: async () => {
+      if (phase === 'file read') { started(); await pause; } return '{}';
+    } });
+    fireEvent.change(document.querySelector('.val-custom-rules input')!, { target: { files: [file] } });
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    fireEvent.change(document.querySelector('.app input[hidden][type=file]')!, { target: { files: [new File([JSON.stringify(chain())], 'next.json')] } });
+    await screen.findByTitle('Editing next.json');
+    await act(async () => release());
+    if (phase === 'file read') expect(setRules).not.toHaveBeenCalled();
+    else expect(setRules).toHaveBeenLastCalledWith([]);
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
+    expect(screen.queryByText('Foreign')).not.toBeInTheDocument();
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(window, 'showOpenFilePicker');
+    Reflect.deleteProperty(window, 'showSaveFilePicker');
+  });
+
+  it.each(['picker', 'file input'])('preserves dirty work until an explicit decision using the %s', async method => {
+    const { offlineEngine } = await import('./engineClient');
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      label: 'replacement engine', preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+    });
+    await mountEditor(chain());
+    await screen.findByText('replacement engine');
+    selectNodes('a');
+    addCustomProperty('Draft', 'Never written');
+    const incoming = chain();
+    incoming.elements[0].name = 'Incoming Alpha';
+    const file = new File([JSON.stringify(incoming)], 'incoming.tmforge.json');
+    const incomingWrite = vi.fn();
+    const close = vi.fn();
+    const incomingHandle = { name: file.name, getFile: async () => file, createWritable: async () => ({ write: incomingWrite, close }) };
+    const open = async () => {
+      if (method === 'picker') {
+        Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: async () => [incomingHandle] });
+        fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+      } else {
+        fireEvent.change(document.querySelector('.app input[type="file"]')!, { target: { files: [file] } });
+      }
+      return within(await screen.findByRole('dialog', { name: 'Replace workspace?' }));
+    };
+    let prompt = await open();
+    expect(prompt.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    fireEvent.click(prompt.getByRole('button', { name: 'Cancel' }));
+    expect(flow!.getNode('a')?.data.properties).toEqual({ Draft: 'Never written' });
+    expect(undoButton()).toBeEnabled();
+    expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    prompt = await open();
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    const pick = vi.fn().mockRejectedValueOnce(new DOMException('Cancel', 'AbortError'))
+      .mockResolvedValue({ name: 'original.tmforge.json', createWritable: async () => ({ write, close }) });
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: pick });
+    fireEvent.click(prompt.getByRole('button', { name: 'Save' }));
+    prompt = within(await screen.findByRole('dialog', { name: 'Replace workspace?' }));
+    expect(incomingWrite).not.toHaveBeenCalled();
+    expect(flow!.getNode('a')?.data.properties).toEqual({ Draft: 'Never written' });
+    fireEvent.click(prompt.getByRole('button', { name: method === 'picker' ? 'Save' : 'Discard' }));
+    await screen.findByTitle('Editing incoming.tmforge.json');
+    expect(flow!.getNode('a')?.data.label).toBe('Incoming Alpha');
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
+    if (method === 'picker') {
+      expect(JSON.parse(await write.mock.calls[0][0].text()).elements[0].properties).toEqual({ Draft: 'Never written' });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(incomingWrite).toHaveBeenCalledOnce());
+    } else expect(write).not.toHaveBeenCalled();
+  });
+
+  it('does not reopen stale bytes after saving to the same physical file', async () => {
+    const { offlineEngine } = await import('./engineClient');
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      label: 'same file engine', preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+    });
+    const file = new File([JSON.stringify(chain())], 'working.tmforge.json');
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    const bound = { name: file.name, getFile: async () => file, createWritable: async () => ({ write, close: vi.fn() }) };
+    const sameEntry = vi.fn(async (other: unknown) => other === bound);
+    const pick = vi.fn().mockResolvedValueOnce([bound]).mockResolvedValueOnce([{ ...bound, isSameEntry: sameEntry }]);
+    Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: pick });
+    await mountEditor(chain());
+    await screen.findByText('same file engine');
+    fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+    await screen.findByTitle('Editing working.tmforge.json');
+    selectNodes('a');
+    addCustomProperty('Draft', 'Just saved');
+    fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+    const prompt = within(await screen.findByRole('dialog', { name: 'Replace workspace?' }));
+    fireEvent.click(prompt.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sameEntry).toHaveBeenCalledWith(bound));
+    await waitFor(() => expect(document.querySelector('.app')).not.toHaveAttribute('inert'));
+    expect(flow!.getNode('a')?.data.properties).toEqual({ Draft: 'Just saved' });
+    expect(JSON.parse(await write.mock.calls[0][0].text()).elements[0].properties).toEqual({ Draft: 'Just saved' });
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
+  });
+
+  it('restores an untitled edit as unsaved until it is explicitly written', async () => {
+    await mountEditor(chain());
+    selectNodes('a');
+    addCustomProperty('Draft', 'Recovery only');
+    await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain('Recovery only'), { timeout: 3000 });
+    cleanup();
+    vi.resetModules();
+    const { Editor } = await import('./Editor');
+    render(<ReactFlowProvider><Editor /><FlowHandle /></ReactFlowProvider>);
+    expect(flow!.getNode('a')?.data.properties).toEqual({ Draft: 'Recovery only' });
+    expect(document.querySelector('.save-status')).toHaveClass('dirty');
+    expect(document.querySelector('.file-chip')).toBeNull();
+  });
+});
+
 describe('Hosted Studio documents', () => {
   async function makeHost(): Promise<EditorHost> {
     const { offlineEngine } = await import('./engineClient');
@@ -258,6 +745,24 @@ describe('Hosted Studio documents', () => {
       undo: vi.fn(), redo: vi.fn(), chooseTheme: vi.fn(),
     };
   }
+
+  it('publishes the visible threat draft before requesting host Save', async () => {
+    const { Editor } = await import('./Editor');
+    const host = await makeHost();
+    const decision = { id: 'manual:decision', manual: true, category: 'Tampering', state: 'Accepted' as const, title: 'Review', justification: 'Before', elementIds: ['a'] };
+    host.model.threats = [decision];
+    host.engine.runAnalysis = async () => ({ threats: [{ ...decision, ruleId: '', severity: 'warning', references: [], interaction: 'Alpha' }], findings: [], rulePacks: [], diagnostics: [] });
+    let published = host.model;
+    host.onChange = (_previous, next) => { published = next; };
+    const saved: (string | undefined)[] = [];
+    host.save = async () => { saved.push(published.threats?.[0].justification); };
+    render(<ReactFlowProvider><Editor host={host} /></ReactFlowProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByPlaceholderText('Why is this risk accepted?'), { target: { value: 'Host evidence' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saved).toEqual(['Host evidence']));
+  });
 
   it('publishes model notes and accepts host undo without echoing a second edit', async () => {
     const { Editor } = await import('./Editor');
@@ -427,6 +932,240 @@ describe('Hosted Studio documents', () => {
   });
 });
 
+describe('Analysis result freshness', () => {
+  type Result = Awaited<ReturnType<IEngineClient['runAnalysis']>>;
+  const result = (message?: string): Result => ({
+    threats: [], rulePacks: [], diagnostics: [],
+    findings: message ? [{ id: 'check:ledger', severity: 'warning', ruleId: 'CHECK', message, elementIds: ['ledger'] }] : [],
+  });
+  const rename = (name: string) => {
+    selectNodes('ledger');
+    fireEvent.change(within(inspector()).getByLabelText('Name'), { target: { value: name } });
+  };
+
+  async function setup() {
+    const { offlineEngine } = await import('./engineClient');
+    const run = vi.fn<IEngineClient['runAnalysis']>();
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, { label: 'freshness engine', runAnalysis: run,
+      getRules: async () => [{ id: 'CHECK', pack: 'core-hygiene', severity: 'warning', description: 'Check the ledger.', helpText: 'Review the model.' }],
+      getRulePacks: async () => [{ id: 'core-hygiene', name: 'Model hygiene', count: 1 }] });
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'main', name: 'Main', elements: model.elements, flows: model.flows },
+      { id: 'storage', name: 'Storage', elements: [{ ...model.elements[0], id: 'ledger', name: 'Ledger' }], flows: [] }];
+    await mountEditor(model);
+    await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('freshness engine'));
+    return run;
+  }
+
+  it('keeps results through page navigation and deselection; only a successful current rerun replaces them', async () => {
+    const run = await setup();
+    let finish!: (value: Result) => void;
+    run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    expect(screen.getByRole('button', { name: 'Analyzing...' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
+    await act(async () => finish(result('Original finding')));
+    expect(screen.getByText('Analysis complete: 0 threats, 1 other finding.')).toHaveAttribute('aria-live', 'polite');
+    expect(screen.getByRole('button', { name: 'Analyze' })).toBeEnabled();
+    expect(await screen.findByText('Original finding')).toBeInTheDocument();
+    expect(nodeEl('ledger')).toHaveClass('flagged');
+    fireEvent.click(document.querySelector('.react-flow__pane')!);
+    expect(nodeEl('ledger')).not.toHaveClass('flagged');
+    expect(screen.getByText('Original finding')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Main/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
+    expect(nodeEl('ledger')).not.toHaveClass('flagged');
+    expect(screen.queryByText('Results out of date')).not.toBeInTheDocument();
+    expect(run).toHaveBeenCalledOnce();
+    rename('Updated ledger');
+    const rerun = () => fireEvent.click(screen.getByRole('button', { name: 'Re-run analysis' }));
+    expect(screen.getByText('Results out of date')).toBeInTheDocument();
+    run.mockRejectedValueOnce(new Error('Engine unavailable'));
+    rerun();
+    await screen.findByText('Engine unavailable');
+    expect(screen.queryByText(/^Analysis complete:/)).toBeNull();
+    expect(screen.getByText('Original finding')).toBeInTheDocument();
+    run.mockResolvedValueOnce({ ...result(), findings: [{ id: 'engine-error', message: 'Evaluation failed', severity: 'error', elementIds: [] }] });
+    rerun();
+    await screen.findByText('Evaluation failed');
+    expect(screen.getByText('Original finding')).toBeInTheDocument();
+
+    run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    rerun();
+    rename('Latest ledger');
+    await act(async () => finish(result('Superseded finding')));
+    expect(screen.queryByText('Superseded finding')).not.toBeInTheDocument();
+    expect(screen.getByText('Original finding')).toBeInTheDocument();
+    run.mockResolvedValueOnce(result('Replacement finding'));
+    rerun();
+    await screen.findByText('Replacement finding');
+    expect(screen.queryByText('Original finding')).not.toBeInTheDocument();
+    expect(screen.queryByText('Results out of date')).not.toBeInTheDocument();
+    expect(run).toHaveBeenCalledTimes(5);
+  });
+
+  it('opens only the requested analysis panel and allows both panels to be collapsed', async () => {
+    const run = await setup();
+    run.mockResolvedValue(result('Panel finding'));
+    const rules = screen.getByRole('button', { name: /^Analysis Rules$/i });
+    fireEvent.click(rules);
+    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByTitle('What does this rule check?'));
+    const help = screen.getByText('Review the model.');
+    expect(help).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    const results = await screen.findByRole('button', { name: /^Analysis results$/i });
+    const finding = await screen.findByText('Panel finding');
+    expect(results).toHaveAttribute('aria-expanded', 'true');
+    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('region', { name: /^Analysis results$/i })).toHaveAttribute('id', results.getAttribute('aria-controls'));
+    expect(screen.queryByRole('region', { name: /^Analysis rules$/i })).toBeNull();
+    expect(help).not.toBeVisible();
+    expect(finding).toBeVisible();
+    fireEvent.click(rules);
+    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    expect(help).toBeVisible();
+    expect(results).toHaveAttribute('aria-expanded', 'false');
+    expect(finding).not.toBeVisible();
+    fireEvent.click(results);
+    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    expect(finding).toBeVisible();
+    fireEvent.click(results);
+    expect(results).toHaveAttribute('aria-expanded', 'false');
+    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    expect(finding).not.toBeVisible();
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('reveals finding subjects across pages and keeps the filtered register in place', async () => {
+    const run = await setup();
+    const ids = [['ledger'], ['ledger', 'b', 'ab'], [], ['removed']];
+    run.mockResolvedValue({ ...result(), findings: ids.map((elementIds, index) => ({ id: `result:${index}`, ruleId: 'CHECK',
+      severity: 'warning', message: `Review ${index}`, elementIds })) });
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    const register = within(await screen.findByRole('region', { name: 'Analysis Results' }));
+    const severity = register.getByLabelText('Filter by severity');
+    fireEvent.change(severity, { target: { value: 'warning' } });
+    const choose = (index: number) => fireEvent.click(register.getByRole('button', { name: new RegExp(`Review ${index}`) }));
+    choose(0);
+    await waitFor(() => expect(nodeEl('ledger')).toHaveClass('selected', 'flagged'));
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Ledger');
+    expect(register.getByRole('button', { name: /Review 1/ })).toHaveAccessibleName(/Main/);
+    choose(1);
+    await waitFor(() => expect(flow!.getEdge('ab')?.selected).toBe(true));
+    expect(nodeEl('a')).toHaveClass('flagged');
+    expect(nodeEl('b')).toHaveClass('flagged');
+    expect(nodeEl('c')).not.toHaveClass('flagged');
+    for (const index of [2, 3]) {
+      choose(index);
+      expect(screen.getByRole('tab', { name: /Main/ })).toHaveAttribute('aria-selected', 'true');
+      expect(nodeEl('a')).not.toHaveClass('flagged');
+      expect(severity).toHaveValue('warning');
+    }
+    expect(undoButton()).toBeDisabled();
+    expect(screen.queryByText('Results out of date')).toBeNull();
+  });
+
+  it('keeps the chosen disclosure on a failed or superseded reveal and during a background rule refresh', async () => {
+    const run = await setup();
+    const analyze = screen.getByRole('button', { name: 'Analyze' });
+    const rules = screen.getByRole('button', { name: /^Analysis Rules/i });
+    fireEvent.click(rules);
+    run.mockRejectedValueOnce(new Error('Cannot evaluate'));
+    fireEvent.click(analyze);
+    await screen.findByText('Cannot evaluate');
+    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('button', { name: /^Analysis Results$/i })).toBeNull();
+
+    let finish!: (value: Result) => void;
+    run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(analyze);
+    fireEvent.click(rules);
+    await act(async () => finish(result('Finished in the background')));
+    const results = screen.getByRole('button', { name: /^Analysis Results$/i });
+    expect(results).toHaveAttribute('aria-expanded', 'false');
+    expect(rules).toHaveAttribute('aria-expanded', 'false');
+
+    run.mockResolvedValue(result('Latest result'));
+    fireEvent.click(analyze);
+    expect(await screen.findByText('Latest result')).toBeVisible();
+    fireEvent.click(rules);
+    const pack = within(screen.getByRole('region', { name: /^Analysis Rules/i })).getByTitle(/^Disable the /);
+    run.mockResolvedValueOnce(result('Refreshed without switching'));
+    fireEvent.click(pack);
+    expect(await screen.findByText('Refreshed without switching')).not.toBeVisible();
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    expect(results).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('can collapse and reopen an empty result and rerun it after edits', async () => {
+    const run = await setup();
+    run.mockResolvedValue(result());
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    await screen.findByText('No findings to display.');
+    const toggle = screen.getByRole('button', { name: 'Analysis Results' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('No findings to display.')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
+    rename('Updated ledger');
+    expect(screen.getByText('Results out of date')).toBeInTheDocument();
+    expect(toggle).toHaveAccessibleDescription('Results out of date');
+    expect(screen.queryByRole('button', { name: 'Re-run analysis' })).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText('No findings to display.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Re-run analysis' }));
+    await waitFor(() => expect(screen.queryByText('Results out of date')).not.toBeInTheDocument());
+    expect(screen.getByText('No findings to display.')).toBeInTheDocument();
+  });
+
+  it.each(['Save', 'Share', 'Report'])('blocks %s and focuses the incomplete manual threat draft', async command => {
+    const run = await setup();
+    run.mockResolvedValue(result());
+    const picker = vi.fn();
+    const report = vi.spyOn(engineState.current!, 'report');
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+      fireEvent.click(await screen.findByRole('button', { name: '+ Add threat' }));
+      fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Incomplete review' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+      if (command === 'Save') fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      else if (command === 'Share') toolbarAction('Document', 'Share model');
+      else reportAction(/^Threat model report/);
+      await screen.findByText('Enter a threat title or cancel the threat edit.');
+      await waitFor(() => expect(screen.getByLabelText('Title')).toHaveFocus());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(report).not.toHaveBeenCalled();
+      expect(picker).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('Description')).toHaveValue('Incomplete review');
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(document.querySelector('.save-status')).toHaveClass('clean');
+    } finally { Reflect.deleteProperty(window, 'showSaveFilePicker'); }
+  });
+
+  it('keeps the most recent run when undoing an edit that predates that run', async () => {
+    const run = await setup();
+    fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
+    selectNodes('ledger');
+    const name = within(inspector()).getByLabelText('Name');
+    fireEvent.focus(name);
+    fireEvent.change(name, { target: { value: 'Evaluated name' } });
+    run.mockResolvedValue(result('Latest run'));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    await screen.findByText('Latest run');
+    fireEvent.click(undoButton());
+    expect(await screen.findByText('Results out of date')).toBeInTheDocument();
+    expect(screen.getByText('Latest run')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+    expect(screen.getByText('Latest run')).toBeInTheDocument();
+    expect(screen.queryByText('Results out of date')).not.toBeInTheDocument();
+    expect(run).toHaveBeenCalledOnce();
+  });
+});
+
 describe('Read-only review diagrams', () => {
   it('uses separate SVG and accessibility namespaces for both canvases', () => {
     const pages = pagesFromModel(chain() as TmForgeModel);
@@ -486,7 +1225,7 @@ describe('Editor comparison review', () => {
     selectNodes('a');
     addCustomProperty('Owner', 'reviewed');
     await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain('reviewed'), { timeout: 3000 });
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    toolbarAction('Review', 'Compare');
     return { compare, dialog: screen.getByRole('dialog', { name: 'Model Review' }) };
   }
 
@@ -676,7 +1415,7 @@ describe('Editor comparison review', () => {
     fireEvent.change(document.querySelector('.app input[type="file"]')!, { target: { files: [file] } });
     await waitFor(() => expect(started).toHaveBeenCalledOnce());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    toolbarAction('Review', 'Compare');
     fireEvent.click(screen.getByRole('button', { name: 'Close review' }));
     await act(async () => { finish(); });
 
@@ -685,7 +1424,7 @@ describe('Editor comparison review', () => {
     expect(flow!.getNodes()).toEqual(nodesBefore);
     expect(flow!.getEdges()).toEqual(edgesBefore);
     expect(document.querySelector('.file-chip')).toBeNull();
-    expect(document.querySelector('.save-status')).toHaveTextContent('Saved');
+    expect(document.querySelector('.save-status')).toHaveTextContent('Untitled model');
     expect(undoButton()).toBeDisabled();
   });
 
@@ -741,7 +1480,7 @@ describe('Editor comparison review', () => {
         fireEvent.change(document.querySelector('.app input[type="file"]')!, { target: { files: [file] } });
       }
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-      fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+      toolbarAction('Review', 'Compare');
       const dialog = screen.getByRole('dialog', { name: 'Model Review' });
       if (closeBeforeResponse) {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Close review' }));
@@ -880,7 +1619,7 @@ describe('Editor — guarded Tidy', () => {
     await tidy();
     await waitFor(() => expect(layout).toHaveBeenCalledOnce());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+    toolbarAction('Review', 'Compare');
     const dialog = screen.getByRole('dialog', { name: 'Model Review' });
     if (closeBeforeResponse) {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Close review' }));
@@ -935,6 +1674,66 @@ describe('Editor — guarded Tidy', () => {
 });
 
 describe('Editor — deleting from the canvas', () => {
+  it('keeps Undo and Redo across page visits and returns to the edited page', async () => {
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'one', name: 'Context', elements: model.elements, flows: model.flows }, { id: 'two', name: 'Payments', elements: [], flows: [] }];
+    await mountEditor(model);
+    const tab = (name: string) => screen.getByRole('tab', { name: new RegExp(name) });
+    const redo = () => screen.getByRole('button', { name: 'Redo' });
+    fireEvent.click(screen.getByRole('button', { name: 'Place Data Store' }));
+    const editedIds = canvasNodeIds();
+    expect(editedIds).toHaveLength(4);
+    fireEvent.click(tab('Payments'));
+    expect(canvasNodeIds()).toEqual([]);
+    expect(undoButton()).toBeEnabled();
+    fireEvent.click(undoButton());
+    expect(tab('Context')).toHaveAttribute('aria-selected', 'true');
+    expect(canvasNodeIds()).toEqual(['a', 'b', 'c']);
+    expect(undoButton()).toBeDisabled();
+    fireEvent.click(tab('Payments'));
+    expect(redo()).toBeEnabled();
+    fireEvent.click(redo());
+    expect(tab('Context')).toHaveAttribute('aria-selected', 'true');
+    expect(canvasNodeIds()).toEqual(editedIds);
+    expect(redo()).toBeDisabled();
+    fireEvent.click(tab('Payments'));
+    expect(canvasNodeIds()).toEqual([]);
+  });
+
+  it('replays edits from different pages and page creation in order; a real edit branches after navigation', async () => {
+    const model = chain() as TmForgeModel;
+    model.diagrams = [{ id: 'one', name: 'Context', elements: model.elements, flows: model.flows }, { id: 'two', name: 'Payments', elements: [], flows: [] }];
+    await mountEditor(model);
+    const visit = (name: string) => fireEvent.click(screen.getByRole('tab', { name: new RegExp(name) }));
+    const active = () => screen.getByRole('tab', { selected: true }).getAttribute('title');
+    const redo = () => screen.getByRole('button', { name: 'Redo' });
+    fireEvent.click(screen.getByRole('button', { name: 'Place Data Store' }));
+    const context = canvasNodeIds();
+    visit('Payments');
+    fireEvent.click(screen.getByRole('button', { name: 'Place Process' }));
+    const payments = canvasNodeIds();
+    fireEvent.click(screen.getByRole('button', { name: 'Add page' }));
+    visit('Context');
+    fireEvent.click(undoButton());
+    expect([active(), canvasNodeIds()]).toEqual(['Payments', payments]);
+    expect(screen.queryByRole('tab', { name: /Page 3/ })).toBeNull();
+    fireEvent.click(undoButton());
+    expect([active(), canvasNodeIds()]).toEqual(['Payments', []]);
+    fireEvent.click(undoButton());
+    expect([active(), canvasNodeIds()]).toEqual(['Context', ['a', 'b', 'c']]);
+    fireEvent.click(redo());
+    expect([active(), canvasNodeIds()]).toEqual(['Context', context]);
+    fireEvent.click(redo());
+    expect([active(), canvasNodeIds()]).toEqual(['Payments', payments]);
+    fireEvent.click(redo());
+    expect([active(), canvasNodeIds()]).toEqual(['Page 3', []]);
+    fireEvent.click(undoButton());
+    visit('Context');
+    expect(redo()).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Place Human Actor' }));
+    expect(redo()).toBeDisabled();
+  });
+
   it.each(['rename', 'reorder'])('records page %s independently when undo includes page state', async operation => {
     const model = chain() as TmForgeModel;
     model.diagrams = [
@@ -1224,6 +2023,24 @@ describe('Editor — the outline highlights what it picks', () => {
   });
 });
 
+describe('Flow label attachment', () => {
+  it('resets only the selected attachment and restores it in one Undo', async () => {
+    const model = chain() as TmForgeModel;
+    Object.assign(model.flows[0], { labelAnchor: 0, labelOffset: { x: 18, y: -42 }, sourceHandle: 'r' });
+    await mountEditor(model);
+    act(() => flow!.setEdges(current => current.map(edge => ({ ...edge, selected: edge.id === 'ab' }))));
+    const reset = await screen.findByRole('button', { name: 'Reset to automatic' });
+    expect(screen.getByText('0% from source')).toBeInTheDocument();
+    fireEvent.click(reset);
+    const readFlow = () => modelFromPages([{ id: 'one', name: 'One', nodes: [], edges: flow!.getEdges() }]).flows[0];
+    expect(readFlow()).not.toHaveProperty('labelAnchor');
+    expect(readFlow()).toMatchObject({ id: 'ab', source: 'a', target: 'b', labelOffset: { x: 18, y: -42 }, sourceHandle: 'r' });
+    fireEvent.click(undoButton());
+    expect(readFlow().labelAnchor).toBe(0);
+    expect(undoButton()).toBeDisabled();
+  });
+});
+
 describe('Editor URL sharing', () => {
   const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
@@ -1279,7 +2096,7 @@ describe('Editor URL sharing', () => {
     await waitFor(() => expect(window.localStorage.getItem(STORAGE_KEY)).toContain('PendingEdit'), { timeout: 3000 });
     const before = window.localStorage.getItem(STORAGE_KEY);
     const json = JSON.stringify(JSON.parse(before!).model);
-    fireEvent.click(screen.getByRole('button', { name: 'Share model' }));
+    toolbarAction('Document', 'Share model');
     const dialog = await screen.findByRole('dialog', { name: 'Share model' });
     const input = await within(dialog).findByRole('textbox', { name: 'Share link' });
     expect(await readShareFragment(new URL((input as HTMLInputElement).value).hash)).toBe(json);
@@ -1432,7 +2249,7 @@ describe('Editor URL sharing', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tidy' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Tidy' }));
     await waitFor(() => expect(layout).toHaveBeenCalledOnce());
-    fireEvent.click(screen.getByRole('button', { name: 'Share model' }));
+    toolbarAction('Document', 'Share model');
     const dialog = await screen.findByRole('dialog', { name: 'Share model' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await act(async () => finish(chain().elements.map(element => ({ id: element.id, x: element.x + 800, y: element.y, width: element.width, height: element.height }))));
@@ -1453,7 +2270,7 @@ describe('Editor URL sharing', () => {
     await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('local share engine'));
     fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
     await waitFor(() => expect(read).toHaveBeenCalledOnce());
-    fireEvent.click(screen.getByRole('button', { name: 'Share model' }));
+    toolbarAction('Document', 'Share model');
     const dialog = await screen.findByRole('dialog', { name: 'Share model' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     await act(async () => finish(incoming));
@@ -1530,6 +2347,128 @@ describe('Editor source-preserving imports', () => {
       expect(saved?.threats).toEqual(imported.threats);
       expect(saved?.diagrams?.[0]).toMatchObject({ id: 'source-page', name: 'Imported page' });
       expect(saved?.diagrams?.[0].source).toEqual(imported.diagrams[0].source);
+    } finally {
+      Reflect.deleteProperty(window, 'showOpenFilePicker');
+      Reflect.deleteProperty(window, 'showSaveFilePicker');
+    }
+  });
+});
+
+describe('Lone page names', () => {
+  it('keeps untouched saves flat and carries a renamed page through recovery and file reopen', async () => {
+    const { offlineEngine } = await import('./engineClient');
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    const picker = vi.fn(async () => ({ name: 'single.tmforge.json', createWritable: async () => ({ write, close: async () => undefined }) }));
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
+    try {
+      await mountEditor(chain());
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      const flat = await offlineEngine.read(await write.mock.calls[0][0].text());
+      expect(flat.diagrams).toBeUndefined();
+      const tab = screen.getByRole('tab', { name: 'Page 1' });
+      fireEvent.keyDown(tab, { key: 'F2' });
+      const input = within(tab).getByRole('textbox');
+      fireEvent.change(input, { target: { value: 'Payments' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+      await waitFor(() => expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!).model.diagrams?.[0]?.name).toBe('Payments'), { timeout: 3000 });
+
+      cleanup();
+      vi.resetModules();
+      const { Editor } = await import('./Editor');
+      render(<ReactFlowProvider><Editor /></ReactFlowProvider>);
+      expect(screen.getByRole('tab', { name: 'Payments' })).toBeInTheDocument();
+      expect(document.querySelector('.save-status')).toHaveClass('dirty');
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(document.querySelector('.save-status')).toHaveClass('clean'));
+      const saved = await offlineEngine.read(await write.mock.calls[1][0].text());
+      expect(saved.diagrams).toEqual([{ id: pagesFromModel(flat)[0].id, name: 'Payments', elements: flat.elements, flows: flat.flows }]);
+      expect(pagesFromModel(saved)[0].name).toBe('Payments');
+    } finally { Reflect.deleteProperty(window, 'showSaveFilePicker'); }
+  });
+});
+
+describe('Browser merge drafts', () => {
+  it('isolates canvas shortcuts, traps focus and returns it to the Merge command', async () => {
+    await mountEditor(chain());
+    selectNodes('a');
+    const trigger = toolbarAction('Review', 'Merge');
+    const dialog = within(screen.getByRole('dialog', { name: 'Merge models' }));
+    const close = dialog.getByRole('button', { name: 'Close' });
+    expect(close).toHaveFocus();
+    expect(document.querySelector('.app')).toHaveAttribute('inert');
+    fireEvent.keyDown(close, { key: 'Backspace' });
+    fireEvent.keyDown(window, { key: 'Delete' });
+    fireEvent.keyUp(window, { key: 'Delete' });
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(dialog.getByLabelText('Theirs (incoming)')).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(close).toHaveFocus();
+    expect(canvasNodeIds()).toContain('a');
+    fireEvent.keyDown(close, { key: 'Escape' });
+    expect(trigger).toHaveFocus();
+    expect(document.querySelector('.app')).not.toHaveAttribute('inert');
+    fireEvent.keyDown(document.querySelector('.react-flow')!, { key: 'Delete' });
+    await waitFor(() => expect(canvasNodeIds()).not.toContain('a'));
+    fireEvent.click(undoButton());
+    expect(canvasNodeIds()).toContain('a');
+  });
+
+  it('detaches from the original, stays unsaved through cancellation and only becomes clean after the canonical write closes', async () => {
+    const { offlineEngine } = await import('./engineClient');
+    const source: TmForgeModel = { ...chain() as TmForgeModel, notes: [{ id: 1, date: '2026-11-20T00:00:00Z', message: 'Reviewed decision' }] };
+    const merged = structuredClone(source);
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
+      label: 'merge draft engine', merge: async () => ({ merged, conflicts: [] }),
+      preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+    });
+    const originalWrite = vi.fn();
+    let finishOriginal!: () => void;
+    const originalClose = vi.fn(() => new Promise<void>(resolve => { finishOriginal = resolve; }));
+    const bytes = new TextEncoder().encode(JSON.stringify(source));
+    const open = vi.fn(async () => [{ name: 'original.tmforge.json', getFile: async () => new Blob([bytes]), createWritable: async () => ({ write: originalWrite, close: originalClose }) }]);
+    const write = vi.fn(async (_blob: Blob) => undefined);
+    let finishClose!: () => void;
+    const close = vi.fn(() => new Promise<void>(resolve => { finishClose = resolve; }));
+    const pick = vi.fn().mockRejectedValueOnce(new DOMException('Canceled', 'AbortError'))
+      .mockResolvedValueOnce({ name: 'merged.tmforge.json', createWritable: async () => ({ write, close }) });
+    Object.defineProperty(window, 'showOpenFilePicker', { configurable: true, value: open });
+    Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: pick });
+    try {
+      await mountEditor(source);
+      await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('merge draft engine'));
+      fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
+      await screen.findByText('original.tmforge.json');
+      const status = document.querySelector('.save-status');
+      expect(status).toHaveClass('clean');
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(originalClose).toHaveBeenCalledOnce());
+      toolbarAction('Review', 'Merge');
+      const dialog = within(screen.getByRole('dialog', { name: 'Merge models' }));
+      for (const side of ['Ours (your version)', 'Theirs (incoming)']) {
+        fireEvent.change(dialog.getByLabelText(side), { target: { files: [new File([bytes], 'side.tmforge.json')] } });
+      }
+      fireEvent.click(dialog.getByRole('button', { name: 'Merge' }));
+      fireEvent.click(await dialog.findByRole('button', { name: 'Load into editor' }));
+      expect(status).toHaveClass('dirty');
+      await act(async () => finishOriginal());
+      expect(status).toHaveClass('dirty');
+      expect(screen.getByText('merged.tmforge.json')).toBeInTheDocument();
+      const save = screen.getByRole('button', { name: 'Save' });
+      await act(async () => { fireEvent.click(save); });
+      expect(pick).toHaveBeenNthCalledWith(1, { suggestedName: 'merged.tmforge.json' });
+      expect(write).not.toHaveBeenCalled();
+      expect(status).toHaveClass('dirty');
+      fireEvent.click(save);
+      await waitFor(() => expect(close).toHaveBeenCalledOnce());
+      expect(status).toHaveClass('dirty');
+      await act(async () => finishClose());
+      expect(status).toHaveClass('clean');
+      expect(originalWrite).toHaveBeenCalledOnce();
+      const saved = write.mock.calls[0][0];
+      expect(saved.type).toBe('application/json');
+      expect((await offlineEngine.read(await saved.text())).notes).toEqual(merged.notes);
     } finally {
       Reflect.deleteProperty(window, 'showOpenFilePicker');
       Reflect.deleteProperty(window, 'showSaveFilePicker');

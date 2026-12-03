@@ -9,9 +9,11 @@ import {
   isAbortError,
   modelNameForManifest,
   buildAnalysis,
+  connectFlow,
   applyCanvasEdgeChanges,
   applyFlags,
   highlightForFocus,
+  visibleSubjectViewport,
   deleteFromGraph,
   threatIdsForDeletedObjects,
   sameIds,
@@ -34,6 +36,15 @@ beforeEach(() => {
 });
 
 describe('Threat scope deletion', () => {
+  it('gives new flows a UUID and retains it across port and endpoint edits', () => {
+    const connection = { source: 'source', target: 'target', sourceHandle: 'r', targetHandle: 'l' };
+    const [edge] = connectFlow([], connection);
+    expect(edge.id).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
+    const [repinned] = connectFlow([edge], { ...connection, targetHandle: 'b' }, edge);
+    expect(repinned).toMatchObject({ id: edge.id, targetHandle: 'b', label: edge.label });
+    expect(connectFlow([repinned], { ...connection, target: 'other' }, repinned)[0]).toMatchObject({ id: edge.id, target: 'other' });
+  });
+
   it('matches sparse generated identities and explicit scopes without deleting model-wide decisions', async () => {
     const objectId = '11111111-2222-4333-8444-555555555555';
     const flowId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -60,6 +71,17 @@ describe('Threat scope deletion', () => {
 describe('Editor — workspace persistence and legacy migration', () => {
   it('returns null when nothing is stored', () => {
     expect(loadStoredWorkspace()).toBeNull();
+  });
+
+  it('does not infer a file save from an old unbound v2 recovery entry', () => {
+    const empty = modelFromPages([]);
+    const model = modelFromPages([{ id: 'one', name: 'Page 1', nodes: [processNode], edges: [] }]);
+    for (const recovered of [empty, model]) {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, model: recovered }));
+      expect(loadStoredWorkspace()?.savedJson).toBe(JSON.stringify(empty));
+    }
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, model, savedJson: JSON.stringify(model) }));
+    expect(loadStoredWorkspace()?.savedJson).toBe(JSON.stringify(model));
   });
 
   it('restores a stored multi-page workspace, preserving page ids, names, and the active page', () => {
@@ -345,6 +367,23 @@ describe('Editor — highlightForFocus', () => {
 
   it('collapses a self-flow to the two ids involved', () => {
     expect(highlightForFocus('e1', { source: 'n1', target: 'n1' })).toEqual(new Set(['e1', 'n1']));
+  });
+});
+
+describe('visibleSubjectViewport', () => {
+  it.each([
+    { layout: 'desktop', pane: new DOMRect(232, 56, 944, 807), overlays: [new DOMRect(821, 71, 340, 488), new DOMRect(960, 695, 200, 150)] },
+    { layout: 'phone', pane: new DOMRect(0, 147, 320, 556), overlays: [new DOMRect(8, 155, 304, 307), new DOMRect(105, 546, 200, 140), new DOMRect(12, 550, 28, 138)] },
+  ])('keeps the subject inside the $layout canvas and outside its overlays', ({ pane, overlays }) => {
+    const bounds = { x: 1800, y: 680, width: 520, height: 90 };
+    const { x, y, zoom } = visibleSubjectViewport(bounds, pane, overlays);
+    const subject = new DOMRect(pane.left + x + bounds.x * zoom, pane.top + y + bounds.y * zoom, bounds.width * zoom, bounds.height * zoom);
+    expect(subject.left).toBeGreaterThanOrEqual(pane.left);
+    expect(subject.right).toBeLessThanOrEqual(pane.right);
+    expect(subject.top).toBeGreaterThanOrEqual(pane.top);
+    expect(subject.bottom).toBeLessThanOrEqual(pane.bottom);
+    for (const overlay of overlays) expect(subject.bottom <= overlay.top || subject.top >= overlay.bottom
+      || subject.right <= overlay.left || subject.left >= overlay.right).toBe(true);
   });
 });
 

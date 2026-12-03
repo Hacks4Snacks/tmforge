@@ -1,4 +1,4 @@
-import { createContext } from 'react';
+import { createContext, useContext, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import type { IEngineClient } from './engineClient';
 import type { TmForgeModel } from './types';
 
@@ -32,6 +32,7 @@ export interface DfdActions {
   renameEdge: (id: string, label: string) => void;
   /** Persist a label's drag offset (px, in flow coordinates) so parallel-flow labels can be separated. */
   setEdgeLabelOffset: (id: string, offset: { x: number; y: number }) => void;
+  setEdgeLabelAnchor: (id: string, fraction: number | undefined) => void;
 }
 
 export const DfdActionsContext = createContext<DfdActions>({
@@ -39,4 +40,38 @@ export const DfdActionsContext = createContext<DfdActions>({
   renameNode: () => {},
   renameEdge: () => {},
   setEdgeLabelOffset: () => {},
+  setEdgeLabelAnchor: () => {},
 });
+
+export function useInlineLabelEdit(label: string, rename: (value: string) => void, emptyLabel = label) {
+  const { beginEdit } = useContext(DfdActionsContext);
+  const readOnly = useContext(DfdReadOnlyContext);
+  const [draft, setDraft] = useState<string | null>(null);
+  const original = useRef<string | null>(null);
+  const start = () => {
+    if (readOnly || original.current !== null) return;
+    original.current = label;
+    setDraft(label);
+  };
+  const finish = (accept: boolean) => {
+    const before = original.current;
+    if (before === null) return;
+    original.current = null;
+    setDraft(null);
+    const next = draft?.trim() || emptyLabel;
+    if (accept && !readOnly && draft !== before && next !== before && next !== label) {
+      beginEdit();
+      rename(next);
+    }
+  };
+  return { start, editing: draft !== null, input: {
+    value: draft ?? '',
+    onChange: (event: ChangeEvent<HTMLInputElement>) => setDraft(event.currentTarget.value),
+    onBlur: () => finish(true),
+    onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+      event.preventDefault(); event.stopPropagation();
+      finish(event.key === 'Enter');
+    },
+  } };
+}

@@ -153,6 +153,19 @@ describe('Inspector — data flow', () => {
 });
 
 describe('Inspector — element', () => {
+  it('displays a stored noncanonical value and prevents custom keys from shadowing typed fields', () => {
+    const callbacks = handlers();
+    render(<Inspector nodes={[processNode({ AuthenticationScheme: 'Vendor identity' })]} edges={[]} stencils={[]} propertySchema={SCHEMA} {...callbacks} />);
+    const scheme = screen.getByLabelText('AuthenticationScheme');
+    expect(scheme).toHaveValue('Vendor identity');
+    expect(within(scheme).getByRole('option', { name: 'Vendor identity (unrecognized)' })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText('key'), { target: { value: ' authenticationscheme ' } });
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+    expect(callbacks.onSetNodeProperty).not.toHaveBeenCalled();
+    fireEvent.change(scheme, { target: { value: 'OAuth' } });
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1'], 'AuthenticationScheme', 'OAuth');
+  });
+
   it('renders the selected kind\'s schema controls and writes via onSetNodeProperty', () => {
     const h = handlers();
     render(<Inspector nodes={[processNode()]} edges={[]} stencils={[]} propertySchema={SCHEMA} {...h} />);

@@ -172,7 +172,14 @@ namespace ThreatModelForge.Formats
 
                 JsonPropertyInfo? property = contract?.Properties.FirstOrDefault(candidate => string.Equals(candidate.Name, member.Name, StringComparison.OrdinalIgnoreCase));
                 Type? memberType = property?.PropertyType;
-                bool viewField = type == typeof(TmForgeJsonFlow) && (member.Name == "sourceHandle" || member.Name == "targetHandle" || member.Name == "labelOffset");
+                bool labelAnchor = type == typeof(TmForgeJsonFlow) && string.Equals(member.Name, "labelAnchor", StringComparison.OrdinalIgnoreCase);
+                if (labelAnchor && member.Value.ValueKind != JsonValueKind.Null && (member.Value.ValueKind != JsonValueKind.Number
+                    || !member.Value.TryGetDouble(out double fraction) || !(fraction >= 0 && fraction <= 1)))
+                {
+                    Add(diagnostics, "input.invalid-value", memberPath, "The label attachment must be a number from 0 to 1, measured from the flow source.");
+                }
+
+                bool viewField = labelAnchor || (type == typeof(TmForgeJsonFlow) && (member.Name == "sourceHandle" || member.Name == "targetHandle" || member.Name == "labelOffset"));
                 if (contract?.Kind == JsonTypeInfoKind.Object && property == null && !viewField)
                 {
                     string hint = member.Name == "properties" && contract.Properties.Any(candidate => candidate.Name == "props")

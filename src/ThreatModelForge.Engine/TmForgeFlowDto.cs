@@ -1,6 +1,7 @@
 namespace ThreatModelForge.Engine
 {
     using System.Collections.Generic;
+    using System.ComponentModel.DataAnnotations;
     using System.Text.Json.Serialization;
 
     /// <summary>
@@ -24,6 +25,12 @@ namespace ThreatModelForge.Engine
         [JsonPropertyName("labelOffset")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public TmForgePointDto? LabelOffset { get; init; }
+
+        /// <summary>Gets the manual label leader attachment as a fraction of the routed path from source to target.</summary>
+        [Range(0.0, 1.0)]
+        [JsonPropertyName("labelAnchor")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public double? LabelAnchor { get; init; }
 
         /// <summary>Gets the canvas source port.</summary>
         [JsonPropertyName("sourceHandle")]

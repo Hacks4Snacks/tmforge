@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { DfdEdge, DfdNode, TmForgeNote } from './types';
 import type { PropertyDescriptorInfo, StencilInfo } from './engineClient';
 
@@ -56,7 +56,20 @@ export function customKeys(bags: readonly Record<string, string>[], schemaNames:
   return keys;
 }
 
+function useTextHistory(begin: () => void) {
+  const active = useRef<EventTarget | null>(null);
+  const bind = (update: (value: string) => void) => ({
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (active.current !== event.currentTarget) { begin(); active.current = event.currentTarget; }
+      update(event.currentTarget.value);
+    },
+    onBlur: () => { active.current = null; },
+  });
+  return { active, bind };
+}
+
 interface InspectorProps {
+  railControls?: React.ReactNode;
   /** Every selected element: none, one, or many. */
   nodes: DfdNode[];
   /** Every selected data flow: none, one, or many. */
@@ -71,8 +84,11 @@ interface InspectorProps {
   onChangeNotes?: (notes: TmForgeNote[]) => void;
   /** Called when a name edit begins, so a single undo step covers the whole edit. */
   onBeginNameEdit: () => void;
+  placedNameId?: string;
+  onPlacedNameFocus?: () => void;
   onRenameNode: (id: string, label: string) => void;
   onRenameEdge: (id: string, label: string) => void;
+  onResetLabelAnchor?: (id: string) => void;
   /** Sets (or, when value is empty, clears) a flow custom property such as Protocol or DataType. */
   onSetEdgeProperty: (ids: string[], key: string, value: string) => void;
   /** Adds or updates an element custom property. */
@@ -110,23 +126,27 @@ function PropertyFields(props: {
   const { appliesTo, selection, schema, onSet, onRemove, onBeginEdit } = props;
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
+  const keyHint = useId();
+  const history = useTextHistory(onBeginEdit);
 
   const schemaFor = schema.filter((descriptor) => descriptor.appliesTo === appliesTo);
   const schemaNames = new Set(schemaFor.map((descriptor) => descriptor.name));
   const custom = customKeys(selection, schemaNames);
+  const reserved = schemaFor.find(descriptor => descriptor.name.toLowerCase() === newKey.trim().toLowerCase());
 
   const typedControl = (descriptor: PropertyDescriptorInfo) => {
     const { value, mixed } = summarizeProperty(selection, descriptor.name);
     const commit = (next: string) => (next ? onSet(descriptor.name, next) : onRemove(descriptor.name));
     if (descriptor.kind === 'enum' || descriptor.kind === 'bool') {
       return (
-        <select value={mixed ? MIXED : value} onChange={(event) => commit(event.target.value)}>
+        <select value={mixed ? MIXED : value} onChange={(event) => { onBeginEdit(); commit(event.target.value); }}>
           {mixed && (
             <option value={MIXED} disabled>
               {MIXED_LABEL}
             </option>
           )}
           <option value="">(none)</option>
+          {!mixed && value && !descriptor.values.includes(value) && <option value={value} disabled>{value} (unrecognized)</option>}
           {descriptor.values.map((option) => (
             <option key={option} value={option}>
               {option}
@@ -139,8 +159,7 @@ function PropertyFields(props: {
       <input
         value={mixed ? '' : value}
         placeholder={mixed ? MIXED_LABEL : undefined}
-        onFocus={onBeginEdit}
-        onChange={(event) => commit(event.target.value)}
+        {...history.bind(commit)}
       />
     );
   };
@@ -171,12 +190,12 @@ function PropertyFields(props: {
                   {key}
                 </span>
                 <input
+                  aria-label={key}
                   value={mixed ? '' : value}
                   placeholder={mixed ? MIXED_LABEL : undefined}
-                  onFocus={onBeginEdit}
-                  onChange={(event) => onSet(key, event.target.value)}
+                  {...history.bind(next => onSet(key, next))}
                 />
-                <button className="inspector-prop-del" title={`Remove ${key}`} onClick={() => onRemove(key)}>
+                <button className="inspector-prop-del" aria-label={`Remove ${key}`} title={`Remove ${key}`} onClick={() => { onBeginEdit(); onRemove(key); }}>
                   ×
                 </button>
               </div>
@@ -185,13 +204,14 @@ function PropertyFields(props: {
         </>
       )}
       <div className="inspector-prop-add">
-        <input placeholder="key" value={newKey} onChange={(event) => setNewKey(event.target.value)} />
-        <input placeholder="value" value={newValue} onChange={(event) => setNewValue(event.target.value)} />
+        <input aria-label="Custom property name" aria-describedby={reserved ? keyHint : undefined} aria-invalid={Boolean(reserved)} placeholder="key" value={newKey} onChange={(event) => setNewKey(event.target.value)} />
+        <input aria-label="Custom property value" placeholder="value" value={newValue} onChange={(event) => setNewValue(event.target.value)} />
         <button
           className="btn"
-          disabled={!newKey.trim()}
+          disabled={!newKey.trim() || Boolean(reserved)}
           onClick={() => {
             const key = newKey.trim();
+            onBeginEdit();
             onSet(key, newValue);
             setNewKey('');
             setNewValue('');
@@ -200,6 +220,7 @@ function PropertyFields(props: {
           Add
         </button>
       </div>
+      {reserved && <p id={keyHint} className="inspector-hint">Use the {reserved.name} field above.</p>}
     </div>
   );
 }
@@ -207,6 +228,7 @@ function PropertyFields(props: {
 /** The shell every selection shape shares: a title, a body, and the delete button. */
 function Panel(props: {
   title: string;
+  railControls?: React.ReactNode;
   subtitle?: string;
   deleteLabel: string;
   onDelete: () => void;
@@ -214,7 +236,7 @@ function Panel(props: {
 }) {
   return (
     <aside className="inspector">
-      <h2 className="inspector-title">{props.title}</h2>
+      <div className="inspector-heading"><h2 className="inspector-title">{props.title}</h2>{props.railControls}</div>
       {props.subtitle && <p className="inspector-type">{props.subtitle}</p>}
       {props.children}
       <button className="btn btn-danger" onClick={props.onDelete}>
@@ -229,6 +251,16 @@ export function Inspector(props: InspectorProps) {
   const nodeIds = nodes.map((n) => n.id);
   const edgeIds = edges.map((e) => e.id);
   const total = nodes.length + edges.length;
+  const nameInput = useRef<HTMLInputElement>(null);
+  const { active, bind } = useTextHistory(props.onBeginNameEdit);
+  const namingNewNode = total === 1 && props.placedNameId !== undefined && nodes[0]?.id === props.placedNameId;
+  useLayoutEffect(() => {
+    if (!namingNewNode || !nameInput.current) return;
+    nameInput.current.focus();
+    nameInput.current.select();
+    active.current = nameInput.current;
+    props.onPlacedNameFocus?.();
+  }, [namingNewNode, props.onPlacedNameFocus, active]);
 
   if (total === 0 && props.onChangeNotes) {
     const notes = props.notes ?? [];
@@ -243,8 +275,8 @@ export function Inspector(props: InspectorProps) {
         }}>
         <div className="model-note-heading">
           <h2 className="inspector-title">Model notes</h2>
-          {props.onCloseNotes && <button className="inspector-prop-del model-notes-close" title="Close model notes"
-            aria-label="Close model notes" onClick={props.onCloseNotes}>&#215;</button>}
+          {props.railControls ?? (props.onCloseNotes && <button className="inspector-prop-del model-notes-close" title="Close model notes"
+            aria-label="Close model notes" onClick={props.onCloseNotes}>&#215;</button>)}
         </div>
         <button className="btn" onClick={() => {
           const ids = new Set(notes.map(note => note.id));
@@ -269,14 +301,12 @@ export function Inspector(props: InspectorProps) {
             <label className="inspector-field">
               <span>Note</span>
               <textarea rows={5} aria-label={`Note ${note.id} text`} value={note.message ?? ''}
-                onFocus={props.onBeginNameEdit}
-                onChange={event => changeNotes(notes.map((entry, position) => position === index ? { ...entry, message: event.target.value } : entry))} />
+                {...bind(message => changeNotes(notes.map((entry, position) => position === index ? { ...entry, message } : entry)))} />
             </label>
             <label className="inspector-field">
               <span>Author</span>
               <input aria-label={`Note ${note.id} author`} value={note.addedBy ?? ''}
-                onFocus={props.onBeginNameEdit}
-                onChange={event => changeNotes(notes.map((entry, position) => position === index ? { ...entry, addedBy: event.target.value || undefined } : entry))} />
+                {...bind(value => changeNotes(notes.map((entry, position) => position === index ? { ...entry, addedBy: value || undefined } : entry)))} />
             </label>
           </section>
         ))}
@@ -287,7 +317,7 @@ export function Inspector(props: InspectorProps) {
   if (total === 0) {
     return (
       <aside className="inspector">
-        <h2 className="inspector-title">Inspector</h2>
+        <div className="inspector-heading"><h2 className="inspector-title">Inspector</h2>{props.railControls}</div>
         <p className="inspector-empty">Select an element or data flow to edit its name and properties.</p>
       </aside>
     );
@@ -299,6 +329,7 @@ export function Inspector(props: InspectorProps) {
     return (
       <Panel
         title={`${total} items selected`}
+        railControls={props.railControls}
         subtitle={`${nodes.length} ${nodes.length === 1 ? 'element' : 'elements'} · ${edges.length} ${
           edges.length === 1 ? 'data flow' : 'data flows'
         }`}
@@ -319,6 +350,7 @@ export function Inspector(props: InspectorProps) {
     return (
       <Panel
         title={single ? 'Data flow' : `${edges.length} data flows`}
+        railControls={props.railControls}
         deleteLabel={single ? 'Delete flow' : `Delete ${edges.length} flows`}
         onDelete={props.onDelete}
       >
@@ -327,11 +359,16 @@ export function Inspector(props: InspectorProps) {
             <span>Label</span>
             <input
               value={label}
-              onFocus={props.onBeginNameEdit}
-              onChange={(event) => props.onRenameEdge(single.id, event.target.value)}
+              {...bind(value => props.onRenameEdge(single.id, value))}
             />
           </label>
         )}
+        {single && props.onResetLabelAnchor && <div className="inspector-field">
+          <span>Label attachment</span>
+          <div className="edge-anchor-setting"><span>{single.data?.labelAnchor == null ? 'Automatic' : `${Math.round(single.data.labelAnchor * 100)}% from source`}</span>
+            <button type="button" className="threat-action" disabled={single.data?.labelAnchor == null}
+              onClick={() => props.onResetLabelAnchor?.(single.id)}>Reset to automatic</button></div>
+        </div>}
         <PropertyFields
           key={edgeIds.join(',')}
           appliesTo="flow"
@@ -359,6 +396,7 @@ export function Inspector(props: InspectorProps) {
     return (
       <Panel
         title={`${nodes.length} elements selected`}
+        railControls={props.railControls}
         subtitle={kinds.map((kind) => KIND_LABEL[kind] ?? kind).join(' · ')}
         deleteLabel={`Delete ${nodes.length} elements`}
         onDelete={props.onDelete}
@@ -379,6 +417,7 @@ export function Inspector(props: InspectorProps) {
 
   return (
     <Panel
+      railControls={props.railControls}
       title={
         single
           ? stencil?.label ?? KIND_LABEL[baseKind] ?? 'Element'
@@ -392,9 +431,9 @@ export function Inspector(props: InspectorProps) {
         <label className="inspector-field">
           <span>Name</span>
           <input
+            ref={nameInput}
             value={single.data.label}
-            onFocus={props.onBeginNameEdit}
-            onChange={(event) => props.onRenameNode(single.id, event.target.value)}
+            {...bind(value => props.onRenameNode(single.id, value))}
           />
         </label>
       )}

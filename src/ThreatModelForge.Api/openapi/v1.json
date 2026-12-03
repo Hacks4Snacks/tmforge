@@ -2353,6 +2353,17 @@
               }
             ]
           },
+          "labelAnchor": {
+            "maximum": 1,
+            "minimum": 0,
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "null",
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
           "sourceHandle": {
             "type": [
               "null",

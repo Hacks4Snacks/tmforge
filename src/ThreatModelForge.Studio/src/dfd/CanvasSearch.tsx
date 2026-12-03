@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 /** One searchable item: a placed node or a flow, with the page it lives on. */
 export interface SearchItem {
@@ -28,16 +28,28 @@ const MAX_RESULTS = 12;
  */
 export function CanvasSearch({ items, onJump }: { items: SearchItem[]; onJump: (item: SearchItem) => void }) {
   const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const listId = useId();
   const q = query.trim().toLowerCase();
 
   const matches = useMemo(() => {
     if (!q) {
       return [];
     }
-    return items
-      .filter((item) => item.name.toLowerCase().includes(q) || (KIND_LABEL[item.kind] ?? item.kind).toLowerCase().includes(q))
-      .slice(0, MAX_RESULTS);
+    const terms = q.split(/\s+/);
+    return items.filter(item => {
+      const description = `${item.name} ${KIND_LABEL[item.kind] ?? item.kind} ${item.pageName}`.toLowerCase();
+      return terms.every(term => description.includes(term));
+    });
   }, [items, q]);
+
+  const selected = Math.min(active, Math.max(0, matches.length - 1));
+  const start = Math.floor(selected / MAX_RESULTS) * MAX_RESULTS;
+  const visible = matches.slice(start, start + MAX_RESULTS);
+  const selectedId = matches.length ? `${listId}-${selected}` : undefined;
+  useEffect(() => {
+    if (selectedId) document.getElementById(selectedId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedId]);
 
   const jump = (item: SearchItem) => {
     onJump(item);
@@ -45,40 +57,53 @@ export function CanvasSearch({ items, onJump }: { items: SearchItem[]; onJump: (
   };
 
   return (
-    <div className="canvas-search">
+    <div className="canvas-search" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setQuery(''); }}>
       <input
         className="canvas-search-input"
         type="search"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={Boolean(q)}
+        aria-controls={q ? listId : undefined}
+        aria-activedescendant={selectedId}
         placeholder="Find element"
         aria-label="Find an element or flow on the canvas"
         value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        onChange={(event) => { setActive(0); setQuery(event.target.value); }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && matches[0]) {
+          if (event.key === 'Enter' && matches[selected]) {
             event.preventDefault();
-            jump(matches[0]);
+            jump(matches[selected]);
+          } else if (matches.length && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(event.key)) {
+            event.preventDefault();
+            const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : event.key === 'PageDown' ? MAX_RESULTS : -MAX_RESULTS;
+            setActive(event.key === 'Home' ? 0 : event.key === 'End' ? matches.length - 1 : Math.max(0, Math.min(matches.length - 1, selected + step)));
           } else if (event.key === 'Escape') {
+            event.preventDefault();
             setQuery('');
           }
         }}
       />
       {q ? (
-        <ul className="canvas-search-results" role="listbox">
+        <div className="canvas-search-results"><ul id={listId} role="listbox" aria-label="Matching objects">
           {matches.length === 0 ? (
             <li className="canvas-search-empty">No matches</li>
           ) : (
-            matches.map((item) => (
-              <li key={`${item.pageId}:${item.id}`}>
-                <button type="button" className="canvas-search-item" onClick={() => jump(item)}>
+            visible.map((item, index) => (
+              <li key={`${item.pageId}:${item.id}`} role="option" id={`${listId}-${start + index}`} aria-selected={start + index === selected}
+                className="canvas-search-item" onMouseDown={event => event.preventDefault()} onClick={() => jump(item)}>
                   <span className="canvas-search-name">{item.name}</span>
                   <span className="canvas-search-meta">
                     {KIND_LABEL[item.kind] ?? item.kind} · {item.pageName}
                   </span>
-                </button>
               </li>
             ))
           )}
-        </ul>
+        </ul>{matches.length > MAX_RESULTS && <div className="search-paging">
+          <button type="button" className="btn btn-icon" aria-label="Previous matches" title="Previous matches" disabled={!start} onMouseDown={event => event.preventDefault()} onClick={() => setActive(start - MAX_RESULTS)}>‹</button>
+          <span aria-live="polite">{start + 1}-{start + visible.length} of {matches.length}</span>
+          <button type="button" className="btn btn-icon" aria-label="Next matches" title="Next matches" disabled={start + visible.length === matches.length} onMouseDown={event => event.preventDefault()} onClick={() => setActive(start + MAX_RESULTS)}>›</button>
+        </div>}</div>
       ) : null}
     </div>
   );

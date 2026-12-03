@@ -25,9 +25,9 @@ describe('OfflineEngineClient — the honest fallback contract', () => {
     const stencils = await offlineEngine.getStencils();
     const packs = await offlineEngine.getStencilPacks();
 
-    expect(stencils.length).toBeGreaterThan(0);
-    expect(stencils.every((s) => typeof s.id === 'string' && s.id.length > 0)).toBe(true);
-    expect(packs.length).toBeGreaterThan(0);
+    expect(stencils.map(stencil => stencil.id)).toEqual(['process', 'datastore', 'external', 'boundary', 'human-actor']);
+    expect(stencils.every(stencil => stencil.pack === 'generic')).toBe(true);
+    expect(packs).toEqual([{ id: 'generic', name: 'Generic', count: 5 }]);
   });
 
   it('has no rule catalog or property schema without the engine', async () => {
@@ -134,9 +134,9 @@ describe('engine model normalization', () => {
     ]);
   });
 
-  it('restores native canvas labels and ports', () => {
-    const model = toModel({ flows: [{ id: 'flow', source: 'a', target: 'b', labelOffset: { x: 32, y: -20 }, sourceHandle: 'r', targetHandle: 'l' }] });
-    expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, sourceHandle: 'r', targetHandle: 'l' });
+  it.each([0, 0.72, 1])('restores native canvas labels, ports and attachment %s', labelAnchor => {
+    const model = toModel({ flows: [{ id: 'flow', source: 'a', target: 'b', labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' }] });
+    expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' });
   });
 
   it('preserves imported metadata and threat provenance', () => {

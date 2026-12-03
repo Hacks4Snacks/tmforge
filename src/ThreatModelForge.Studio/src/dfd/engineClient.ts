@@ -629,6 +629,7 @@ export function toModel(dto: components['schemas']['TmForgeModelDto']): TmForgeM
     name: f.name ?? '',
     properties: f.properties ?? {},
     ...(f.labelOffset ? { labelOffset: { x: Number(f.labelOffset.x ?? 0), y: Number(f.labelOffset.y ?? 0) } } : {}),
+    ...(typeof f.labelAnchor === 'number' && f.labelAnchor >= 0 && f.labelAnchor <= 1 ? { labelAnchor: f.labelAnchor } : {}),
     ...(f.sourceHandle ? { sourceHandle: f.sourceHandle } : {}),
     ...(f.targetHandle ? { targetHandle: f.targetHandle } : {}),
   }));
@@ -1199,8 +1200,10 @@ export type EngineInvoker = (method: keyof WasmEngineExports, ...args: string[])
  */
 export class WasmEngineClient implements IEngineClient {
   private readonly invoke: EngineInvoker;
+  public readonly runsOnMainThread: boolean;
 
   public constructor(wasm: WasmEngineExports | EngineInvoker, public readonly label = 'engine (wasm)') {
+    this.runsOnMainThread = typeof wasm !== 'function';
     this.invoke = typeof wasm === 'function' ? wasm : async (method, ...args) =>
       (wasm[method] as (...values: string[]) => string)(...args);
   }

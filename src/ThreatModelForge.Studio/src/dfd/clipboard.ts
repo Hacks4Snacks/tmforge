@@ -6,6 +6,12 @@ export interface Clipboard {
   edges: DfdEdge[];
 }
 
+export function selectedSubgraph(nodes: DfdNode[], edges: DfdEdge[]): Clipboard {
+  const selected = nodes.filter(node => node.selected);
+  const ids = new Set(selected.map(node => node.id));
+  return { nodes: selected, edges: edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)) };
+}
+
 /**
  * Clones a selection of nodes (and the edges wholly within it) with fresh ids, offset positions, and
  * a selected state, for paste / duplicate. Every node gets a new id; edges are remapped onto the new

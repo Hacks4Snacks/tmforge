@@ -61,6 +61,7 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
       if (!e.data?.autoLabelOffset && offset && (offset.x !== 0 || offset.y !== 0)) {
         flow.labelOffset = { x: Math.round(offset.x), y: Math.round(offset.y) };
       }
+      if (e.data?.labelAnchor !== undefined) flow.labelAnchor = e.data.labelAnchor;
       // Persist the ports Tidy routed the flow through so the routing survives a reload.
       if (typeof e.sourceHandle === 'string') {
         flow.sourceHandle = e.sourceHandle;
@@ -71,6 +72,14 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
       return flow;
     }),
   };
+}
+
+export function analysisModelJson(model: TmForgeModel, documentJson: string): string {
+  const hasLayout = (flow: TmForgeFlow) => flow.labelAnchor != null || flow.labelOffset || flow.sourceHandle || flow.targetHandle;
+  if (!model.flows.some(hasLayout) && !model.diagrams?.some(page => page.flows.some(hasLayout))) return documentJson;
+  const withoutLayout = ({ labelOffset, labelAnchor, sourceHandle, targetHandle, ...semantic }: TmForgeFlow) => semantic;
+  return JSON.stringify({ ...model, flows: model.flows.map(withoutLayout),
+    diagrams: model.diagrams?.map(page => ({ ...page, flows: page.flows.map(withoutLayout) })) });
 }
 
 /** Canonical tmforge-json -> React Flow graph. */
@@ -107,7 +116,7 @@ export function fromModel(model: TmForgeModel): { nodes: DfdNode[]; edges: DfdEd
       label: f.name,
       type: 'flow',
       markerEnd: { type: MarkerType.ArrowClosed },
-      data: { properties: f.properties ?? {}, labelOffset: f.labelOffset },
+      data: { properties: f.properties ?? {}, labelOffset: f.labelOffset, labelAnchor: f.labelAnchor ?? undefined },
     };
     // Only set the ports when the flow carries them (a Tidy-routed model); leaving the keys off an
     // unrouted flow lets React Flow place the line on its default port.
@@ -133,6 +142,13 @@ export interface PageGraph {
   edges: DfdEdge[];
 }
 
+const DEFAULT_PAGE_NAME = 'Page 1';
+
+/** Use the engine's TmForgeJsonFormat.DefaultPageId (N format) to keep finding IDs stable on rename. */
+export function implicitPage(graph: Pick<PageGraph, 'nodes' | 'edges'> = { nodes: [], edges: [] }): PageGraph {
+  return { ...graph, id: '7e3f1d52000040008000000000000001', name: DEFAULT_PAGE_NAME };
+}
+
 /**
  * Canonical model -> editor pages. A multi-page model (`diagrams`) yields one page per diagram,
  * preserving ids and names; a single-page model yields one page named "Page 1".
@@ -149,14 +165,13 @@ export function pagesFromModel(model: TmForgeModel): PageGraph[] {
       return { id: d.id || crypto.randomUUID(), name: d.name || `Page ${i + 1}`, preserveIdentity: true, source: d.source, nodes, edges };
     });
   }
-  const { nodes, edges } = fromModel(model);
-  return [{ id: crypto.randomUUID(), name: 'Page 1', nodes, edges }];
+  return [implicitPage(fromModel(model))];
 }
 
 /**
  * Editor pages -> canonical model. Mirrors the engine's `TmForgeJsonFormat`: the top-level
  * `elements`/`flows` carry the first page for single-page readers, and `diagrams` is emitted only
- * when there is more than one page or an imported page has an explicit identity. Author-owned
+ * when there is more than one page or a lone page has an explicit identity or name. Author-owned
  * metadata, threats and the analysis selection are attached when present.
  */
 export function modelFromPages(
@@ -174,7 +189,8 @@ export function modelFromPages(
     elements: first?.elements ?? [],
     flows: first?.flows ?? [],
   };
-  if (pages.length > 1 || pages[0]?.preserveIdentity) {
+  const firstPage = pages[0];
+  if (firstPage && (pages.length > 1 || firstPage.preserveIdentity || firstPage.name !== DEFAULT_PAGE_NAME)) {
     model.diagrams = perPage.map(({ page, graph }) => ({
       id: page.id,
       name: page.name,

@@ -8,6 +8,11 @@ html[data-theme], :root {
   --muted: var(--vscode-descriptionForeground, #64748b);
   --accent: var(--vscode-focusBorder, #0078d4);
   --accent-strong: var(--vscode-button-background, #0078d4);
+  --action-bg: var(--vscode-button-background, #005a9e);
+  --action-hover: var(--vscode-button-hoverBackground, #004578);
+  --action-ink: var(--vscode-button-foreground, #ffffff);
+  --review-link: var(--vscode-textLink-foreground, var(--ink));
+  --error-ink: var(--vscode-errorForeground, var(--ink));
 }
 
 body { padding: 0; font-family: var(--vscode-font-family, sans-serif); }
