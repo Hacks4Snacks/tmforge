@@ -187,6 +187,11 @@ function toolbarAction(menu: 'Document' | 'Review', name: string) {
   return trigger;
 }
 
+function reportAction(name: RegExp) {
+  fireEvent.click(screen.getByRole('button', { name: /^Report/ }));
+  fireEvent.click(screen.getByRole('menuitem', { name }));
+}
+
 /** Presses undo until it is exhausted, reporting how many steps that took. */
 async function undoToExhaustion(limit = 6): Promise<number> {
   let steps = 0;
@@ -544,11 +549,13 @@ describe('Clear workspace', () => {
 });
 
 describe('Browser document replacement', () => {
-  it.each(['shortcut', 'replacement'])('saves the visible threat draft through the %s', async method => {
+  it.each(['shortcut', 'replacement', 'share', 'model report', 'findings report'])('includes the visible threat draft in the %s output', async method => {
     const { offlineEngine } = await import('./engineClient');
     const decision = { id: 'manual:decision', manual: true, title: 'Review', category: 'Tampering', state: 'Accepted' as const, justification: 'Before', elementIds: ['a'] };
+    const report = vi.fn<IEngineClient['report']>(async () => new Blob());
+    const analysisReport = vi.fn<IEngineClient['analysisReport']>(async () => new Blob());
     engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, {
-      label: 'draft engine', preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
+      label: 'draft engine', report, analysisReport, preflight: async () => ({ success: true, format: 'tmforge-json', diagnostics: [] }),
       runAnalysis: async () => ({ findings: [], threats: [{ ...decision, severity: 'warning', references: [], ruleId: '', interaction: 'Alpha' }], rulePacks: [], diagnostics: [] }),
     });
     const write = vi.fn(async (_blob: Blob) => undefined);
@@ -565,6 +572,26 @@ describe('Browser document replacement', () => {
     expect(screen.getByPlaceholderText('Why is this risk accepted?')).not.toBeVisible();
     fireEvent.click(toggle);
     expect(screen.getByPlaceholderText('Why is this risk accepted?')).toHaveValue('Reviewed rationale');
+    if (method === 'share') {
+      toolbarAction('Document', 'Share model');
+      const link = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Share link' });
+      const json = await readShareFragment(new URL(link.value).hash);
+      expect(JSON.parse(json!).threats[0].justification).toBe('Reviewed rationale');
+      expect(write).not.toHaveBeenCalled();
+      return;
+    }
+    if (method === 'model report' || method === 'findings report') {
+      const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      try {
+        reportAction(method === 'model report' ? /^Threat model report/ : /^Findings \(JSON\)/);
+        await waitFor(() => expect(download).toHaveBeenCalledOnce());
+        const [model, format] = method === 'model report' ? report.mock.calls[0] : analysisReport.mock.calls[0];
+        expect(model.threats?.[0].justification).toBe('Reviewed rationale');
+        expect(format).toBe(method === 'model report' ? 'html' : 'json');
+        expect(write).not.toHaveBeenCalled();
+      } finally { download.mockRestore(); }
+      return;
+    }
     if (method === 'shortcut') fireEvent.keyDown(screen.getByPlaceholderText('Why is this risk accepted?'), { key: 's', ctrlKey: true });
     else {
       const pick = () => fireEvent.change(document.querySelector('.app input[hidden][type=file]')!, { target: { files: [new File([JSON.stringify(chain())], 'next.json')] } });
@@ -1010,6 +1037,35 @@ describe('Analysis result freshness', () => {
     expect(run).toHaveBeenCalledOnce();
   });
 
+  it('reveals finding subjects across pages and keeps the filtered register in place', async () => {
+    const run = await setup();
+    const ids = [['ledger'], ['ledger', 'b', 'ab'], [], ['removed']];
+    run.mockResolvedValue({ ...result(), findings: ids.map((elementIds, index) => ({ id: `result:${index}`, ruleId: 'CHECK',
+      severity: 'warning', message: `Review ${index}`, elementIds })) });
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    const register = within(await screen.findByRole('region', { name: 'Analysis Results' }));
+    const severity = register.getByLabelText('Filter by severity');
+    fireEvent.change(severity, { target: { value: 'warning' } });
+    const choose = (index: number) => fireEvent.click(register.getByRole('button', { name: new RegExp(`Review ${index}`) }));
+    choose(0);
+    await waitFor(() => expect(nodeEl('ledger')).toHaveClass('selected', 'flagged'));
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Ledger');
+    expect(register.getByRole('button', { name: /Review 1/ })).toHaveAccessibleName(/Main/);
+    choose(1);
+    await waitFor(() => expect(flow!.getEdge('ab')?.selected).toBe(true));
+    expect(nodeEl('a')).toHaveClass('flagged');
+    expect(nodeEl('b')).toHaveClass('flagged');
+    expect(nodeEl('c')).not.toHaveClass('flagged');
+    for (const index of [2, 3]) {
+      choose(index);
+      expect(screen.getByRole('tab', { name: /Main/ })).toHaveAttribute('aria-selected', 'true');
+      expect(nodeEl('a')).not.toHaveClass('flagged');
+      expect(severity).toHaveValue('warning');
+    }
+    expect(undoButton()).toBeDisabled();
+    expect(screen.queryByText('Results out of date')).toBeNull();
+  });
+
   it('keeps the chosen disclosure on a failed or superseded reveal and during a background rule refresh', async () => {
     const run = await setup();
     const analyze = screen.getByRole('button', { name: 'Analyze' });
@@ -1064,17 +1120,24 @@ describe('Analysis result freshness', () => {
     expect(screen.getByText('No findings to display.')).toBeInTheDocument();
   });
 
-  it('does not save over an incomplete manual threat draft', async () => {
+  it.each(['Save', 'Share', 'Report'])('blocks %s and focuses the incomplete manual threat draft', async command => {
     const run = await setup();
     run.mockResolvedValue(result());
     const picker = vi.fn();
+    const report = vi.spyOn(engineState.current!, 'report');
     Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: picker });
     try {
       fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
       fireEvent.click(await screen.findByRole('button', { name: '+ Add threat' }));
       fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Incomplete review' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+      if (command === 'Save') fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      else if (command === 'Share') toolbarAction('Document', 'Share model');
+      else reportAction(/^Threat model report/);
       await screen.findByText('Enter a threat title or cancel the threat edit.');
+      await waitFor(() => expect(screen.getByLabelText('Title')).toHaveFocus());
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(report).not.toHaveBeenCalled();
       expect(picker).not.toHaveBeenCalled();
       expect(screen.getByLabelText('Description')).toHaveValue('Incomplete review');
       expect(document.querySelector('.save-status')).toHaveClass('dirty');

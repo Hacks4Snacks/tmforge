@@ -9,6 +9,7 @@ import {
   MiniMap,
   Panel,
   addEdge,
+  getNodesBounds as boundsOfNodes,
   getViewportForBounds,
   reconnectEdge,
   applyEdgeChanges as applyEdgeChangesToGraph,
@@ -22,6 +23,7 @@ import {
   type EdgeTypes,
   type DefaultEdgeOptions,
   type EdgeChange,
+  type Rect,
   type XYPosition,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -404,6 +406,23 @@ export function highlightForFocus(id: string, endpoints?: { source: string; targ
   return endpoints ? new Set([id, endpoints.source, endpoints.target]) : new Set([id]);
 }
 
+type ScreenBox = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
+
+export function visibleSubjectViewport(bounds: Rect, pane: ScreenBox, overlays: ScreenBox[], padding = 0.15) {
+  let spaces = [{ left: pane.left, right: pane.right, top: pane.top, bottom: pane.bottom }];
+  for (const overlay of overlays) {
+    spaces = spaces.flatMap(space => {
+      if (overlay.left >= space.right || overlay.right <= space.left || overlay.top >= space.bottom || overlay.bottom <= space.top) return [space];
+      return [{ ...space, right: overlay.left }, { ...space, left: overlay.right },
+        { ...space, bottom: overlay.top }, { ...space, top: overlay.bottom }].filter(box => box.right > box.left && box.bottom > box.top);
+    });
+  }
+  const scale = (box: ScreenBox) => Math.min((box.right - box.left) / bounds.width, (box.bottom - box.top) / bounds.height);
+  const space = spaces.reduce<ScreenBox | undefined>((best, box) => !best || scale(box) > scale(best) ? box : best, undefined) ?? pane;
+  const viewport = getViewportForBounds(bounds, space.right - space.left, space.bottom - space.top, 0.2, 1.4, padding);
+  return { ...viewport, x: viewport.x + space.left - pane.left, y: viewport.y + space.top - pane.top };
+}
+
 /**
  * Applies React Flow edge changes without letting controlled-prop synchronization discard Tidy's
  * geometry. React Flow can emit `replace` copies after an unrelated canvas edit; those copies do
@@ -668,8 +687,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== analysisJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
   const [savedJson, setSavedJson] = useState(initialWorkspace.savedJson ?? currentJson);
   const dirty = hasThreatDraft || (host?.dirty ?? (currentJson !== savedJson));
-  const liveDraft = useRef({ json: currentJson, dirty });
-  liveDraft.current = { json: currentJson, dirty };
+  const draftState = { model: currentModel, json: currentJson, dirty };
+  const liveDraft = useRef(draftState);
+  liveDraft.current = draftState;
   const historyState = { pages: allPages, activePageId, threatTriage, threats, findings, analysisBasis, flagged: flaggedIdsRef.current, notes, metadata, disabledRulePacks, disabledRuleIds, expectedPacks, nativeSource,
     key: documentKey.current, fileName, format: fileFormatRef.current, handle: fileHandleRef.current, savedJson, clearRecovery };
   const history = useUndoRedo(nodes, edges, setNodes, setEdges, {
@@ -1263,15 +1283,17 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const applyThreatDraft = useCallback(() => {
     const apply = threatDraft.current;
     if (!apply) return true;
-    let issue: string | undefined;
-    flushSync(() => { issue = apply(); });
+    const issue = flushSync(apply);
     if (issue) {
+      setCompactPanel('canvas');
       setAnalysisPanel('results');
-      toast(issue, 'error');
+      toast(issue.message, 'error');
+      requestAnimationFrame(() => issue.target?.focus());
     }
     return !issue;
   }, []);
   const saveDocument = useCallback(() => { if (applyThreatDraft()) void latestSave.current(); }, [applyThreatDraft]);
+  const outputSnapshot = useCallback(() => applyThreatDraft() ? liveDraft.current : null, [applyThreatDraft]);
 
   // ---- clipboard: copy / paste / duplicate the selected nodes and the flows between them ----
   const clipboardRef = useRef<Clipboard | null>(null);
@@ -1815,26 +1837,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setThreats((prev) => prev.filter((t) => t.id !== threat.id));
   }, [takeSnapshot]);
 
-  // Narrows the canvas highlights to one threat / finding, then navigates to its first referenced page.
-  const jumpToElements = useCallback(
-    (elementIds: string[]) => {
-      const focused = new Set(elementIds);
-      flaggedIdsRef.current = focused;
-      const pageId = elementIds
-        .map((id) => elementPageIndex.get(id))
-        .find((id): id is string => Boolean(id));
-      if (pageId && pageId !== activePageId) {
-        switchPage(pageId);
-        return;
-      }
-
-      const applied = applyFlags(nodes, edges, focused);
-      setNodes(applied.nodes);
-      setEdges(applied.edges);
-    },
-    [elementPageIndex, activePageId, switchPage, nodes, edges, setNodes, setEdges],
-  );
-
   // The name of the page a threat's elements live on, when that is not the page in view (for a badge).
   const offPageLabel = useCallback(
     (elementIds: string[]): string | undefined => {
@@ -1918,42 +1920,64 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [scopeOptions, takeSnapshot],
   );
 
-  // Selects one element or flow, highlights it on the canvas the way a picked finding is highlighted,
-  // and frames it in view, switching to its page first when it is off-page.
+  const subjectFrame = useRef<{ pageId: string; bounds: Rect; padding: number } | null>(null);
+  useLayoutEffect(() => {
+    const frame = subjectFrame.current;
+    subjectFrame.current = null;
+    const canvas = canvasPane.current;
+    if (!frame || frame.pageId !== activePageId || !canvas) return;
+    const pane = canvas.getBoundingClientRect();
+    if (!pane.width || !pane.height) return;
+    const overlays = [...canvas.querySelectorAll('.outline-panel, .val-panel, .react-flow__controls, .react-flow__minimap')]
+      .map(element => element.getBoundingClientRect()).filter(rect => rect.width && rect.height);
+    void setViewport(visibleSubjectViewport(frame.bounds, pane, overlays, frame.padding), { duration: 400 });
+  }, [selection, activePageId, setViewport]);
+
   const focusOnCanvas = useCallback(
-    (id: string, kind: string, pageId: string) => {
-      const focus = () => {
-        const isFlow = kind === 'flow';
-        const edge = isFlow ? allPages.find((p) => p.id === pageId)?.edges.find((e) => e.id === id) : undefined;
-        const highlight = highlightForFocus(id, edge ? { source: edge.source, target: edge.target } : undefined);
-        flaggedIdsRef.current = highlight;
-        setNodes((nds) =>
-          nds.map((n) => ({ ...n, selected: !isFlow && n.id === id, className: highlight.has(n.id) ? 'flagged' : undefined })),
-        );
-        setEdges((eds) =>
-          eds.map((e) => ({ ...e, selected: isFlow && e.id === id, className: highlight.has(e.id) ? 'flagged' : undefined })),
-        );
-        setSelection(isFlow ? { nodes: [], edges: [id] } : { nodes: [id], edges: [] });
-        const framed = isFlow
-          ? [edge?.source, edge?.target].filter((end): end is string => Boolean(end)).map((end) => ({ id: end }))
-          : [{ id }];
-        if (framed.length > 0) {
-          fitView({ nodes: framed, padding: isFlow ? 0.5 : 0.6, duration: 400, maxZoom: 1.4 });
-        }
-      };
-      if (pageId !== activePageId) {
-        switchPage(pageId);
-        window.setTimeout(focus, 80);
-      } else {
-        focus();
+    (id: string, pageId: string, relatedIds: readonly string[] = []) => {
+      const page = allPages.find(candidate => candidate.id === pageId);
+      if (!page) return;
+      const edge = page.edges.find(candidate => candidate.id === id);
+      const highlight = highlightForFocus(id, edge);
+      for (const related of relatedIds) highlight.add(related);
+      for (const related of page.edges) {
+        if (highlight.has(related.id)) { highlight.add(related.source); highlight.add(related.target); }
+      }
+      flaggedIdsRef.current = highlight;
+      if (pageId !== activePageId) switchPage(pageId, false);
+      setNodes(current => current.map(node => ({ ...node, selected: !edge && node.id === id, className: highlight.has(node.id) ? 'flagged' : undefined })));
+      setEdges(current => current.map(item => ({ ...item, selected: item.id === edge?.id, className: highlight.has(item.id) ? 'flagged' : undefined })));
+      setSelection(edge ? { nodes: [], edges: [id] } : { nodes: [id], edges: [] });
+      const framed = page.nodes.filter(node => edge ? node.id === edge.source || node.id === edge.target : highlight.has(node.id));
+      if (framed.length) {
+        if (relatedIds.length) setCompactPanel('canvas');
+        const bounds = boundsOfNodes(framed.map(node => {
+          const { w: width, h: height } = rectOf(node);
+          return { ...node, width, height };
+        }));
+        subjectFrame.current = { pageId, bounds, padding: relatedIds.length ? 0.15 : edge ? 0.5 : 0.6 };
       }
     },
-    [allPages, activePageId, switchPage, setNodes, setEdges, fitView],
+    [allPages, activePageId, switchPage, setNodes, setEdges],
   );
+
+  const jumpToElements = useCallback((ids: string[]) => {
+    const subjects = ids.flatMap(id => scopeOptions.find(option => option.id === id) ?? []);
+    const subject = subjects.find(option => option.kind === 'flow') ?? subjects[0];
+    if (subject) { focusOnCanvas(subject.id, subject.pageId, ids); return; }
+    const highlight = new Set<string>();
+    flaggedIdsRef.current = highlight;
+    const page = allPages.find(candidate => ids.includes(candidate.id));
+    if (page && page.id !== activePageId) switchPage(page.id);
+    else {
+      setNodes(current => applyFlags(current, [], highlight).nodes);
+      setEdges(current => applyFlags([], current, highlight).edges);
+    }
+  }, [scopeOptions, focusOnCanvas, allPages, activePageId, switchPage, setNodes, setEdges]);
 
   // Jump to a searched element: switch to its page if needed, select it, and frame it in view.
   const jumpToSearchItem = useCallback(
-    (item: SearchItem) => focusOnCanvas(item.id, item.kind, item.pageId),
+    (item: SearchItem) => focusOnCanvas(item.id, item.pageId),
     [focusOnCanvas],
   );
 
@@ -1982,7 +2006,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       }
       const current = outlineFlows.findIndex((flow) => flow.id === selection.edges[0]);
       const next = current < 0 ? (delta > 0 ? 0 : outlineFlows.length - 1) : (current + delta + outlineFlows.length) % outlineFlows.length;
-      focusOnCanvas(outlineFlows[next].id, 'flow', activePageId);
+      focusOnCanvas(outlineFlows[next].id, activePageId);
     },
     [outlineFlows, selection.edges, focusOnCanvas, activePageId],
   );
@@ -2014,16 +2038,18 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         if (!spec) {
           return;
         }
+        const snapshot = outputSnapshot();
+        if (!snapshot) return;
         const blob = spec.analysis
-          ? await engine.analysisReport(currentModel, spec.format as AnalysisReportFormat)
-          : await engine.report(currentModel, spec.format as 'html' | 'svg');
+          ? await engine.analysisReport(snapshot.model, spec.format as AnalysisReportFormat)
+          : await engine.report(snapshot.model, spec.format as 'html' | 'svg');
         if (host) await host.download(blob, spec.fileName);
         else downloadBlob(blob, spec.fileName);
       } catch (err) {
         toast(err instanceof Error ? err.message : String(err), 'error');
       }
     },
-    [engine, currentModel, host],
+    [engine, outputSnapshot, host],
   );
 
   const loadModel = useCallback(
@@ -2410,7 +2436,10 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         onExport={exportAs}
         onImport={openFile}
         onSave={saveDocument}
-        onShare={host ? undefined : () => beginShare({ mode: 'create', json: currentJson, pageUrl: window.location.href })}
+        onShare={host ? undefined : () => {
+          const snapshot = outputSnapshot();
+          if (snapshot) beginShare({ mode: 'create', json: snapshot.json, pageUrl: window.location.href });
+        }}
         onNotes={() => openRail(true)}
         onMerge={() => {
           mergeOpener.current = document.activeElement as HTMLElement | null;
@@ -2529,8 +2558,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                     onCrossingOnlyChange={setOutlineCrossingOnly}
                     selectedFlowId={selection.edges[0] ?? null}
                     selectedObjectId={selection.nodes[0] ?? null}
-                    onSelectFlow={(id) => focusOnCanvas(id, 'flow', activePageId)}
-                    onSelectObject={(id) => focusOnCanvas(id, 'object', activePageId)}
+                    onSelectFlow={(id) => focusOnCanvas(id, activePageId)}
+                    onSelectObject={(id) => focusOnCanvas(id, activePageId)}
                     onStep={stepFlow}
                   />
                 )}

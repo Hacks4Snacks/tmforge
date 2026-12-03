@@ -13,6 +13,7 @@ import {
   applyCanvasEdgeChanges,
   applyFlags,
   highlightForFocus,
+  visibleSubjectViewport,
   deleteFromGraph,
   threatIdsForDeletedObjects,
   sameIds,
@@ -366,6 +367,23 @@ describe('Editor — highlightForFocus', () => {
 
   it('collapses a self-flow to the two ids involved', () => {
     expect(highlightForFocus('e1', { source: 'n1', target: 'n1' })).toEqual(new Set(['e1', 'n1']));
+  });
+});
+
+describe('visibleSubjectViewport', () => {
+  it.each([
+    { layout: 'desktop', pane: new DOMRect(232, 56, 944, 807), overlays: [new DOMRect(821, 71, 340, 488), new DOMRect(960, 695, 200, 150)] },
+    { layout: 'phone', pane: new DOMRect(0, 147, 320, 556), overlays: [new DOMRect(8, 155, 304, 307), new DOMRect(105, 546, 200, 140), new DOMRect(12, 550, 28, 138)] },
+  ])('keeps the subject inside the $layout canvas and outside its overlays', ({ pane, overlays }) => {
+    const bounds = { x: 1800, y: 680, width: 520, height: 90 };
+    const { x, y, zoom } = visibleSubjectViewport(bounds, pane, overlays);
+    const subject = new DOMRect(pane.left + x + bounds.x * zoom, pane.top + y + bounds.y * zoom, bounds.width * zoom, bounds.height * zoom);
+    expect(subject.left).toBeGreaterThanOrEqual(pane.left);
+    expect(subject.right).toBeLessThanOrEqual(pane.right);
+    expect(subject.top).toBeGreaterThanOrEqual(pane.top);
+    expect(subject.bottom).toBeLessThanOrEqual(pane.bottom);
+    for (const overlay of overlays) expect(subject.bottom <= overlay.top || subject.top >= overlay.bottom
+      || subject.right <= overlay.left || subject.left >= overlay.right).toBe(true);
   });
 });
 

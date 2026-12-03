@@ -159,7 +159,7 @@ function RegisterEntry({ entry, statement, subject, page, threat, current, onCho
   </div>;
 }
 
-export type ThreatDraftAction = () => string | undefined;
+export type ThreatDraftAction = () => { message: string; target: HTMLElement | null } | undefined;
 type RegisterDraft = (apply: ThreatDraftAction | null) => void;
 
 function usePendingDraft(changed: boolean, apply: ThreatDraftAction, register: RegisterDraft) {
@@ -173,6 +173,8 @@ function usePendingDraft(changed: boolean, apply: ThreatDraftAction, register: R
 }
 
 function ThreatEditor({ threat, available, onSave, onCancel, register }: { threat: Threat; available: boolean; onSave: (edit: ThreatEdit) => void; onCancel: () => void; register: RegisterDraft }) {
+  const titleInput = useRef<HTMLInputElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<ThreatLifecycleState>(threat.state);
   const [title, setTitle] = useState(threat.title ?? '');
   const [priority, setPriority] = useState(threat.priority ?? 'Medium');
@@ -208,7 +210,7 @@ function ThreatEditor({ threat, available, onSave, onCancel, register }: { threa
   const issue = !available ? 'This threat is no longer in the register. Cancel this edit before continuing.'
     : threat.manual && !title.trim() ? 'Enter a threat title or cancel the threat edit.' : undefined;
   function save() {
-    if (issue) return issue;
+    if (issue) return { message: issue, target: available ? titleInput.current : cancelButton.current };
     onSave(changes());
     return undefined;
   }
@@ -218,7 +220,7 @@ function ThreatEditor({ threat, available, onSave, onCancel, register }: { threa
     <form className="threat-accept threat-edit" aria-label={`Edit ${threat.title}`} onSubmit={(event) => { event.preventDefault(); if (changed) save(); }}>
       <label className="inspector-field">
         <span>Title</span>
-        <input autoFocus required={threat.manual} value={title} onChange={(event) => setTitle(event.target.value)} />
+        <input ref={titleInput} autoFocus required={threat.manual} value={title} onChange={(event) => setTitle(event.target.value)} />
       </label>
       {threat.manual ? null : (
         <p className="threat-edit-hint">
@@ -293,7 +295,7 @@ function ThreatEditor({ threat, available, onSave, onCancel, register }: { threa
         <button type="submit" className="btn btn-primary" disabled={Boolean(issue) || !changed}>
           Apply changes
         </button>
-        <button type="button" className="btn" onClick={onCancel}>
+        <button ref={cancelButton} type="button" className="btn" onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -303,6 +305,8 @@ function ThreatEditor({ threat, available, onSave, onCancel, register }: { threa
 
 /** The form for authoring a new manual threat. */
 function AddThreatForm({ scopeOptions, onAdd, onCancel, register }: { scopeOptions: ThreatScopeOption[]; onAdd: (draft: NewThreatDraft) => void; onCancel: () => void; register: RegisterDraft }) {
+  const titleInput = useRef<HTMLInputElement>(null);
+  const scopeSelect = useRef<HTMLSelectElement>(null);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<string>('Spoofing');
   const [scopeId, setScopeId] = useState('');
@@ -314,9 +318,9 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel, register }: { scopeOptio
   function add() {
     const trimmed = title.trim();
     if (!trimmed) {
-      return 'Enter a threat title or cancel the threat edit.';
+      return { message: 'Enter a threat title or cancel the threat edit.', target: titleInput.current };
     }
-    if (missingScope) return 'The selected scope no longer exists. Choose another scope or cancel the threat edit.';
+    if (missingScope) return { message: 'The selected scope no longer exists. Choose another scope or cancel the threat edit.', target: scopeSelect.current };
     const draft: NewThreatDraft = { title: trimmed, category, scopeId, priority };
     if (description.trim()) {
       draft.description = description.trim();
@@ -333,7 +337,7 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel, register }: { scopeOptio
     <form className="threat-accept threat-edit" onSubmit={(event) => { event.preventDefault(); add(); }}>
       <label className="inspector-field">
         <span>Title</span>
-        <input value={title} autoFocus placeholder="Threat statement" onChange={(event) => setTitle(event.target.value)} />
+        <input ref={titleInput} required value={title} autoFocus placeholder="Threat statement" onChange={(event) => setTitle(event.target.value)} />
       </label>
       <label className="inspector-field">
         <span>Category</span>
@@ -347,7 +351,7 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel, register }: { scopeOptio
       </label>
       <label className="inspector-field">
         <span>Scope</span>
-        <select value={scopeId} onChange={(event) => setScopeId(event.target.value)}>
+        <select ref={scopeSelect} value={scopeId} onChange={(event) => setScopeId(event.target.value)}>
           <option value="">Model-wide</option>
           {missingScope && <option value={scopeId} disabled>Removed scope: {scopeId}</option>}
           {scopeOptions.map((option) => (
@@ -487,7 +491,7 @@ export function ThreatsPanel({
     const flow = objects.find(item => item.kind === 'flow');
     const fallback = interaction && !ids.includes(interaction) ? interaction : ids.length ? (owners || 'Unresolved scope') : 'Model-wide';
     const subject = flow?.name ?? (objects.map(item => item.name).join(', ') || fallback);
-    return { subject, page: offPageLabel(ids) ?? (owners === subject ? '' : owners) };
+    return { subject, page: offPageLabel(flow ? [flow.id, ...ids] : ids) ?? (owners === subject ? '' : owners) };
   };
   const choose = (key: string, ids: string[]) => { setCurrent(key); onSelect(ids); };
   const resetFilters = () => { setPageFilter(''); setStateFilter(''); setSeverityFilter(''); };

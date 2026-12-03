@@ -291,9 +291,10 @@ Click **Analyze** to check every page. The button reads **Analyzing...** while t
 On completion, a screen reader announces separate counts for threats and other findings. HTTP mode
 sends the model to the configured API; WASM mode processes it locally. Findings come back
 and are **overlaid on the offending nodes and edges**, so you can see exactly what to fix. In a
-multi-page model, tabs that carry findings are badged. Click a threat or finding to narrow the overlay
-to only the objects it impacts and jump to their page. Open the inspector, set the missing property
-(e.g. a flow's protocol), and re-analyze. Clicking blank canvas clears the highlights, not the results.
+multi-page model, tabs that carry findings are badged. Select a threat or finding to jump to its
+subject and inspect its properties. Studio frames the affected objects, or both endpoints of a flow,
+in the visible canvas without closing Results or resetting its filters. Model-wide and unresolved
+findings do not move the viewport. Clicking blank canvas clears the highlights, not the results.
 **Analysis Rules** and **Analysis Results** open one at a time. Select the open button again to
 collapse it. Switching panels preserves rule help, result filters, and unfinished threat edits.
 **Analyze** opens Results on success unless you choose another panel while it runs. Changing rule
@@ -364,9 +365,11 @@ stored on the wire.
 An edited threat marks the Studio workspace unsaved. **Apply changes** updates the model without
 writing the file; **Cancel** drops the form edits. Applying returns focus to the same entry, or to
 a neighboring entry if the edit moved it out of the filter, without selecting a different object on
-the canvas. Collapsing results keeps the filters, review position, and draft. Studio's
-document **Save** (`Cmd/Ctrl+S`) applies a valid draft before writing; replacing a dirty browser
-workspace offers **Save**, **Discard**, and **Cancel**. A new manual threat must have a title.
+the canvas. Collapsing results keeps the filters, review position, and draft. **Save** (`Cmd/Ctrl+S`),
+**Share model**, and every **Report** command apply a valid draft before producing their output.
+If the draft is incomplete, Studio reopens Results and focuses the field to correct; no file or
+link is produced. Only **Save** marks the file saved. Replacing a dirty browser workspace offers
+**Save**, **Discard**, and **Cancel**. A new manual threat must have a title.
 
 > **Editing a rule threat relies on stable element ids.** A rule threat's edit is keyed by the id of the
 > element it targets. Studio nodes and flows keep stable ids, including when a flow is re-pinned to a
@@ -543,7 +546,8 @@ Sharing is a browser Studio feature; it is not offered by the VS Code editor.
 Choose **Document > Share model**, then **Copy link**. The link contains a frozen snapshot of
 the current canonical `tmforge-json` model: every page, element, flow, property, saved geometry,
 metadata, manual threat and triage edit, plus analysis selections and expected rule-pack fingerprints.
-Copying or downloading the snapshot does not mark the workspace saved or consume an undo step.
+Applying a pending threat edit is one undoable change. Copying or downloading the resulting
+snapshot does not mark the workspace saved or add another undo step.
 Custom rule-pack code, generated analysis results, file handles, and undo history are not embedded.
 Recipients must load any required custom packs separately; the expected fingerprints remain visible.
 
