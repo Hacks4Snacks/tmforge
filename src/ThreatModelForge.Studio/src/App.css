@@ -277,6 +277,7 @@
   background: var(--surface-2);
   padding: 14px;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .palette-title {
