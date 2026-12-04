@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.6](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.5...v0.14.6) (2026-12-04)
+
+
+### Bug Fixes
+
+* add docs pages to live demo ([#165](https://github.com/Hacks4Snacks/tmforge/issues/165)) ([b78cebf](https://github.com/Hacks4Snacks/tmforge/commit/b78cebf14c4836f32e6f58a608f9157be61175f6))
+
 ## [0.14.5](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.4...v0.14.5) (2026-12-03)
 
 
