@@ -962,7 +962,7 @@ def validate_document(document: object) -> list[str]:
         "summary",
     }
     missing = sorted(required - set(root))
-    unknown = sorted(set(root) - required - {"pages"})
+    unknown = sorted(set(root) - required - {"pages", "workflowPaths"})
     if missing:
         error(f"missing top-level fields: {missing}")
     if unknown:
@@ -1206,6 +1206,26 @@ def validate_document(document: object) -> list[str]:
     ):
         for item_id, item in index.items():
             check_evidence_ids(f"{name}.{item_id}", item)
+
+    for path_index, path in enumerate(as_object_list(root.get("workflowPaths")) or []):
+        owner = f"workflowPaths[{path_index}]"
+        check_evidence_ids(owner, path)
+        if all(
+            evidence.get(ref, {}).get("type") == "assumption"
+            for ref in as_string_list(path.get("evidenceIds")) or []
+        ):
+            error(f"{owner}: assumptions alone do not establish handoff order")
+        previous = None
+        for step, flow_id in enumerate(as_string_list(path.get("flowIds")) or []):
+            flow = flows.get(flow_id)
+            if flow is None:
+                error(f"{owner}.flowIds[{step}]: unknown flow {flow_id}")
+            elif previous is not None and previous["targetId"] != flow["sourceId"]:
+                error(
+                    f"{owner}.flowIds[{step}]: {previous['id']} ends at {previous['targetId']}, "
+                    f"but {flow_id} starts at {flow['sourceId']}"
+                )
+            previous = flow
 
     for boundary_id, boundary in boundaries.items():
         axis = boundary.get("axis")

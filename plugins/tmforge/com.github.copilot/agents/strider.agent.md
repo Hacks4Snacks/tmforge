@@ -126,10 +126,13 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    and lifecycle target.
 2. **Baseline**: Record the current commit when available and the pre-existing state of files that may be edited.
 3. **Discover**: Follow material data flows and security-control dependencies. Resolve the producer of every store
-   and the trigger of every unit of work as described above. Maintain the bounded scope ledger and evidence ledger
-   defined by the core skill.
+   and the trigger of every unit of work as described above. Walk the primary workflow from trigger to outcome:
+   what leaves each component, who receives it, and what transfer follows? Investigate isolated material components
+   and breaks in the trace; record an unknown or scope exclusion when the evidence stops. Maintain the bounded
+   scope ledger and evidence ledger defined by the core skill.
 4. **Model**: Build the canonical `analysis.json` representation before rendering prose or diagrams. Complete the
    deterministic STRIDE coverage ledger; every required cell must map to a threat or a justified `not-applicable`.
+   Record each evidenced handoff as a directed flow. Reference those stable flow IDs in the core skill's `workflowPaths`.
    Decide each boundary's axis and evidence where every process and store runs before assigning membership; those two
    choices determine which flows cross a boundary and therefore what STRIDE coverage is required at all.
 5. **Score**: Rate current residual risk using only verified controls. Unknown controls do not reduce risk.

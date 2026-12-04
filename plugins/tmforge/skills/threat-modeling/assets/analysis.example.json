@@ -84,6 +84,9 @@
       "evidenceIds": ["E001"]
     }
   ],
+  "workflowPaths": [
+    {"name": "Submit request to handler", "flowIds": ["F1"], "evidenceIds": ["E001"]}
+  ],
   "assets": [
     {
       "id": "AS1",
