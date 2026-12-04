@@ -185,8 +185,29 @@ python3 -m http.server --bind 127.0.0.1 -d dist 8080  # http://localhost:8080/
 
 ### GitHub Pages
 
-Use the [Pages workflow](../.github/workflows/pages.yml) as the example for a project site. It
-stages WASM, sets `VITE_BASE` to the repository path, and publishes `dist/` with a page fallback.
+The [Pages workflow](../.github/workflows/pages.yml) publishes one site: [Studio](https://hacks4snacks.github.io/tmforge/)
+at the project root and the [user guides](README.md) under `docs/`. Existing demo and shared-model URLs do not change.
+Choose **Document > Documentation** in the demo to open the guides without leaving the model.
+Choose **GitHub Actions** as the Pages source. Changes to the guides on `main` republish the site;
+pull requests build and check the guides without deploying them. To publish manually, run the **pages** workflow.
+
+To preview the docs alone, run these commands from the repository root in a Python 3.12 virtual environment:
+
+```bash
+python -m pip install -r build/requirements-docs.txt
+python -m mkdocs serve
+```
+
+Open the local URL printed by MkDocs. Add new guides to `nav` in the [site configuration](../mkdocs.yml);
+other files in `docs/` are not published. Use relative Markdown links between guides. Links to examples,
+schemas, or source files outside `docs/` open on GitHub in the published site.
+
+To run the same docs checks as CI:
+
+```bash
+python -m mkdocs build --strict
+python build/check-pages.py artifacts/pages/docs
+```
 
 ## Kubernetes
 

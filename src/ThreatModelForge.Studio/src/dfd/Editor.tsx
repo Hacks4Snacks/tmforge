@@ -2432,6 +2432,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         engineLabel={engine.label}
         engineOnline={engineOnline}
         demo={import.meta.env.VITE_DEMO === 'true'}
+        docsUrl={host ? undefined : import.meta.env.VITE_DOCS_URL}
         exportFormats={formats.filter((f) => f.canWrite).map((f) => ({ id: f.id, displayName: f.displayName }))}
         onExport={exportAs}
         onImport={openFile}

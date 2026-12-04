@@ -5,6 +5,7 @@ interface ImportMetaEnv {
   readonly VITE_DEMO?: string;
   /** Base public path for the build (Vite `base`); e.g. '/tmforge/' for a project site. */
   readonly VITE_BASE?: string;
+  readonly VITE_DOCS_URL?: string;
 }
 
 interface ImportMeta {
