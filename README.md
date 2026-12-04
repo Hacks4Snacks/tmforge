@@ -12,7 +12,7 @@ Microsoft Threat Modeling Tool (`.tm7`) file or start a new model on Linux, macO
 
 **[Open Studio in your browser](https://hacks4snacks.github.io/tmforge/)**. Choose **Open File**
 to inspect a model, then **Analyze** to review its findings. No install or account is required;
-the demo processes the model in your browser. The [quick start](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/quickstart.md) walks through
+the demo processes the model in your browser. The [quick start](https://hacks4snacks.github.io/tmforge/docs/quickstart/) walks through
 creating a model and its first report.
 
 Already using the CLI? Run this from a checkout to review the [sample webshop](https://github.com/Hacks4Snacks/tmforge/blob/main/examples/README.md):
@@ -29,27 +29,27 @@ verify a control in the running system.
 
 | To... | Read |
 | --- | --- |
-| Draw a diagram, triage threats, or compare revisions | [Studio guide](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/studio-guide.md) |
-| Keep native templates and decisions, or convert to another format | [Formats and fidelity](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/formats.md) |
-| Script edits, diff models in Git, or use MCP | [CLI reference](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/cli-reference.md) |
-| Gate a pull request on findings | [Analysis rules and CI](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/analysis-rules.md#ci-integration) |
+| Draw a diagram, triage threats, or compare revisions | [Studio guide](https://hacks4snacks.github.io/tmforge/docs/studio-guide/) |
+| Keep native templates and decisions, or convert to another format | [Formats and fidelity](https://hacks4snacks.github.io/tmforge/docs/formats/) |
+| Script edits, diff models in Git, or use MCP | [CLI reference](https://hacks4snacks.github.io/tmforge/docs/cli-reference/) |
+| Gate a pull request on findings | [Analysis rules and CI](https://hacks4snacks.github.io/tmforge/docs/analysis-rules/#ci-integration) |
 | Model a system with Copilot | [Strider plugin](https://github.com/Hacks4Snacks/tmforge/blob/main/plugins/tmforge/README.md) |
 
-See the [documentation index](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/README.md) for all guides, including the HTTP API.
+See the [documentation index](https://hacks4snacks.github.io/tmforge/docs/) for all guides, including the HTTP API.
 
 ## Install
 
 For the CLI, download the archive for your OS and architecture from
 [GitHub Releases](https://github.com/Hacks4Snacks/tmforge/releases/latest) and
-[verify its checksum](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/installation.md#verify-the-download) before extracting it.
-The binaries do not require .NET. See [Installation](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/installation.md) for platform requirements.
+[verify its checksum](https://hacks4snacks.github.io/tmforge/docs/installation/#verify-the-download) before extracting it.
+The binaries do not require .NET. See [Installation](https://hacks4snacks.github.io/tmforge/docs/installation/) for platform requirements.
 
 In VS Code, install [Threat Model Forge](https://marketplace.visualstudio.com/items?itemName=hacks4snacks.tmforge)
 and open a `.tm7` or `.tmforge.json` file. See the [extension guide](https://github.com/Hacks4Snacks/tmforge/blob/main/src/ThreatModelForge.Vscode/README.md).
 
 ## Build & test
 
-To work on the project itself, install the [source build prerequisites](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/installation.md#from-source),
+To work on the project itself, install the [source build prerequisites](https://hacks4snacks.github.io/tmforge/docs/installation/#from-source),
 then run these commands from the repository root:
 
 ```bash
@@ -68,7 +68,7 @@ docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/hacks4snacks/tmforge
 ```
 
 Open `http://localhost:8080/`. The API has **no built-in authentication**. Follow the
-[deployment guide](https://github.com/Hacks4Snacks/tmforge/blob/main/docs/deployment.md#security-posture) before making it available to others.
+[deployment guide](https://hacks4snacks.github.io/tmforge/docs/deployment/#security-posture) before making it available to others.
 
 ## Security
 

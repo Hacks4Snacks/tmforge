@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { Toolbar, REPORT_OPTIONS } from './Toolbar';
 import { REPORT_DOWNLOADS } from './Editor';
 
-function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineOnline = true, tidying = false) {
+function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineOnline = true, tidying = false, docsUrl?: string) {
   render(
     <Toolbar
       onImport={vi.fn()}
@@ -29,6 +29,7 @@ function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineO
       engineLabel="test"
       theme="light"
       demo={false}
+      docsUrl={docsUrl}
     />,
   );
 }
@@ -40,10 +41,22 @@ describe('report menu', () => {
     expect(screen.queryByRole('button', { name: 'Fit' })).toBeNull();
     expect(screen.queryByRole('menuitem')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Document' }));
+    expect(screen.queryByRole('menuitem', { name: 'Documentation' })).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Clear workspace' }));
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
     expect(screen.getByRole('menuitem', { name: /Compare/ })).toBeDisabled();
     expect(screen.getByRole('menuitem', { name: 'Merge' })).toHaveFocus();
+  });
+
+  it('opens the configured Pages guides separately and keeps the link keyboard accessible', () => {
+    renderToolbar(vi.fn(), undefined, true, false, '/project/docs/');
+    fireEvent.click(screen.getByRole('button', { name: 'Document' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+    const docs = screen.getByRole('menuitem', { name: 'Documentation' });
+    expect(docs).toHaveFocus();
+    expect(docs).toHaveAttribute('href', '/project/docs/');
+    expect(docs).toHaveAttribute('target', '_blank');
+    expect(docs).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
   it('runs a secondary report command and returns focus to the compact disclosure', () => {

@@ -10,6 +10,7 @@ interface ExportFormat {
 interface MenuOption {
   id: string;
   label: string;
+  href?: string;
   disabled?: boolean;
   /** Secondary line explaining what the artifact actually is. */
   hint?: string;
@@ -48,11 +49,17 @@ function ToolbarMenu({
       }
     };
     document.addEventListener('mousedown', onPointer);
-    ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
     return () => {
       document.removeEventListener('mousedown', onPointer);
     };
   }, [open]);
+
+  const choose = (id: string) => {
+    if (ref.current?.contains(document.activeElement)) trigger.current?.focus();
+    onSelect(id);
+    setOpen(false);
+  };
 
   return (
     <div className="menu" ref={ref}
@@ -63,8 +70,8 @@ function ToolbarMenu({
         } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
           event.preventDefault();
           if (!open) { setOpen(true); return; }
-          const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
-          const index = items.indexOf(document.activeElement as HTMLButtonElement);
+          const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
+          const index = items.indexOf(document.activeElement as HTMLElement);
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
             : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
           items[next]?.focus();
@@ -84,18 +91,17 @@ function ToolbarMenu({
       </button>
       {open && (
         <div className="menu-list" role="menu">
-          {options.map((option) => (
+          {options.map((option) => option.href ? (
+            <a key={option.id} role="menuitem" className="menu-item" href={option.href} target="_blank" rel="noopener noreferrer"
+              title="Open documentation in a new tab" onClick={() => choose(option.id)}>{option.label}</a>
+          ) : (
             <button
               key={option.id}
               type="button"
               role="menuitem"
               disabled={option.disabled}
               className="menu-item"
-              onClick={() => {
-                if (ref.current?.contains(document.activeElement)) trigger.current?.focus();
-                onSelect(option.id);
-                setOpen(false);
-              }}
+              onClick={() => choose(option.id)}
             >
               <span>{option.label}</span>
               {option.hint ? <span className="menu-item-hint">{option.hint}</span> : null}
@@ -137,6 +143,7 @@ interface ToolbarProps {
   engineOnline: boolean;
   /** True in a static demo build (no /v1 engine): the engine pill frames it as in-browser. */
   demo?: boolean;
+  docsUrl?: string;
   exportFormats: ExportFormat[];
   onExport: (formatId: string) => void;
   onImport: () => void;
@@ -225,8 +232,9 @@ export function Toolbar(props: ToolbarProps) {
         <ToolbarMenu label="Document" ariaLabel="Document" title="Document actions" options={[
           ...(props.onNotes ? [{ id: 'notes', label: 'Model notes' }] : []),
           ...(props.onShare ? [{ id: 'share', label: 'Share model' }] : []),
+          ...(props.docsUrl ? [{ id: 'docs', label: 'Documentation', href: props.docsUrl }] : []),
           { id: 'clear', label: 'Clear workspace' },
-        ]} onSelect={id => runCommand(id === 'clear' ? props.onClear : id === 'share' ? props.onShare : props.onNotes)} />
+        ]} onSelect={id => runCommand(id === 'clear' ? props.onClear : id === 'share' ? props.onShare : id === 'notes' ? props.onNotes : undefined)} />
         <ExportMenu formats={props.exportFormats} onExport={format => runCommand(() => props.onExport(format))} />
         <ToolbarMenu label="Review" ariaLabel="Review" title="Compare or merge models" options={[
           { id: 'compare', label: 'Compare', disabled: !props.engineOnline, hint: props.engineOnline ? undefined : 'Requires the analysis engine' },
