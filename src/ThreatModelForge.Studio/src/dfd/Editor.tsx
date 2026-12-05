@@ -8,7 +8,6 @@ import {
   ControlButton,
   MiniMap,
   Panel,
-  addEdge,
   getNodesBounds as boundsOfNodes,
   getViewportForBounds,
   reconnectEdge,
@@ -41,11 +40,11 @@ import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatE
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline } from './ModelOutline';
 import { buildOutline, type OutlineOrder } from './outline';
-import { DEFAULT_NODE_SIZE, analysisModelJson, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
+import { DEFAULT_NODE_SIZE, analysisModelJson, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
 import { useUndoRedo } from './useUndoRedo';
-import { FlowEdge } from './edges/FlowEdge';
+import { FlowEdge, FlowLanesContext } from './edges/FlowEdge';
 import { PageTabs } from './PageTabs';
 import { MergeResolveModal } from './MergeResolveModal';
 import { CompareReview } from './CompareReview';
@@ -457,9 +456,10 @@ export function applyCanvasEdgeChanges(changes: EdgeChange<DfdEdge>[], current: 
 }
 
 export function connectFlow(edges: DfdEdge[], connection: Connection, previous?: DfdEdge): DfdEdge[] {
+  if (!connection.source || !connection.target) return edges;
   if (previous) return reconnectEdge(previous, connection, edges, { shouldReplaceId: false });
-  return addEdge({ ...connection, id: crypto.randomUUID(), type: 'flow', label: 'data flow',
-    markerEnd: { type: MarkerType.ArrowClosed }, data: { properties: {} } }, edges);
+  return [...edges, { ...connection, id: crypto.randomUUID(), type: 'flow', label: 'data flow',
+    markerEnd: { type: MarkerType.ArrowClosed }, data: { properties: {} } }];
 }
 
 /** True when two id lists hold the same ids in the same order. */
@@ -532,6 +532,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [activePageId, setActivePageId] = useState<string>(initialActive.id);
   const [nodes, setNodes, onNodesChange] = useNodesState<DfdNode>(initialActive.nodes);
   const [edges, setEdges] = useEdgesState<DfdEdge>(initialActive.edges);
+  const canvasLanes = useMemo(() => flowLaneOffsets(edges), [edges]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [threats, setThreats] = useState<Threat[]>([]);
   const [threatTriage, setThreatTriage] = useState<ThreatTriage[]>(initialWorkspace.threats ?? []);
@@ -1614,6 +1615,14 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       ? { ...candidate, data: { ...candidate.data, labelAnchor: fraction } } : candidate));
   }, [setEdges, takeSnapshot]);
 
+  const setEdgeBend = useCallback((id: string, offset: XYPosition | undefined) => {
+    const edge = layoutStateRef.current.edges.find(candidate => candidate.id === id);
+    if (!edge || (edge.data?.bendOffset?.x === offset?.x && edge.data?.bendOffset?.y === offset?.y)) return;
+    takeSnapshot();
+    setEdges(current => current.map(candidate => candidate.id === id
+      ? { ...candidate, data: { ...candidate.data, bendOffset: offset } } : candidate));
+  }, [setEdges, takeSnapshot]);
+
   // The property writers take a set of ids so a bulk edit is one state update under one snapshot.
   // A single selection is just the one-element case, so there is only ever one code path.
   const setEdgeProperty = useCallback(
@@ -2406,8 +2415,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [engine, nodes, edges, allPages, activePageId, setNodes, setEdges, takeSnapshot, fitView]);
 
   const actions = useMemo<DfdActions>(
-    () => ({ beginEdit: takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor }),
-    [takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor],
+    () => ({ beginEdit: takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend }),
+    [takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend],
   );
 
   const rulesContent = useMemo(() => rulesVisited && <AnalysisSettings
@@ -2493,6 +2502,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         />
         <div className="canvas">
           <div ref={canvasPane} className="canvas-flow" onDrop={onDrop} onDragOver={onDragOver}>
+          <FlowLanesContext.Provider value={canvasLanes}>
           <ReactFlow<DfdNode, DfdEdge>
             nodes={nodes}
             edges={edges}
@@ -2607,6 +2617,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
               </div>
             </Panel>
           </ReactFlow>
+          </FlowLanesContext.Provider>
           <input
             ref={fileRef}
             type="file"
@@ -2688,6 +2699,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           onRenameNode={renameNode}
           onRenameEdge={renameEdge}
           onResetLabelAnchor={id => setEdgeLabelAnchor(id, undefined)}
+          onSetBend={setEdgeBend}
           onSetEdgeProperty={setEdgeProperty}
           onSetNodeProperty={setNodeProperty}
           onRemoveNodeProperty={removeNodeProperty}

@@ -158,10 +158,16 @@ the manifest:
 2. **The canvas is bounded and taller than it is wide** — shapes are clamped past `(1890, 2090)`, connector points
    past `(1990, 2190)`. The tool clamps out-of-range shapes when it loads the file, piling them on top of each
    other, so a diagram cannot be made legible by spreading it sideways. Grow it downwards.
-3. **Two flows between one pair of elements share a label position** unless something moves them apart.
+3. **Several labels can appear on one line even when their text does not overlap.** Sliding labels along the
+  same straight segment does not separate the arrows. Native automatic placement uses distinct curve lanes for
+  named flows sharing endpoints, including flows going in opposite directions.
 
 Consequences for authoring:
 
+- **One transfer, one arrow, one label.** For example, `F1: Submit` and `F2: Cancel` can both go from client to
+  service; an evidenced `F3: Receipt` goes from service to client. Keep all three connector aliases, even if they
+  use the same channel. Never add a reply just because the transport supports it. In the rendered candidate, trace
+  each label along its own line to the receiving component; counting labels does not verify direction.
 - **The flow name is a label, not a sentence.** Write the display ID (the stable ID by default) plus a terse phrase, and keep the sentence in the
   diagram name only. The canonical ledger holds the bare phrase, and fuller explanations belong in linked evidence
   claims or threat descriptions. Long labels need more space, but a collision does not imply that names are wrong.

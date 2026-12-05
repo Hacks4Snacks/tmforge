@@ -30,6 +30,7 @@ export type DfdEdgeData = Record<string, unknown> & {
   /** Label nudge (px, in flow coordinates) so labels on parallel flows can be pulled apart. */
   labelOffset?: { x: number; y: number };
   labelAnchor?: number;
+  bendOffset?: { x: number; y: number };
   /** Whether Tidy generated the current offset; manual label drags set this to false. */
   autoLabelOffset?: boolean;
 };
@@ -64,6 +65,8 @@ export interface TmForgeFlow {
   labelOffset?: { x: number; y: number };
   /** Manual leader attachment, as a fraction of path length from source to target. */
   labelAnchor?: number | null;
+  /** Curve midpoint relative to the straight endpoint midpoint. Absent means automatic routing. */
+  bendOffset?: { x: number; y: number } | null;
   /** Persisted source/target ports ('t' | 'r' | 'b' | 'l') that Tidy routes the flow through. */
   sourceHandle?: string;
   targetHandle?: string;

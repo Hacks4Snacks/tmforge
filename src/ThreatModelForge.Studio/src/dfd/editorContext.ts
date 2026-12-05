@@ -33,6 +33,7 @@ export interface DfdActions {
   /** Persist a label's drag offset (px, in flow coordinates) so parallel-flow labels can be separated. */
   setEdgeLabelOffset: (id: string, offset: { x: number; y: number }) => void;
   setEdgeLabelAnchor: (id: string, fraction: number | undefined) => void;
+  setEdgeBend: (id: string, offset: { x: number; y: number } | undefined) => void;
 }
 
 export const DfdActionsContext = createContext<DfdActions>({
@@ -41,6 +42,7 @@ export const DfdActionsContext = createContext<DfdActions>({
   renameEdge: () => {},
   setEdgeLabelOffset: () => {},
   setEdgeLabelAnchor: () => {},
+  setEdgeBend: () => {},
 });
 
 export function useInlineLabelEdit(label: string, rename: (value: string) => void, emptyLabel = label) {

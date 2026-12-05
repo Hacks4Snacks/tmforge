@@ -1,4 +1,4 @@
-import { DEFAULT_NODE_SIZE } from './mapping';
+import { DEFAULT_NODE_SIZE, flowLaneOffsets, laneMidpoint } from './mapping';
 import type { LayoutElement } from './engineClient';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
@@ -417,7 +417,7 @@ interface LabelObstacle extends Rect {
 }
 
 /** The midpoint of a flow's routed path — its two ports, or the node centres when it is unrouted. */
-function labelAnchor(edge: DfdEdge, source: Rect, target: Rect): { x: number; y: number } {
+function labelAnchor(edge: DfdEdge, source: Rect, target: Rect, lane?: number): { x: number; y: number } {
   const sp =
     typeof edge.sourceHandle === 'string' && isSide(edge.sourceHandle)
       ? handlePoint(source, edge.sourceHandle)
@@ -426,7 +426,9 @@ function labelAnchor(edge: DfdEdge, source: Rect, target: Rect): { x: number; y:
     typeof edge.targetHandle === 'string' && isSide(edge.targetHandle)
       ? handlePoint(target, edge.targetHandle)
       : { x: target.x + target.w / 2, y: target.y + target.h / 2 };
-  return { x: (sp.x + tp.x) / 2, y: (sp.y + tp.y) / 2 };
+  const bend = edge.data?.bendOffset;
+  return bend ? { x: (sp.x + tp.x) / 2 + bend.x, y: (sp.y + tp.y) / 2 + bend.y }
+    : laneMidpoint(sp.x, sp.y, tp.x, tp.y, lane);
 }
 
 /** Overlap of two axis ranges (start + length each), or a value ≤ 0 when they are disjoint. */
@@ -515,6 +517,7 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
   // title strip does not, so reserve only the title rather than the whole region.
   const obstacles = labelObstacles(nodes);
   const movable: LabelBox[] = [];
+  const lanes = flowLaneOffsets(edges);
 
   for (const e of edges) {
     const s = rects.get(e.source);
@@ -522,7 +525,7 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
     if (!s || !t) {
       continue;
     }
-    const anchor = labelAnchor(e, s, t);
+    const anchor = labelAnchor(e, s, t, lanes.get(e.id));
     const text = typeof e.label === 'string' && e.label ? e.label : 'data flow';
     const box = edgeLabelBox(text);
     const off = e.data?.labelOffset;
@@ -643,13 +646,14 @@ export function findEdgeLabelObjectOverlaps(
   const rects = new Map(nodes.map((node) => [node.id, rectOf(node)]));
   const obstacles = labelObstacles(nodes);
   const overlaps: { edgeId: string; obstacleId: string }[] = [];
+  const lanes = flowLaneOffsets(edges);
   for (const edge of edges) {
     const source = rects.get(edge.source);
     const target = rects.get(edge.target);
     if (!source || !target) {
       continue;
     }
-    const anchor = labelAnchor(edge, source, target);
+    const anchor = labelAnchor(edge, source, target, lanes.get(edge.id));
     const offset = edge.data?.labelOffset ?? { x: 0, y: 0 };
     const size = edgeLabelBox(typeof edge.label === 'string' && edge.label ? edge.label : 'data flow');
     const box: Rect = {

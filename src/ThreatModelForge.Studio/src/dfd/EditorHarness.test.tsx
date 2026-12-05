@@ -2024,6 +2024,23 @@ describe('Editor — the outline highlights what it picks', () => {
 });
 
 describe('Flow label attachment', () => {
+  it('straightens or resets only the selected route, each as one undoable edit', async () => {
+    const model = chain() as TmForgeModel;
+    const settings = { labelAnchor: 0, labelOffset: { x: 18, y: -42 }, sourceHandle: 'r', targetHandle: 'l' };
+    Object.assign(model.flows[0], settings, { bendOffset: { x: -8, y: 45 } });
+    await mountEditor(model);
+    act(() => flow!.setEdges(current => current.map(edge => ({ ...edge, selected: edge.id === 'ab' }))));
+    const readFlow = () => modelFromPages([{ id: 'one', name: 'One', nodes: [], edges: flow!.getEdges() }]).flows[0];
+    fireEvent.click(await screen.findByRole('button', { name: 'Straighten' }));
+    expect(readFlow()).toMatchObject({ ...settings, bendOffset: { x: 0, y: 0 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset route' }));
+    expect(readFlow()).not.toHaveProperty('bendOffset');
+    expect(readFlow()).toMatchObject({ ...settings, id: 'ab', source: 'a', target: 'b' });
+    fireEvent.click(undoButton()); expect(readFlow().bendOffset).toEqual({ x: 0, y: 0 });
+    fireEvent.click(undoButton()); expect(readFlow().bendOffset).toEqual({ x: -8, y: 45 });
+    expect(undoButton()).toBeDisabled();
+  });
+
   it('resets only the selected attachment and restores it in one Undo', async () => {
     const model = chain() as TmForgeModel;
     Object.assign(model.flows[0], { labelAnchor: 0, labelOffset: { x: 18, y: -42 }, sourceHandle: 'r' });

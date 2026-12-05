@@ -147,6 +147,13 @@ Do not hand-maintain duplicate counts or inventories in rendered documents.
 For multi-page diagrams, declare `pages: [{"id": "PG1", "name": "Runtime"}, ...]` and a `pageId` on every boundary and element.
 Flows require one shared page. IDs stay globally unique; page names are unique and ordered. Omit `pages` for legacy ledgers.
 
+### Trace handoffs from trigger to outcome
+
+Trace what moves and who receives it at every material hop, even inside one trust boundary. Give each distinct, evidenced transfer its own directed flow ID and short label, even between the same endpoints. A gateway writing to a queue and a worker consuming it are two flows, not a gateway-to-worker call.
+New ledgers declare `workflowPaths`, primary first, e.g. `[{"name":"Deliver order","flowIds":["F7","F2"],"evidenceIds":["E003"]}]`. Use stable flow IDs in traversal order; each target is the next source.
+Cite evidence for the handoff order. Neither timing nor a shared dependency proves a transfer. Model a material request and reply as two opposite arrows, never one bidirectional or compound label; a duplex transport alone does not establish a reply. Reuse an identical transfer across named paths; do not split one payload into arrows for its fields, or infer retries or loops.
+Investigate isolated material elements and unexpected dead ends. Record missing handoffs as unknowns or scope exclusions instead of bridging gaps. Use `workflowPaths: []` when no path is evidenced; older ledgers may omit it.
+
 ### Declare a boundary axis and keep boundaries flat
 
 Every boundary declares an `axis` naming the kind of trust change it represents: `authority`, `host`,
@@ -388,18 +395,10 @@ python3 <skill-directory>/scripts/render_analysis.py <temporary-analysis.json> \
   --standalone-report <report.md>
 ```
 
-The threat-model report always includes these core sections:
-
-1. Document information and lifecycle.
-2. Scope, exclusions, evidence baseline, assumptions, and unknowns.
-3. Architecture, boundaries, elements, enumerated flows, assets, and evidence-backed threat-actor profiles.
-4. STRIDE coverage summary.
-5. Threat register with current controls, residual risk, status, mitigation, and verification.
-6. Prioritized recommendations.
-7. Current validation results.
-
-Include attack scenarios only for plausible high or critical paths. Include a separate controls inventory only when it
-adds information not already present in the threat register. Do not add filler sections to satisfy a fixed count.
+The threat-model report covers document information and lifecycle; scope, exclusions, evidence baseline, assumptions and unknowns;
+architecture, boundaries, elements, enumerated flows, assets and evidence-backed threat actors; STRIDE coverage; the threat register
+with current controls, residual risk, status, mitigation and verification; prioritized recommendations; and validation results.
+Include a separate controls inventory only when it adds information not already present in the register.
 
 In `formal-package` mode, `data-flow.md` is the semantic architecture document and `threat-model.md` is the review
 surface. Cross-link both to `analysis.json` and the generated `.tm7`. Keep diagrams aligned 1:1 with ledger IDs and
@@ -407,9 +406,10 @@ flows. In manifest-as-source mode retain both sibling files: edit the manifest, 
 never hand-edit the generated artifact. In `update` mode regenerate the `.tm7` whenever the manifest or modeled
 topology changes.
 
-The data-flow document includes actors, processes, stores, external dependencies, stable boundary IDs, stable flow
-IDs, a flowchart, a sequence diagram for the primary workflow, intentionally excluded or absent flows, and evidence
-references for every material object and flow. Do not add a diagram flow that is absent from the ledger.
+The data-flow document includes the full topology and a separate numbered sequence for each declared workflow path.
+Standalone reports include those sequences inline. Step numbers describe traversal, not stable flow IDs or ordering
+between branches. Keep intentionally excluded or absent flows visible in scope and unknowns. Do not add a diagram
+flow that is absent from the ledger.
 
 Select attack scenarios from open or unknown high/critical threats, ordered by score descending and then natural
 threat ID. Include at most five distinct end-to-end paths and omit the section when no plausible high-impact path

@@ -149,6 +149,12 @@ namespace ThreatModelForge.Engine
         /// <param name="output">The destination stream.</param>
         internal static void WriteNew(ThreatModel model, TmForgeModelDto canvas, Stream output)
         {
+            if (model.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>().Any(flow => flow.BendOffset.HasValue
+                && (flow.HandleX < 10 || flow.HandleX > 1990 || flow.HandleY < 10 || flow.HandleY > 2190)))
+            {
+                throw new InvalidDataException("The manual bend exceeds the native TM7 canvas. Move it closer to the endpoints or save as tmforge-json.");
+            }
+
             ThreatModel projected = ModelDtoMapper.ToModel(canvas);
             Dictionary<Guid, TmForgePointDto> positions = projected.DrawingSurfaceList.ToDictionary(page => page.Guid, Anchor);
             Dictionary<Guid, TmForgePointDto> offsets = model.DrawingSurfaceList.ToDictionary(page => page.Guid, page => new TmForgePointDto
@@ -158,7 +164,7 @@ namespace ThreatModelForge.Engine
             });
             bool needsState = canvas.Analysis != null || offsets.Values.Any(offset => offset.X != 0 || offset.Y != 0)
                 || (canvas.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? canvas.Flows ?? Array.Empty<TmForgeFlowDto>())
-                    .Any(flow => flow.LabelOffset != null || flow.LabelAnchor != null || flow.SourceHandle != null || flow.TargetHandle != null);
+                    .Any(flow => flow.BendOffset != null || flow.LabelOffset != null || flow.LabelAnchor != null || flow.SourceHandle != null || flow.TargetHandle != null);
             if (!needsState)
             {
                 model.Save(output);
@@ -307,6 +313,24 @@ namespace ThreatModelForge.Engine
             ThreatModel projected = ModelDtoMapper.ToModel(state.Model);
             TranslateCoordinates(projected, state, 1);
             _ = Serialize(projected);
+            Dictionary<Guid, Connector> nativeFlows = native.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>().ToDictionary(flow => flow.Guid);
+            foreach (Connector projectedFlow in projected.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>())
+            {
+                if (projectedFlow.BendOffset is not { } bend)
+                {
+                    continue;
+                }
+
+                if (!nativeFlows.TryGetValue(projectedFlow.Guid, out Connector? flow)
+                    || flow.HandleX != ((flow.SourceX + flow.TargetX) / 2) + (2 * bend.X)
+                    || flow.HandleY != ((flow.SourceY + flow.TargetY) / 2) + (2 * bend.Y))
+                {
+                    return null;
+                }
+
+                projectedFlow.BendOffset = null;
+            }
+
             TmForgeModelDto expected = ModelDtoMapper.ToDto(projected);
             TmForgeModelDto actual = ModelDtoMapper.ToDto(native);
             if (!Same(expected.Elements, actual.Elements) || !Same(expected.Flows, actual.Flows)
@@ -330,7 +354,7 @@ namespace ThreatModelForge.Engine
         {
             model.Analysis,
             Flows = (model.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? model.Flows ?? Array.Empty<TmForgeFlowDto>())
-                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.LabelOffset, flow.LabelAnchor, flow.SourceHandle, flow.TargetHandle }),
+                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.BendOffset, flow.LabelOffset, flow.LabelAnchor, flow.SourceHandle, flow.TargetHandle }),
         };
 
         private static TmForgePointDto Anchor(DrawingSurfaceModel page)
@@ -509,6 +533,7 @@ namespace ThreatModelForge.Engine
 
         private static void UpdateConnectors(DrawingSurfaceModel native, IDictionary<Guid, object> baseline, DrawingSurfaceModel requested)
         {
+            HashSet<Guid> resets = new HashSet<Guid>();
             foreach (Connector flow in native.Lines.Values.OfType<Connector>())
             {
                 if (!baseline.TryGetValue(flow.Guid, out object? original))
@@ -548,11 +573,24 @@ namespace ThreatModelForge.Engine
                     (flow.TargetX, flow.TargetY) = MoveEndpoint(targetX, targetY, (DrawingElement)baseline[before.TargetGuid], (DrawingElement)requested.Borders[after.TargetGuid]);
                 }
 
-                if (sourceX != flow.SourceX || sourceY != flow.SourceY || targetX != flow.TargetX || targetY != flow.TargetY)
+                if (after.BendOffset.HasValue || before.BendOffset.HasValue)
+                {
+                    flow.BendOffset = after.BendOffset;
+                    if (!after.BendOffset.HasValue)
+                    {
+                        resets.Add(flow.Guid);
+                    }
+                }
+                else if (sourceX != flow.SourceX || sourceY != flow.SourceY || targetX != flow.TargetX || targetY != flow.TargetY)
                 {
                     flow.HandleX = handleX + ((flow.SourceX - sourceX + flow.TargetX - targetX) / 2);
                     flow.HandleY = handleY + ((flow.SourceY - sourceY + flow.TargetY - targetY) / 2);
                 }
+            }
+
+            if (resets.Count > 0)
+            {
+                DiagramLabels.DeconflictUnplaced(native, null, resets);
             }
         }
 

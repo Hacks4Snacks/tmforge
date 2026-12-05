@@ -1160,7 +1160,137 @@ class PackageContractTests(unittest.TestCase):
             self.document, {"model.tm7": self.outputs}
         )
 
+    def test_workflow_paths_render_connected_branches_in_both_reports(self) -> None:
+        self.document["elements"].append(
+            {
+                "id": "X1",
+                "name": "Gateway",
+                "kind": "external",
+                "boundaryIds": [],
+                "material": False,
+                "evidenceIds": ["E001"],
+            }
+        )
+        self.document["evidence"][0]["claim"] = (
+            "The client sends a request to the gateway. The gateway forwards a valid "
+            "request to the handler or returns a rejection to the client."
+        )
+        forward = self.document["flows"][0]
+        forward.update(name="Forward request", sourceId="X1")
+        self.document["flows"].extend(
+            [
+                {
+                    **forward,
+                    "id": "F2",
+                    "name": "Reject request",
+                    "targetId": "A1",
+                    "crossesTrustBoundary": False,
+                },
+                {
+                    **forward,
+                    "id": "F3",
+                    "name": "Receive request",
+                    "sourceId": "A1",
+                    "targetId": "X1",
+                    "crossesTrustBoundary": False,
+                },
+            ]
+        )
+        self.document["workflowPaths"] = [
+            {"name": "Forward", "flowIds": ["F3", "F1"], "evidenceIds": ["E001"]},
+            {"name": "Reject", "flowIds": ["F3", "F2"], "evidenceIds": ["E001"]},
+        ]
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        renderer = sys.modules[self.verifier.render_documents.__module__]
+        rendered = self.verifier.render_documents(self.document)
+        standalone = renderer.render_threat_model(
+            self.document, "analysis.json", standalone=True
+        )
+        data_flow = rendered["data-flow.md"]
+        self.assertEqual(
+            [line.strip() for line in data_flow.splitlines() if " -->|" in line],
+            [
+                'N_X1 -->|"F1: Forward request"| N_P1',
+                'N_X1 -->|"F2: Reject request"| N_A1',
+                'N_A1 -->|"F3: Receive request"| N_X1',
+            ],
+        )
+        self.assertIn("./data-flow.md#workflow-paths", rendered["threat-model.md"])
+        self.assertNotIn("data-flow.md", standalone)
+        for report in (data_flow, standalone):
+            blocks = re.findall(
+                r"```mermaid\nsequenceDiagram\n(.*?)```", report, re.DOTALL
+            )
+            self.assertEqual(len(blocks), 2)
+            self.assertEqual(report.count("  autonumber\n"), 2)
+            self.assertEqual(
+                [
+                    [line.strip() for line in block.splitlines() if "->>" in line]
+                    for block in blocks
+                ],
+                [
+                    [
+                        "N_A1->>N_X1: F3 - Receive request",
+                        "N_X1->>N_P1: F1 - Forward request",
+                    ],
+                    [
+                        "N_A1->>N_X1: F3 - Receive request",
+                        "N_X1->>N_A1: F2 - Reject request",
+                    ],
+                ],
+            )
+            self.assertNotIn("participant N_P1", blocks[1])
+
+    def test_workflow_paths_resolve_stable_ids_and_validate_each_handoff(self) -> None:
+        self.use_local_flow_numbers()
+        path = {"name": "Publish", "flowIds": ["F9"], "evidenceIds": ["E001"]}
+        self.document["workflowPaths"] = [path]
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        rendered = self.verifier.render_documents(self.document)["data-flow.md"]
+        self.assertIn("### PG2: Build / Publish\n\nEvidence: E001", rendered)
+        self.assertIn("N_X2->>N_X3: F1 - Build records", rendered)
+        self.assertNotIn("N_A1->>N_P1", rendered)
+        self.document["evidence"].append(
+            {
+                "id": "E003",
+                "type": "assumption",
+                "reference": "review",
+                "claim": "Unconfirmed order",
+            }
+        )
+        for steps, refs, reason in (
+            (["F1", "F9"], ["E001"], "F1 ends at P1, but F9 starts at X2"),
+            (["F9", "F99"], ["E001"], "unknown flow F99"),
+            ([], ["E001"], "flowIds: must have at least 1 items"),
+            (["F9"], [], "evidenceIds: must have at least 1 items"),
+            (["F9"], ["E999"], "unknown evidence ids"),
+            (["F9"], ["E003"], "assumptions alone"),
+        ):
+            with self.subTest(steps=steps, evidence=refs):
+                path.update(flowIds=steps, evidenceIds=refs)
+                errors = self.verifier.validate_document(self.document)
+                self.assertTrue(
+                    any(
+                        "workflowPaths[0]" in error and reason in error
+                        for error in errors
+                    ),
+                    errors,
+                )
+
+    def test_workflow_paths_distinguish_legacy_from_no_evidenced_path(self) -> None:
+        self.document.pop("workflowPaths")
+        legacy = self.verifier.render_documents(self.document)["data-flow.md"]
+        self.assertIn("## Primary Workflow Sequence", legacy)
+        self.assertIn("N_A1->>N_P1: F1 - Submit request", legacy)
+        self.document["workflowPaths"] = []
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        rendered = self.verifier.render_documents(self.document)["data-flow.md"]
+        self.assertIn("No evidenced workflow path was identified.", rendered)
+        self.assertNotIn("sequenceDiagram", rendered)
+        self.assertIn('N_A1 -->|"F1: Submit request"| N_P1', rendered)
+
     def use_local_flow_numbers(self) -> None:
+        self.document.pop("workflowPaths", None)
         self.document["pages"] = [
             {"id": "PG1", "name": "Runtime"},
             {"id": "PG2", "name": "Build"},
@@ -1706,6 +1836,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertIn("page differs from ledger", self.check()["detail"])
 
     def test_rendered_diagrams_do_not_join_objects_from_different_pages(self) -> None:
+        self.document.pop("workflowPaths")
         self.document["pages"] = [
             {"id": "PG1", "name": "Runtime"},
             {"id": "PG2", "name": "Build"},

@@ -1,14 +1,33 @@
-import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
-import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, useReactFlow, useStore, type EdgeProps, type XYPosition } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Position, useReactFlow, useStore, type EdgeProps, type XYPosition } from '@xyflow/react';
 import { DfdActionsContext, DfdReadOnlyContext, useInlineLabelEdit } from '../editorContext';
+import { laneMidpoint } from '../mapping';
 import type { DfdEdge } from '../types';
 
-/**
- * A smoothstep data-flow edge. Its label is renamed in place on double-click and can be dragged off
- * the line — a persisted per-edge offset (with a faint leader back to the line) — so that parallel
- * flows sharing a path don't stack their labels on top of one another.
- */
+export const FlowLanesContext = createContext<ReadonlyMap<string, number>>(new Map());
+
+function flowRoute(ports: Parameters<typeof getSmoothStepPath>[0], offset = 0, bend?: XYPosition): [string, number, number] {
+  if (bend) {
+    const middleX = (ports.sourceX + ports.targetX) / 2, middleY = (ports.sourceY + ports.targetY) / 2;
+    return [`M ${ports.sourceX},${ports.sourceY} Q ${middleX + 2 * bend.x},${middleY + 2 * bend.y} ${ports.targetX},${ports.targetY}`,
+      middleX + bend.x, middleY + bend.y];
+  }
+  if (!offset) {
+    const [path, baseX, baseY] = getSmoothStepPath(ports);
+    return [path, baseX, baseY];
+  }
+  const deltaX = ports.targetX - ports.sourceX, deltaY = ports.targetY - ports.sourceY;
+  const { x: middleX, y: middleY } = laneMidpoint(ports.sourceX, ports.sourceY, ports.targetX, ports.targetY, offset);
+  const [ahead, behind] = Math.abs(deltaX) >= Math.abs(deltaY)
+    ? (deltaX >= 0 ? [Position.Right, Position.Left] : [Position.Left, Position.Right])
+    : (deltaY >= 0 ? [Position.Bottom, Position.Top] : [Position.Top, Position.Bottom]);
+  const [first] = getSmoothStepPath({ ...ports, targetX: middleX, targetY: middleY, targetPosition: behind });
+  const [last] = getSmoothStepPath({ ...ports, sourceX: middleX, sourceY: middleY, sourcePosition: ahead });
+  return [`${first} ${last.replace(/^M/, 'L')}`, middleX, middleY];
+}
+
+/** A directed flow with a draggable label independent of its route and arrowhead. */
 export function FlowEdge({
   id,
   sourceX,
@@ -23,14 +42,15 @@ export function FlowEdge({
   data,
   selected,
 }: EdgeProps<DfdEdge>) {
-  const [edgePath, labelX, labelY] = getSmoothStepPath({
+  const [previewBend, setPreviewBend] = useState<XYPosition>();
+  const [edgePath, labelX, labelY] = flowRoute({
     sourceX,
     sourceY,
     targetX,
     targetY,
     sourcePosition,
     targetPosition,
-  });
+  }, useContext(FlowLanesContext).get(id), (selected ? previewBend : undefined) ?? data?.bendOffset);
   const actions = useContext(DfdActionsContext);
   const readOnly = useContext(DfdReadOnlyContext);
   const reviewPathId = useId();
@@ -127,6 +147,7 @@ export function FlowEdge({
       {(moved || data?.labelAnchor !== undefined || (selected && !readOnly)) &&
         <FlowLabelAttachment id={id} name={text || 'data flow'} route={edgePath} pathGroup={pathGroup} labelBox={labelBox}
           autoX={labelX} autoY={labelY} textX={labelX + offsetX} textY={labelY + offsetY}
+          bend={{ x: labelX - (sourceX + targetX) / 2, y: labelY - (sourceY + targetY) / 2 }} onPreviewBend={setPreviewBend}
           value={data?.labelAnchor} editable={Boolean(selected && !readOnly && !rename.editing)} />}
     </>
   );
@@ -183,9 +204,11 @@ interface AttachmentProps {
   textY: number;
   value?: number;
   editable: boolean;
+  bend?: XYPosition;
+  onPreviewBend?: (offset: XYPosition | undefined) => void;
 }
 
-export function FlowLabelAttachment({ id, name, route, pathGroup, labelBox, autoX, autoY, textX, textY, value, editable }: AttachmentProps) {
+export function FlowLabelAttachment({ id, name, route, pathGroup, labelBox, autoX, autoY, textX, textY, value, editable, bend, onPreviewBend }: AttachmentProps) {
   const { setEdgeLabelAnchor } = useContext(DfdActionsContext);
   const { screenToFlowPosition } = useReactFlow();
   const zoom = useStore(state => editable ? state.transform[2] : 1);
@@ -220,6 +243,11 @@ export function FlowLabelAttachment({ id, name, route, pathGroup, labelBox, auto
   const grip = clearPort(anchor, current?.track.samples, zoom);
   const covered = Math.abs(grip.x - textX) < box.width / 2 + 8 / zoom && Math.abs(grip.y - textY) < box.height / 2 + 8 / zoom;
   const gripY = covered ? textY - box.height / 2 - 12 / zoom : grip.y;
+  const bendGrip = clearPort({ x: autoX, y: autoY }, current?.track.samples, zoom);
+  if (Math.abs(bendGrip.x - textX) < box.width / 2 + 12 / zoom && Math.abs(bendGrip.y - textY) < box.height / 2 + 12 / zoom) {
+    bendGrip.y = textY + box.height / 2 + 14 / zoom;
+  }
+  if (Math.hypot(bendGrip.x - grip.x, bendGrip.y - gripY) < 26 / zoom) bendGrip.y = gripY + 26 / zoom;
   const project = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const state = drag.current;
     if (!current || !state || state.pointer !== event.pointerId) return undefined;
@@ -233,6 +261,10 @@ export function FlowLabelAttachment({ id, name, route, pathGroup, labelBox, auto
     {(Math.abs(anchor.x - textX) > 0.01 || Math.abs(anchor.y - textY) > 0.01) &&
       <path className="edge-leader" d={`M${anchor.x},${anchor.y} L${textX},${textY}`} />}
     {editable && <>
+      {bend && onPreviewBend && <>
+        <path className="edge-anchor-stem" d={`M${autoX},${autoY} L${bendGrip.x},${bendGrip.y}`} />
+        <BendGrip id={id} name={name} at={bendGrip} zoom={zoom} bend={bend} onPreview={onPreviewBend} />
+      </>}
       {(grip.x !== anchor.x || gripY !== anchor.y) && <path className="edge-anchor-stem" d={`M${anchor.x},${anchor.y} L${grip.x},${gripY}`} />}
       <EdgeLabelRenderer><button type="button" role="slider" className="edge-anchor-grip nodrag nopan nokey"
         style={{ left: grip.x, top: gripY, transform: `translate(-50%, -50%) scale(${1 / zoom})` }}
@@ -266,4 +298,54 @@ export function FlowLabelAttachment({ id, name, route, pathGroup, labelBox, auto
         }} /></EdgeLabelRenderer>
     </>}
   </>;
+}
+
+function BendGrip({ id, name, at, zoom, bend, onPreview }: {
+  id: string; name: string; at: XYPosition; zoom: number; bend: XYPosition; onPreview: (offset: XYPosition | undefined) => void;
+}) {
+  const { setEdgeBend } = useContext(DfdActionsContext);
+  const { screenToFlowPosition } = useReactFlow();
+  const gesture = useRef<{ pointer: number; start: XYPosition; offset: XYPosition } | null>(null);
+  useLayoutEffect(() => () => { gesture.current = null; onPreview(undefined); }, [id, onPreview]);
+  const position = (event: ReactPointerEvent<HTMLButtonElement>) => screenToFlowPosition(
+    { x: event.clientX, y: event.clientY }, { snapToGrid: false });
+  const nextOffset = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const state = gesture.current;
+    if (!state || state.pointer !== event.pointerId) return undefined;
+    const point = position(event), dx = point.x - state.start.x, dy = point.y - state.start.y;
+    if (Math.hypot(dx, dy) * zoom < 3) return undefined;
+    return { x: Math.round(state.offset.x + dx), y: Math.round(state.offset.y + dy) };
+  };
+  const cancel = () => { gesture.current = null; onPreview(undefined); };
+  return <EdgeLabelRenderer><button type="button" className="edge-bend-grip nodrag nopan nokey"
+    style={{ left: at.x, top: at.y, transform: `translate(-50%, -50%) scale(${1 / zoom})` }}
+    aria-label={`Adjust bend for ${name}`} title="Drag to bend; arrow keys nudge; double-click or Home resets the route"
+    onClick={event => event.stopPropagation()} onDoubleClick={event => { event.stopPropagation(); cancel(); setEdgeBend(id, undefined); }}
+    onPointerDown={event => {
+      if (event.button !== 0 || gesture.current) return;
+      event.preventDefault(); event.stopPropagation(); event.currentTarget.focus({ preventScroll: true });
+      gesture.current = { pointer: event.pointerId, start: position(event), offset: bend };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }} onPointerMove={event => { if (gesture.current?.pointer === event.pointerId) onPreview(nextOffset(event)); }}
+    onPointerUp={event => {
+      if (gesture.current?.pointer !== event.pointerId) return;
+      const next = nextOffset(event);
+      cancel();
+      if (next) setEdgeBend(id, next);
+    }} onPointerCancel={event => { if (gesture.current?.pointer === event.pointerId) cancel(); }}
+    onLostPointerCapture={event => { if (gesture.current?.pointer === event.pointerId) cancel(); }}
+    onKeyDown={event => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const steps: Record<string, XYPosition> = { ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+        ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 } };
+      const step = steps[event.key];
+      if (!step && !['Escape', 'Home', 'Delete', 'Backspace', 'Enter', ' '].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.key === 'Escape') cancel();
+      else if (!gesture.current && event.key === 'Home') setEdgeBend(id, undefined);
+      else if (!gesture.current && step) {
+        const distance = event.shiftKey ? 10 : 1;
+        setEdgeBend(id, { x: Math.round(bend.x + step.x * distance), y: Math.round(bend.y + step.y * distance) });
+      }
+    }} /></EdgeLabelRenderer>;
 }

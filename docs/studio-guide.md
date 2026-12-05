@@ -38,9 +38,11 @@ Use **Packs** to hide or restore groups; hidden packs are excluded from search b
 
 1. Hover over the source to reveal its ports. Drag from a port to a port on the destination.
 2. Double-click the flow label to name it. Select the flow to set properties such as **Protocol** and **Port**.
-3. Drag the text box to move the label. To change where its dotted leader meets the connector without moving the text, select the flow and drag the round handle along the line.
+3. Select the flow and drag its **diamond** to bend the line in either direction. Arrow keys nudge the focused diamond by one diagram unit, or ten with `Shift`. `Escape` cancels a drag; releasing it records one undo step.
+4. Use **Inspector > Line routing > Straighten** to pin a straight line, or **Reset route** to restore automatic routing (including parallel lanes). Double-clicking the diamond or pressing `Home` on it also resets the route.
+5. Drag the text box to move the label. To change where its dotted leader meets the connector without moving the text, drag the **round** handle along the line.
 
-With the handle focused, an arrow key moves the attachment by 1%; `Shift` + arrow moves it by 10%.
+With the round handle focused, an arrow key moves the attachment by 1%; `Shift` + arrow moves it by 10%.
 `Home` and `End` choose the source and target. `Escape` cancels a drag or rename. **Inspector > Label
 attachment > Reset to automatic** restores the default attachment. These layout edits do not change the connection or its analysis.
 
