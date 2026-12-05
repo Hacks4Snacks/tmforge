@@ -116,6 +116,13 @@
         "$ref": "#/$defs/flow"
       }
     },
+    "workflowPaths": {
+      "description": "Evidenced directed handoff paths in review order, primary path first. An empty array records that no path was established; omission preserves legacy rendering.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/workflowPath"
+      }
+    },
     "assets": {
       "type": "array",
       "items": {
@@ -179,6 +186,29 @@
     }
   },
   "$defs": {
+    "workflowPath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "flowIds", "evidenceIds"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "flowIds": {
+          "description": "Stable flow IDs in traversal order. Each flow starts where the previous one ended.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^F[0-9]+$"
+          }
+        },
+        "evidenceIds": {
+          "$ref": "#/$defs/evidenceIds"
+        }
+      }
+    },
     "page": {
       "type": "object",
       "additionalProperties": false,

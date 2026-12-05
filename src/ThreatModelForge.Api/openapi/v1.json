@@ -2353,6 +2353,16 @@
               }
             ]
           },
+          "bendOffset": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TmForgePointDto"
+              }
+            ]
+          },
           "labelAnchor": {
             "maximum": 1,
             "minimum": 0,

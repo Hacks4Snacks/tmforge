@@ -39,13 +39,29 @@ setup requires the exact matching release; it never falls back to an older versi
 
 ## Example requests
 
-- "Analyze the checkout request path and produce one Markdown STRIDE report."
+- "Trace checkout from the client through the queue to the worker. Show the handoffs and rejection path in one Markdown STRIDE report."
 - "Create a formal threat-model package, including a manifest and generated `.tm7`."
 - "Verify this model against the implementation without rewriting it."
 - "Update this model for the change, preserving IDs and review decisions."
 
 Use `analyze` for one Markdown report, `formal-package` for a ledger and diagram, `verify` for a
 read-only check, or `update` to revise an existing model. Review generated drafts before approval.
+
+New models trace a workflow from its trigger to its outcome. Each evidenced transfer gets a directed connector;
+the report shows the steps in order, with alternate paths shown separately. A gap in the evidence is recorded
+as a gap, not drawn as a connection.
+
+For example, a checkout might have `F7` client to gateway, `F2` gateway to queue, `F5` queue to worker,
+and `F9` gateway to client on rejection. The ledger records two walks over those four connectors:
+
+```json
+{
+  "workflowPaths": [
+    {"name": "Deliver accepted order", "flowIds": ["F7", "F2", "F5"], "evidenceIds": ["E003"]},
+    {"name": "Reject invalid order", "flowIds": ["F7", "F9"], "evidenceIds": ["E004"]}
+  ]
+}
+```
 
 ## CLI setup for diagrams
 

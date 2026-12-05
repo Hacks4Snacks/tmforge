@@ -40,6 +40,10 @@ describe('Threat scope deletion', () => {
     const connection = { source: 'source', target: 'target', sourceHandle: 'r', targetHandle: 'l' };
     const [edge] = connectFlow([], connection);
     expect(edge.id).toMatch(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i);
+    const pair = connectFlow([edge], connection);
+    expect(pair).toHaveLength(2);
+    expect(pair[1].id).not.toBe(edge.id);
+    expect(pair[1]).toMatchObject(connection);
     const [repinned] = connectFlow([edge], { ...connection, targetHandle: 'b' }, edge);
     expect(repinned).toMatchObject({ id: edge.id, targetHandle: 'b', label: edge.label });
     expect(connectFlow([repinned], { ...connection, target: 'other' }, repinned)[0]).toMatchObject({ id: edge.id, target: 'other' });

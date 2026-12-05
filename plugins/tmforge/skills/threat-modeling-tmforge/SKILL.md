@@ -118,8 +118,10 @@ exception to explicit user approval and local security policy. Never clear attri
 2. **Baseline existing artifacts**: capture metadata, page names, boundaries, elements, flows, generated threats,
    persisted threats, stable IDs, and rendered boundary membership before mutation. Keep the original as the comparison
    source when recovery or conversion is needed; account for conversion losses separately from intended model changes.
-3. **Map the ledger**: map aliases and flows 1:1; set properties only from evidence; encode unknown or weak values
-   honestly.
+3. **Map the ledger**: map aliases and flows 1:1. For `A -> B -> C`, create separate `A -> B` and `B -> C`
+   connectors using the same stable alias for `B`. Reuse a shared connector across paths. `workflowPaths` belongs
+   in the ledger, not the native manifest; do not encode order by renumbering aliases. Set properties only from
+   evidence; encode unknown or weak values honestly.
 4. **Create the candidate**: prefer declarative apply when the convention supports it; otherwise use tmforge verbs by
    GUID. On update, start from the existing manifest or a copy of the direct-mode model, not an empty model rebuilt from
    a summary. Keep the candidate outside the owned artifact path.
@@ -127,8 +129,10 @@ exception to explicit user approval and local security policy. Never clear attri
    material finding in the canonical STRIDE ledger.
 6. **Validate**: open, list, show material properties, render, analyze, list generated threats, and list persisted
    threats. Compare the candidate with the original by resource, page, endpoint, properties, and boundary membership,
-   applying the core skill's removal and consolidation rules. Then compare final IDs and counts with the candidate and
-   canonical ledger. Passing ledger parity alone does not establish a faithful update.
+   applying the core skill's removal and consolidation rules. Walk each declared path on the rendered page and check
+   the serialized source and target of each hop; nearby shapes and matching counts do not prove a connection.
+   Then compare final IDs and counts with the candidate and canonical ledger. Passing ledger parity alone does not
+   establish a faithful update.
 7. **Promote**: replace the owned sibling `.tm7` only after all required checks pass. Preserve the authoritative
    manifest and require candidate/final byte equivalence. A persistent formal package is incomplete without the
    generated `.tm7`.

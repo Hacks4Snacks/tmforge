@@ -18,6 +18,33 @@ export const DEFAULT_NODE_SIZE: Record<DfdKind, { width: number; height: number 
   boundary: { width: 260, height: 180 },
 };
 
+/** Page-local display geometry only; never store the routing lanes in the model or edit history. */
+export function flowLaneOffsets(edges: DfdEdge[]): Map<string, number> {
+  const pairs = new Map<string, DfdEdge[]>();
+  for (const edge of edges) {
+    if (edge.source === edge.target) continue;
+    const key = JSON.stringify(edge.source <= edge.target ? [edge.source, edge.target] : [edge.target, edge.source]);
+    const group = pairs.get(key);
+    if (group) group.push(edge); else pairs.set(key, [edge]);
+  }
+  const lanes = new Map<string, number>();
+  for (const group of pairs.values()) {
+    if (group.length < 2) continue;
+    group.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
+    const middle = (group.length - 1) / 2;
+    const spacing = Math.min(36, 108 / middle);
+    group.forEach((edge, index) => lanes.set(edge.id, (index - middle) * spacing * (edge.source <= edge.target ? 1 : -1)));
+  }
+  return lanes;
+}
+
+export function laneMidpoint(sourceX: number, sourceY: number, targetX: number, targetY: number, offset = 0) {
+  const deltaX = targetX - sourceX, deltaY = targetY - sourceY;
+  const length = Math.hypot(deltaX, deltaY);
+  return { x: (sourceX + targetX) / 2 - (length ? deltaY / length : 0) * offset,
+    y: (sourceY + targetY) / 2 + (length ? deltaX / length : 1) * offset };
+}
+
 /** React Flow graph -> canonical tmforge-json. */
 export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
   return {
@@ -62,6 +89,7 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
         flow.labelOffset = { x: Math.round(offset.x), y: Math.round(offset.y) };
       }
       if (e.data?.labelAnchor !== undefined) flow.labelAnchor = e.data.labelAnchor;
+      if (e.data?.bendOffset) flow.bendOffset = { ...e.data.bendOffset };
       // Persist the ports Tidy routed the flow through so the routing survives a reload.
       if (typeof e.sourceHandle === 'string') {
         flow.sourceHandle = e.sourceHandle;
@@ -75,9 +103,9 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
 }
 
 export function analysisModelJson(model: TmForgeModel, documentJson: string): string {
-  const hasLayout = (flow: TmForgeFlow) => flow.labelAnchor != null || flow.labelOffset || flow.sourceHandle || flow.targetHandle;
+  const hasLayout = (flow: TmForgeFlow) => flow.labelAnchor != null || flow.labelOffset || flow.bendOffset || flow.sourceHandle || flow.targetHandle;
   if (!model.flows.some(hasLayout) && !model.diagrams?.some(page => page.flows.some(hasLayout))) return documentJson;
-  const withoutLayout = ({ labelOffset, labelAnchor, sourceHandle, targetHandle, ...semantic }: TmForgeFlow) => semantic;
+  const withoutLayout = ({ labelOffset, labelAnchor, bendOffset, sourceHandle, targetHandle, ...semantic }: TmForgeFlow) => semantic;
   return JSON.stringify({ ...model, flows: model.flows.map(withoutLayout),
     diagrams: model.diagrams?.map(page => ({ ...page, flows: page.flows.map(withoutLayout) })) });
 }
@@ -116,7 +144,7 @@ export function fromModel(model: TmForgeModel): { nodes: DfdNode[]; edges: DfdEd
       label: f.name,
       type: 'flow',
       markerEnd: { type: MarkerType.ArrowClosed },
-      data: { properties: f.properties ?? {}, labelOffset: f.labelOffset, labelAnchor: f.labelAnchor ?? undefined },
+      data: { properties: f.properties ?? {}, labelOffset: f.labelOffset, labelAnchor: f.labelAnchor ?? undefined, bendOffset: f.bendOffset ?? undefined },
     };
     // Only set the ports when the flow carries them (a Tidy-routed model); leaving the keys off an
     // unrouted flow lets React Flow place the line on its default port.

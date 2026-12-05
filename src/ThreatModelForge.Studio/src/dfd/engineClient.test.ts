@@ -139,6 +139,13 @@ describe('engine model normalization', () => {
     expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' });
   });
 
+  it.each([{ x: 0, y: 0 }, { x: -23, y: 48 }])('restores a manual route from the engine on each page', bendOffset => {
+    const flow = { id: 'flow', source: 'a', target: 'b', bendOffset, labelAnchor: 0.5 };
+    const model = toModel({ flows: [flow], diagrams: [{ id: 'page', flows: [flow] }] });
+    expect(model.flows[0]).toMatchObject(flow);
+    expect(model.diagrams![0].flows[0]).toMatchObject(flow);
+  });
+
   it('preserves imported metadata and threat provenance', () => {
     const dto: components['schemas']['TmForgeModelDto'] = {
       metadata: { owner: 'Author', threatModelName: 'Threat Dragon model', reviewer: 'Reviewer' },

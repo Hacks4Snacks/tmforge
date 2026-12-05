@@ -35,6 +35,66 @@ namespace ThreatModelForge.Editing.Tests
             Assert.AreEqual(0, DiagramLabels.Inspect(diagram).Count(overlap => overlap.Kind == "flow"));
         }
 
+        /// <summary>Short labels must not let distinct arrows collapse onto the same straight line.</summary>
+        [TestMethod]
+        public void ParallelTransfersAndReplyUseThreeVisibleRoutes()
+        {
+            DrawingSurfaceModel diagram = BuildPair();
+            Connector submit = AddConnector(diagram, "11111111-0000-0000-0000-000000000001", NodeA, NodeB, "Submit");
+            AddConnector(diagram, "22222222-0000-0000-0000-000000000002", NodeA, NodeB, "Cancel");
+            Connector receipt = AddConnector(diagram, "33333333-0000-0000-0000-000000000003", NodeB, NodeA, "Receipt");
+            (receipt.SourceX, receipt.TargetX) = (submit.TargetX, submit.SourceX);
+
+            DiagramLabels.Deconflict(diagram);
+
+            int[] heights = Centers(diagram).Select(center => center.Y).OrderBy(height => height).ToArray();
+            Assert.IsTrue(heights[1] - heights[0] >= 12 && heights[2] - heights[1] >= 12, string.Join(", ", heights));
+            Assert.AreEqual((NodeB, NodeA), (receipt.SourceGuid, receipt.TargetGuid));
+            Assert.AreEqual(0, DiagramLabels.Inspect(diagram).Count);
+            Assert.AreEqual(0, DiagramLabels.Deconflict(diagram));
+        }
+
+        /// <summary>Resetting one connector reserves an untouched straight peer even when that peer has no authored bend.</summary>
+        [TestMethod]
+        public void ResetManualBendPreservesUnselectedParallelFlow()
+        {
+            DrawingSurfaceModel diagram = BuildPair();
+            Connector selected = AddConnector(diagram, "11111111-0000-0000-0000-000000000001", NodeA, NodeB, "Submit");
+            Connector neighbor = AddConnector(diagram, "22222222-0000-0000-0000-000000000002", NodeA, NodeB, "Cancel");
+            neighbor.BendOffset = (0, 0);
+            (int X, int Y) straight = (neighbor.HandleX, neighbor.HandleY);
+            DiagramLabels.Deconflict(diagram);
+            Assert.AreEqual(straight, (neighbor.HandleX, neighbor.HandleY));
+            neighbor.BendOffset = null;
+            selected.BendOffset = null;
+            DiagramLabels.DeconflictUnplaced(diagram, null, new HashSet<Guid> { selected.Guid });
+            Assert.AreEqual(straight, (neighbor.HandleX, neighbor.HandleY));
+            Assert.AreNotEqual(neighbor.HandleY, selected.HandleY);
+        }
+
+        /// <summary>New transfers near the canvas edge use valid handles without moving an author's existing curve.</summary>
+        [TestMethod]
+        public void CrowdedPairUsesAvailableCanvasAndKeepsPositionedRoute()
+        {
+            DrawingSurfaceModel diagram = BuildPair();
+            for (int index = 0; index < 10; index++)
+            {
+                Connector flow = AddConnector(diagram, Guid.NewGuid().ToString(), NodeA, NodeB, "Send");
+                flow.SourceY = 20;
+                flow.TargetY = 20;
+            }
+
+            List<Connector> connectors = diagram.Lines.Values.OfType<Connector>().ToList();
+            Connector positioned = connectors[0];
+            positioned.HandleY = 72;
+            DiagramLabels.DeconflictUnplaced(diagram);
+
+            Assert.AreEqual(72, positioned.HandleY);
+            Assert.AreEqual(connectors.Count, connectors.Select(flow => flow.HandleY).Distinct().Count());
+            Assert.IsTrue(connectors.All(flow => flow.HandleY >= 10 && flow.HandleY <= 2190));
+            Assert.AreEqual(0, DiagramLabels.DeconflictUnplaced(diagram));
+        }
+
         /// <summary>
         /// Verifies that a label is moved off an element it would otherwise be printed across.
         /// </summary>

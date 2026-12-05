@@ -188,7 +188,48 @@ def render_flowchart(document: JsonObject) -> list[str]:
 
 
 def render_sequence(document: JsonObject) -> list[str]:
-    """Render a stable sequence view of all enumerated flows."""
+    """Render declared handoff paths, preserving the legacy view for older ledgers."""
+    if "workflowPaths" in document:
+        elements_by_id = {
+            str(item["id"]): item
+            for item in as_object_list(document.get("elements")) or []
+        }
+        flows_by_id = {
+            str(item["id"]): item
+            for item in as_object_list(document.get("flows")) or []
+        }
+        pages_by_id = {
+            str(item["id"]): item
+            for item in as_object_list(document.get("pages")) or []
+        }
+        path_lines: list[str] = []
+        for path in as_object_list(document.get("workflowPaths")) or []:
+            steps = [
+                flows_by_id[flow_id]
+                for flow_id in as_string_list(path.get("flowIds")) or []
+            ]
+            participant_ids = dict.fromkeys(
+                str(step[key]) for step in steps for key in ("sourceId", "targetId")
+            )
+            participants = [
+                elements_by_id[element_id] for element_id in participant_ids
+            ]
+            page = pages_by_id.get(str(participants[0].get("pageId")))
+            heading = markdown(path["name"])
+            if page:
+                heading = (
+                    f"{markdown(page['id'])}: {markdown(page['name'])} / {heading}"
+                )
+            path_lines.extend(
+                (
+                    f"### {heading}",
+                    "",
+                    f"Evidence: {join_values(path.get('evidenceIds'))}",
+                    "",
+                )
+            )
+            path_lines.extend(sequence_diagram(participants, steps, numbered=True))
+        return path_lines or ["No evidenced workflow path was identified.", ""]
     if document.get("pages"):
         page_lines: list[str] = []
         for page, view in page_views(document):
@@ -199,7 +240,16 @@ def render_sequence(document: JsonObject) -> list[str]:
         return page_lines
     elements = as_object_list(document.get("elements")) or []
     flows = as_object_list(document.get("flows")) or []
+    return sequence_diagram(elements, flows)
+
+
+def sequence_diagram(
+    elements: list[JsonObject], flows: list[JsonObject], *, numbered: bool = False
+) -> list[str]:
+    """Emit participants and directed messages in the supplied order."""
     lines = ["```mermaid", "sequenceDiagram"]
+    if numbered:
+        lines.append("  autonumber")
     for element in elements:
         element_id = str(element["id"])
         label = sequence_label(f"{display_id(element)}: {text(element.get('name'))}")
@@ -390,7 +440,8 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
 
     lines.extend(("## Flowchart", ""))
     lines.extend(render_flowchart(document))
-    lines.extend(("## Primary Workflow Sequence", ""))
+    heading = "Workflow Paths" if "workflowPaths" in document else "Primary Workflow Sequence"
+    lines.extend((f"## {heading}", ""))
     lines.extend(render_sequence(document))
 
     lines.extend(("## Assets", ""))
@@ -572,6 +623,12 @@ def render_threat_model(
         ("Boundaries", "Elements", "Flows", "Assets", "Threat Actors"),
         [(len(boundaries), len(elements), len(flows), len(assets), len(threat_actors))],
     )
+    if "workflowPaths" in document:
+        if standalone:
+            lines.extend(("## Workflow Paths", ""))
+            lines.extend(render_sequence(document))
+        else:
+            lines.extend(("[Workflow paths](./data-flow.md#workflow-paths)", ""))
 
     lines.extend(("## Assets", ""))
     append_table(

@@ -651,6 +651,11 @@ namespace ThreatModelForge.Formats
                     connector = PreserveId(surface.Lines, connector, flow.Id);
                     editor.SetElementName(surface, connector, flow.Name ?? string.Empty);
                     ApplyProperties(surface.Lines[connector] as Entity, flow.Properties);
+                    if (flow.BendOffset is TmForgeJsonPoint bend)
+                    {
+                        ((Connector)surface.Lines[connector]).BendOffset = (bend.X, bend.Y);
+                    }
+
                     if (!string.IsNullOrEmpty(flow.Id))
                     {
                         originalIds?[connector] = flow.Id;
@@ -740,6 +745,7 @@ namespace ThreatModelForge.Formats
                     Source = connector.SourceGuid.ToString(),
                     Target = connector.TargetGuid.ToString(),
                     Name = DiagramElementHelper.GetName(connector),
+                    BendOffset = connector.BendOffset is { } bend ? new TmForgeJsonPoint { X = bend.X, Y = bend.Y } : null,
                     Properties = DiagramElementHelper.GetCustomProperties(connector),
                 });
             }
