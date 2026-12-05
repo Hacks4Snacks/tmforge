@@ -136,6 +136,27 @@ test('moving and resetting a label attachment preserves native flow identity, pr
   } finally { worker.dispose(); }
 });
 
+test('a bend-only native edit round-trips through the bundled worker without changing analysis', async () => {
+  const worker = new EngineWorker(runtime, 30000, sourceWorker);
+  try {
+    const content = (await readFile(resolve(__dirname, '../../../../examples/webshop.tm7'))).toString('base64');
+    const original = await worker.invoke('ReadFile', [content, 'tm7']);
+    const model = JSON.parse(original);
+    const before = { ...model.flows[0] };
+    for (const flow of [model.flows[0], model.diagrams[0].flows[0]]) flow.bendOffset = { x: -23, y: 48 };
+    const canonical = JSON.stringify(model);
+    assert.deepEqual((await worker.readModel(canonical)).model.flows, model.flows);
+    assert.equal(await worker.invoke('Analysis', [canonical]), await worker.invoke('Analysis', [original]));
+    const saved = await worker.invoke('SaveTm7', [content, canonical]);
+    assert.notEqual(saved, content);
+    const restored = await worker.invoke('ReadFile', [saved, 'tm7']);
+    assert.deepEqual(JSON.parse(restored).flows[0], { ...before, bendOffset: { x: -23, y: 48 } });
+    assert.equal(await worker.invoke('SaveTm7', [saved, restored]), saved);
+    const reset = await worker.invoke('SaveTm7WithPrevious', [content, original, saved]);
+    assert.deepEqual(JSON.parse(await worker.invoke('ReadFile', [reset, 'tm7'])).flows[0], before);
+  } finally { worker.dispose(); }
+});
+
 test('bundled WASM saves, reports and clears model notes without changing analysis', async () => {
   const worker = new EngineWorker(runtime, 30000, sourceWorker);
   try {

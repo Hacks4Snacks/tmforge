@@ -149,9 +149,9 @@ Flows require one shared page. IDs stay globally unique; page names are unique a
 
 ### Trace handoffs from trigger to outcome
 
-Trace what moves and who receives it at every material hop, even inside one trust boundary. A gateway writing to a queue and a worker consuming it are two directed flows, not a gateway-to-worker call.
+Trace what moves and who receives it at every material hop, even inside one trust boundary. Give each distinct, evidenced transfer its own directed flow ID and short label, even between the same endpoints. A gateway writing to a queue and a worker consuming it are two flows, not a gateway-to-worker call.
 New ledgers declare `workflowPaths`, primary first, e.g. `[{"name":"Deliver order","flowIds":["F7","F2"],"evidenceIds":["E003"]}]`. Use stable flow IDs in traversal order; each target is the next source.
-Cite evidence for the handoff order. Temporal proximity, shared dependencies, and diagram position do not prove a transfer. Name branches and independent workflows separately; reuse shared connectors and include replies, retries, or loops only when evidenced.
+Cite evidence for the handoff order. Neither timing nor a shared dependency proves a transfer. Model a material request and reply as two opposite arrows, never one bidirectional or compound label; a duplex transport alone does not establish a reply. Reuse an identical transfer across named paths; do not split one payload into arrows for its fields, or infer retries or loops.
 Investigate isolated material elements and unexpected dead ends. Record missing handoffs as unknowns or scope exclusions instead of bridging gaps. Use `workflowPaths: []` when no path is evidenced; older ledgers may omit it.
 
 ### Declare a boundary axis and keep boundaries flat

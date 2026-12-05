@@ -93,6 +93,18 @@ describe('mapping — property round-trip (inspector edits reach the engine)', (
     expect(toModel(graph.nodes, graph.edges).flows[0]).not.toHaveProperty('labelAnchor');
   });
 
+  it.each([{ x: -25, y: 84 }, { x: 0, y: 0 }])('keeps the authored bend separate from labels, endpoints and analysis', bendOffset => {
+    const model = toModel(nodes, edges);
+    const semantic = JSON.stringify(model);
+    const flow = { ...model.flows[0], bendOffset, labelOffset: { x: 7, y: -19 }, labelAnchor: 0.2 };
+    const graph = fromModel({ ...model, flows: [flow] });
+    const saved = toModel(graph.nodes, graph.edges);
+    expect(saved.flows[0]).toEqual(flow);
+    expect(analysisModelJson(saved, JSON.stringify(saved))).toBe(semantic);
+    delete graph.edges[0].data!.bendOffset;
+    expect(toModel(graph.nodes, graph.edges).flows[0]).not.toHaveProperty('bendOffset');
+  });
+
   it('ignores only flow layout when deciding if analysis is current, including on another page', () => {
     const model = modelFromPages([{ id: 'overview', name: 'Overview', nodes: [], edges: [] }, { id: 'detail', name: 'Detail', nodes, edges }]);
     const baseline = JSON.stringify(model);

@@ -2,9 +2,10 @@ import { useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DfdActionsContext } from '../editorContext';
+import { DfdActionsContext, DfdReadOnlyContext } from '../editorContext';
+import { flowLaneOffsets } from '../mapping';
 import { Position } from '@xyflow/react';
-import { FlowEdge, FlowLabelAttachment } from './FlowEdge';
+import { FlowEdge, FlowLabelAttachment, FlowLanesContext } from './FlowEdge';
 
 vi.mock('@xyflow/react', async importOriginal => ({ ...await importOriginal<typeof import('@xyflow/react')>(),
   EdgeLabelRenderer: ({ children }: { children: ReactNode }) => createPortal(children, document.body),
@@ -16,7 +17,7 @@ vi.mock('@xyflow/react', async importOriginal => ({ ...await importOriginal<type
 }));
 
 const commit = vi.fn();
-const actions = { beginEdit: vi.fn(), renameNode: vi.fn(), renameEdge: vi.fn(), setEdgeLabelOffset: vi.fn(), setEdgeLabelAnchor: commit };
+const actions = { beginEdit: vi.fn(), renameNode: vi.fn(), renameEdge: vi.fn(), setEdgeLabelOffset: vi.fn(), setEdgeLabelAnchor: commit, setEdgeBend: vi.fn() };
 
 function Fixture({ width = 100, value, editable = true }: { width?: number; value?: number; editable?: boolean }) {
   const pathGroup = useRef<SVGGElement>(null);
@@ -61,6 +62,71 @@ function renderLabel() {
 }
 
 describe('Flow text box', () => {
+  it('previews a bend at zoom, cancels without editing, and commits only the releasing pointer', () => {
+    const edge = (selected: boolean) => <DfdActionsContext.Provider value={actions}><svg><FlowEdge id="flow1" source="a" target="b"
+      label="Submit" sourceX={20} sourceY={40} targetX={220} targetY={40} sourcePosition={Position.Right} targetPosition={Position.Left}
+      selected={selected} /></svg></DfdActionsContext.Provider>;
+    const view = render(edge(true));
+    const handle = screen.getByRole('button', { name: 'Adjust bend for Submit' });
+    Object.assign(handle, { setPointerCapture: vi.fn() });
+    const path = view.container.querySelector('.react-flow__edge-path')!, original = path.getAttribute('d');
+    const finish = { ...start, clientX: 140, clientY: 60 };
+    for (const abort of [() => fireEvent.pointerCancel(handle, finish), () => fireEvent.lostPointerCapture(handle, finish),
+      () => fireEvent.keyDown(handle, { key: 'Escape' }), () => fireEvent.pointerUp(handle, start)]) {
+      fireEvent.pointerDown(handle, start); fireEvent.pointerMove(handle, finish);
+      expect(path.getAttribute('d')).toBe('M 20,40 Q 160,100 220,40');
+      abort(); fireEvent.pointerUp(handle, finish);
+      expect(path.getAttribute('d')).toBe(original);
+    }
+    fireEvent.pointerDown(handle, start); fireEvent.pointerMove(handle, finish);
+    fireEvent.pointerUp(handle, { ...finish, pointerId: 8 });
+    expect(actions.setEdgeBend).not.toHaveBeenCalled();
+    fireEvent.pointerUp(handle, finish);
+    expect(actions.setEdgeBend.mock.calls).toEqual([['flow1', { x: 20, y: 30 }]]);
+    fireEvent.keyDown(handle, { key: 'ArrowLeft', shiftKey: true });
+    fireEvent.keyDown(handle, { key: 'Home' });
+    expect(actions.setEdgeBend.mock.calls.slice(1)).toEqual([['flow1', { x: -10, y: 0 }], ['flow1', undefined]]);
+    fireEvent.pointerDown(handle, start); fireEvent.pointerMove(handle, finish); view.rerender(edge(false)); view.rerender(edge(true));
+    expect(path.getAttribute('d')).toBe(original);
+    expect(actions.setEdgeLabelOffset).not.toHaveBeenCalled(); expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('draws an authored bend through its midpoint without changing either endpoint or the label nudge', () => {
+    const view = render(<svg><FlowEdge id="flow1" source="a" target="b" label="Submit" markerEnd="url(#arrow)"
+      sourceX={20} sourceY={40} targetX={220} targetY={40} sourcePosition={Position.Right} targetPosition={Position.Left}
+      data={{ bendOffset: { x: 24, y: 32 }, labelOffset: { x: 0, y: -12 } }} /></svg>);
+    const path = view.container.querySelector('.react-flow__edge-path')!;
+    expect(path.getAttribute('d')).toBe('M 20,40 Q 168,104 220,40');
+    expect(path.getAttribute('marker-end')).toBe('url(#arrow)');
+    expect(screen.getByText('Submit').parentElement!.style.transform).toContain('144px, 60px');
+  });
+
+  it.each([false, true])('draws each transfer on its own directed path (read-only: %s)', readOnly => {
+    const edges = [
+      { id: 'F1', source: 'a', target: 'b', label: 'Submit' },
+      { id: 'F2', source: 'a', target: 'b', label: 'Cancel' },
+      { id: 'F3', source: 'b', target: 'a', label: 'Receipt' },
+    ];
+    const lanes = flowLaneOffsets(edges);
+    expect(flowLaneOffsets([...edges].reverse())).toEqual(lanes);
+    expect(flowLaneOffsets([edges[0]]).size).toBe(0);
+    const screenView = render(<DfdReadOnlyContext.Provider value={readOnly}><FlowLanesContext.Provider value={lanes}>
+      <svg>{edges.map(edge => <FlowEdge key={edge.id} {...edge} markerEnd="url(#arrow)"
+        sourceX={edge.source === 'a' ? 100 : 400} targetX={edge.target === 'b' ? 400 : 100} sourceY={100} targetY={100}
+        sourcePosition={edge.source === 'a' ? Position.Right : Position.Left} targetPosition={edge.target === 'b' ? Position.Left : Position.Right} />)}</svg>
+    </FlowLanesContext.Provider></DfdReadOnlyContext.Provider>);
+    const paths = [...screenView.container.querySelectorAll('.react-flow__edge-path')];
+    expect(paths.map(path => path.getAttribute('marker-end'))).toEqual(Array(3).fill('url(#arrow)'));
+    for (const [index, path] of paths.entries()) {
+      const arrow = path.getAttribute('d')!;
+      expect(arrow.match(/^M\s*([\d.]+)[, ]+([\d.]+)/)?.slice(1)).toEqual([index === 2 ? '400' : '100', '100']);
+      expect(arrow).toMatch(index === 2 ? /100[, ]+100$/ : /400[, ]+100$/);
+      const labelY = [64, 100, 136][index];
+      expect(arrow).toContain(`250 ${labelY}`);
+      expect(screen.getByText(edges[index].label).parentElement!.style.transform).toContain(`250px, ${labelY}px`);
+    }
+  });
+
   it('discards canceled drags and zero-net movement without recording history', () => {
     const label = renderLabel();
     const original = label.parentElement!.style.transform;

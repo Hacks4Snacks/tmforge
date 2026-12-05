@@ -132,7 +132,8 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    scope ledger and evidence ledger defined by the core skill.
 4. **Model**: Build the canonical `analysis.json` representation before rendering prose or diagrams. Complete the
    deterministic STRIDE coverage ledger; every required cell must map to a threat or a justified `not-applicable`.
-   Record each evidenced handoff as a directed flow. Reference those stable flow IDs in the core skill's `workflowPaths`.
+   Give each distinct evidenced transfer its own labelled arrow, including separate arrows for a material request
+   and reply. Shared endpoints are not a reason to combine flows. Reference the stable IDs in `workflowPaths`.
    Decide each boundary's axis and evidence where every process and store runs before assigning membership; those two
    choices determine which flows cross a boundary and therefore what STRIDE coverage is required at all.
 5. **Score**: Rate current residual risk using only verified controls. Unknown controls do not reduce risk.

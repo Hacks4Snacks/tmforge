@@ -668,6 +668,58 @@ namespace ThreatModelForge.Api.Tests
             CollectionAssert.AreEqual(bytes, EngineService.SaveTm7(bytes, restored));
         }
 
+        /// <summary>Explicit bends round-trip via the shared engine without altering flow identity or rule properties.</summary>
+        [TestMethod]
+        public void ManualBendRoundTripsInCanonicalFormat()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto source = seed.Flows!.Single();
+            foreach (TmForgePointDto? offset in new[] { null, new TmForgePointDto(), new TmForgePointDto { X = 24, Y = -31 } })
+            {
+                TmForgeModelDto model = new TmForgeModelDto
+                {
+                    Elements = seed.Elements, Flows = new[] { new TmForgeFlowDto { Id = source.Id, Source = source.Source, Target = source.Target, Name = source.Name, Properties = source.Properties, BendOffset = offset } },
+                };
+                TmForgeFlowDto restored = EngineService.ReadModel(EngineService.Convert(model, "tmforge-json"), "tmforge-json").Flows!.Single();
+                Assert.AreEqual((offset?.X, offset?.Y), (restored.BendOffset?.X, restored.BendOffset?.Y));
+                Assert.AreEqual(source.Name, restored.Name);
+                Assert.AreEqual(source.Properties["Protocol"], restored.Properties["Protocol"]);
+            }
+        }
+
+        /// <summary>A drag changes the native handle, while no-op saves preserve geometry and explicit straightness.</summary>
+        [TestMethod]
+        public void ManualBendUpdatesNativeHandleAndResets()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto flow = seed.Flows!.Single();
+            TmForgeModelDto At(TmForgePointDto? bend) => new TmForgeModelDto
+            {
+                Elements = seed.Elements, Flows = new[] { new TmForgeFlowDto { Id = flow.Id, Source = flow.Source, Target = flow.Target, Name = flow.Name, Properties = flow.Properties, BendOffset = bend } },
+            };
+            using MemoryStream automaticBytes = new MemoryStream(EngineService.ExportTm7(At(null)));
+            Connector automatic = ThreatModel.Load(automaticBytes).DrawingSurfaceList.Single().Lines.Values.OfType<Connector>().Single();
+            int autoX = automatic.HandleX - ((automatic.SourceX + automatic.TargetX) / 2);
+            int autoY = automatic.HandleY - ((automatic.SourceY + automatic.TargetY) / 2);
+            byte[] bytes = EngineService.ExportTm7(At(new TmForgePointDto { X = 24, Y = -31 }));
+            Assert.Throws<InvalidDataException>(() => EngineService.ExportTm7(At(new TmForgePointDto { Y = 2400 })));
+            foreach (TmForgePointDto? bend in new[] { new TmForgePointDto { X = 24, Y = -31 }, new TmForgePointDto { X = -17, Y = 53 }, new TmForgePointDto(), null })
+            {
+                bytes = EngineService.SaveTm7(bytes, At(bend));
+                using MemoryStream input = new MemoryStream(bytes);
+                Connector native = ThreatModel.Load(input).DrawingSurfaceList.Single().Lines.Values.OfType<Connector>().Single();
+                Assert.AreEqual(
+                    (bend?.X * 2 ?? autoX, bend?.Y * 2 ?? autoY),
+                    (native.HandleX - ((native.SourceX + native.TargetX) / 2), native.HandleY - ((native.SourceY + native.TargetY) / 2)),
+                    bend == null ? "automatic routing" : $"manual bend ({bend.X},{bend.Y})");
+                TmForgeModelDto reopened = EngineService.ReadModel(bytes, "tm7");
+                TmForgeFlowDto restored = reopened.Flows!.Single();
+                Assert.AreEqual((bend?.X, bend?.Y), (restored.BendOffset?.X, restored.BendOffset?.Y));
+                Assert.AreEqual((flow.Id, flow.Source, flow.Target), (restored.Id, restored.Source, restored.Target));
+                CollectionAssert.AreEqual(bytes, EngineService.SaveTm7(bytes, reopened));
+            }
+        }
+
         /// <summary>An attachment alone is sufficient to persist Studio state, change it, and reset it.</summary>
         [TestMethod]
         public void SaveTm7RetainsAndResetsIndependentLabelAnchor()

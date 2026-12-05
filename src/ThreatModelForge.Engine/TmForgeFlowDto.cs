@@ -26,6 +26,11 @@ namespace ThreatModelForge.Engine
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public TmForgePointDto? LabelOffset { get; init; }
 
+        /// <summary>Gets the manual curve-midpoint displacement relative to the endpoints' midpoint. Zero is explicitly straight.</summary>
+        [JsonPropertyName("bendOffset")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public TmForgePointDto? BendOffset { get; init; }
+
         /// <summary>Gets the manual label leader attachment as a fraction of the routed path from source to target.</summary>
         [Range(0.0, 1.0)]
         [JsonPropertyName("labelAnchor")]

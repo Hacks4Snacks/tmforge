@@ -387,13 +387,8 @@ describe('deconflictEdgeLabels', () => {
     const edges = [edge('req', 'a', 'b'), edge('res', 'b', 'a')];
     const out = deconflictEdgeLabels(nodes, edges);
     const offsets = out.map((e) => e.data?.labelOffset ?? { x: 0, y: 0 });
-    // One label is pushed up, the other down; both stay horizontally on the line, and the pair is
-    // separated by at least a label height so they no longer overlap.
-    expect(offsets.every((o) => o.x === 0)).toBe(true);
-    const ys = offsets.map((o) => o.y).sort((p, q) => p - q);
-    expect(ys[0]).toBeLessThan(0);
-    expect(ys[0]).toBe(-ys[1]); // symmetric about the shared midpoint
-    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(22);
+    expect(offsets).toEqual([{ x: 0, y: 0 }, { x: 0, y: 0 }]);
+    expect(findEdgeLabelObjectOverlaps(nodes, out)).toEqual([]);
   });
 
   it('stacks two wide labels whose pills overlap even when their midpoints differ', () => {
@@ -600,7 +595,7 @@ describe('tidyGraph', () => {
     const out = tidyGraph(nodes, edges, 'exact');
     expect(out.nodes[0].width!).toBeGreaterThan(120);
     expect(out.nodes[1].height!).toBeGreaterThan(100);
-    expect(out.edges.some((e) => (e.data?.labelOffset?.y ?? 0) !== 0)).toBe(true);
+    expect(findEdgeLabelObjectOverlaps(out.nodes, out.edges)).toEqual([]);
     // Every component-to-component flow is routed through a pair of facing ports.
     expect(out.edges.every((e) => Boolean(e.sourceHandle) && Boolean(e.targetHandle))).toBe(true);
   });

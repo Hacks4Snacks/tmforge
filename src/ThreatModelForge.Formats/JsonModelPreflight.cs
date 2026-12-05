@@ -119,6 +119,18 @@ namespace ThreatModelForge.Formats
             {
                 string flowPath = path + ".flows[" + index.ToString(CultureInfo.InvariantCulture) + "]";
                 Identity(flow, flowPath, identities, diagnostics);
+                if (Find(flow, "bendOffset", out JsonElement bend) && bend.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (string axis in new[] { "x", "y" })
+                    {
+                        if (Find(bend, axis, out JsonElement coordinate) && coordinate.ValueKind == JsonValueKind.Number
+                            && coordinate.TryGetInt32(out int displacement) && Math.Abs((long)displacement) > 1000000)
+                        {
+                            JsonDocumentPreflight.Add(diagnostics, "input.invalid-value", flowPath + ".bendOffset." + axis, "A bend offset must be within one million diagram units.");
+                        }
+                    }
+                }
+
                 foreach (string endpoint in new[] { "source", "target" })
                 {
                     string id = Text(flow, endpoint);

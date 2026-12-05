@@ -3,9 +3,9 @@ import { Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, use
 import { DfdReadOnlyContext } from './editorContext';
 import { ShapeNode } from './nodes/ShapeNode';
 import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
-import { FlowEdge } from './edges/FlowEdge';
+import { FlowEdge, FlowLanesContext } from './edges/FlowEdge';
 import type { ModelReviewChange } from './engineClient';
-import type { PageGraph } from './mapping';
+import { flowLaneOffsets, type PageGraph } from './mapping';
 import type { DfdEdge, DfdNode } from './types';
 
 const nodeTypes = { process: ShapeNode, datastore: ShapeNode, external: ShapeNode, boundary: TrustBoundaryNode };
@@ -31,6 +31,7 @@ function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: 
   const highlighted = new Set(ids);
   return (
     <DfdReadOnlyContext.Provider value={true}>
+      <FlowLanesContext.Provider value={flowLaneOffsets(page.edges)}>
       <ReactFlow<DfdNode, DfdEdge>
         id={canvasId}
         nodes={page.nodes.map((node) => ({ ...node, selected: highlighted.has(node.id), className: highlighted.has(node.id) ? 'review-highlight' : '' }))}
@@ -58,6 +59,7 @@ function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: 
         <Background gap={16} color="var(--dots)" />
         <Controls showInteractive={false} />
       </ReactFlow>
+      </FlowLanesContext.Provider>
     </DfdReadOnlyContext.Provider>
   );
 }

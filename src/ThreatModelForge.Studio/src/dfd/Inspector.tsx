@@ -89,6 +89,7 @@ interface InspectorProps {
   onRenameNode: (id: string, label: string) => void;
   onRenameEdge: (id: string, label: string) => void;
   onResetLabelAnchor?: (id: string) => void;
+  onSetBend?: (id: string, offset: { x: number; y: number } | undefined) => void;
   /** Sets (or, when value is empty, clears) a flow custom property such as Protocol or DataType. */
   onSetEdgeProperty: (ids: string[], key: string, value: string) => void;
   /** Adds or updates an element custom property. */
@@ -363,6 +364,15 @@ export function Inspector(props: InspectorProps) {
             />
           </label>
         )}
+        {single && props.onSetBend && <div className="inspector-field">
+          <span>Line routing</span>
+          <div className="edge-anchor-setting"><span>{single.data?.bendOffset == null ? 'Automatic'
+            : single.data.bendOffset.x === 0 && single.data.bendOffset.y === 0 ? 'Straight' : 'Manual bend'}</span>
+            <button type="button" className="threat-action" disabled={single.data?.bendOffset?.x === 0 && single.data?.bendOffset?.y === 0}
+              onClick={() => props.onSetBend?.(single.id, { x: 0, y: 0 })}>Straighten</button>
+            <button type="button" className="threat-action" disabled={single.data?.bendOffset == null}
+              onClick={() => props.onSetBend?.(single.id, undefined)}>Reset route</button></div>
+        </div>}
         {single && props.onResetLabelAnchor && <div className="inspector-field">
           <span>Label attachment</span>
           <div className="edge-anchor-setting"><span>{single.data?.labelAnchor == null ? 'Automatic' : `${Math.round(single.data.labelAnchor * 100)}% from source`}</span>
