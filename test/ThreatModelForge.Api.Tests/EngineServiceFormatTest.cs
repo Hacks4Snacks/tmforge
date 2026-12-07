@@ -134,6 +134,29 @@ namespace ThreatModelForge.Api.Tests
             CollectionAssert.AreEqual(original, EngineService.SaveTm7(original, WithNotes(baseline, null)));
         }
 
+        /// <summary>Editing a flow explanation in a native model changes neither its endpoints nor built-in analysis.</summary>
+        [TestMethod]
+        public void NativeReviewContextCanBeEditedAndClearedWithoutChangingFindings()
+        {
+            byte[] original = EngineService.Convert(ConnectedModel(), "tm7");
+            TmForgeModelDto baseline = EngineService.ReadModel(original, "tm7");
+            TmForgeFlowDto flow = baseline.Flows!.Single();
+            const string context = "Intent: record the order.\nUnknown: acknowledgement policy.";
+            AuthoringResultDto edit = AuthoringService.Set(baseline, new SetRequest { Id = flow.Id, Properties = new[] { "ReviewContext=" + context } });
+            Assert.IsTrue(edit.Success, edit.Error);
+            byte[] saved = EngineService.SaveTm7(original, edit.Model!);
+            TmForgeModelDto reopened = EngineService.ReadModel(saved, "tm7");
+            TmForgeFlowDto restored = reopened.Flows!.Single();
+            Assert.AreEqual((flow.Id, flow.Source, flow.Target), (restored.Id, restored.Source, restored.Target));
+            Assert.AreEqual(context, restored.Properties["ReviewContext"]);
+            AnalysisResultDto before = EngineService.RunAnalysis(baseline, null);
+            Assert.IsTrue(before.Findings.Count > 0);
+            Assert.AreEqual(JsonSerializer.Serialize(before), JsonSerializer.Serialize(EngineService.RunAnalysis(reopened, null)));
+            CollectionAssert.AreEqual(saved, EngineService.SaveTm7(saved, reopened));
+            byte[] cleared = EngineService.SaveTm7(original, baseline, null, saved);
+            Assert.IsFalse(EngineService.ReadModel(cleared, "tm7").Flows!.Single().Properties.ContainsKey("ReviewContext"));
+        }
+
         /// <summary>Older Studio state without notes still exposes the authoritative native collection.</summary>
         [TestMethod]
         public void ModelNotesSurviveOlderStudioState()

@@ -1277,6 +1277,48 @@ class PackageContractTests(unittest.TestCase):
                     errors,
                 )
 
+    def test_review_context_and_flow_evidence_are_local_to_the_handoff(self) -> None:
+        self.document["elements"][1]["reviewContext"] = "Owns the request decision."
+        self.document["boundaries"][0][
+            "reviewContext"
+        ] = "Service authority begins here."
+        self.document["flows"][0][
+            "reviewContext"
+        ] = "Intent: record the request.\nUnknown: <receipt> | [link](url)"
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        reports = self.verifier.render_documents(self.document)
+        renderer = sys.modules[self.verifier.render_documents.__module__]
+        standalone = renderer.render_threat_model(
+            self.document, "analysis.json", standalone=True
+        )
+        for report in (*reports.values(), standalone):
+            self.assertIn("Owns the request decision.", report)
+            self.assertIn("Service authority begins here.", report)
+            self.assertIn(
+                "Unknown: &#60;receipt&#62; &#124; &#91;link&#93;&#40;url&#41;", report
+            )
+        for report in (reports["data-flow.md"], standalone):
+            path = report.split("## Workflow Paths\n", 1)[1].split("\n## ", 1)[0]
+            row = next(
+                line
+                for line in path.splitlines()
+                if "Caller -> Request handler" in line
+            )
+            self.assertIn("F1", row)
+            self.assertIn("Intent: record the request.<br>", row)
+            self.assertIn(
+                "E001 (source): The handler receives a request and returns a response.",
+                row,
+            )
+            self.assertNotIn("E002", row)
+        self.document["flows"][0]["reviewContext"] = " \n "
+        self.assertTrue(
+            any(
+                "reviewContext" in error
+                for error in self.verifier.validate_document(self.document)
+            )
+        )
+
     def test_workflow_paths_distinguish_legacy_from_no_evidenced_path(self) -> None:
         self.document.pop("workflowPaths")
         legacy = self.verifier.render_documents(self.document)["data-flow.md"]
@@ -2586,6 +2628,24 @@ class PackageContractTests(unittest.TestCase):
             self.assertEqual(checks[0]["status"], "fail")
             run.assert_not_called()
 
+    def test_model_parity_checks_each_authored_review_context(self) -> None:
+        for kind, inventory in (
+            ("boundaries", "boundaries"),
+            ("elements", "components"),
+            ("flows", "flows"),
+        ):
+            item = self.document[kind][0]
+            item["reviewContext"] = f"Purpose of {item['id']}"
+            self.assertIn(
+                f"{item['id']} review context differs", self.check()["detail"]
+            )
+            self.outputs[inventory]["items"][0]["ReviewContext"] = item["reviewContext"]
+        self.assertEqual(self.check()["status"], "pass")
+        self.outputs["flows"]["items"][0]["ReviewContext"] = self.document["elements"][
+            0
+        ]["reviewContext"]
+        self.assertIn("F1 review context differs", self.check()["detail"])
+
     def test_package_verdict_includes_model_parity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
@@ -3157,6 +3217,66 @@ class FlowLabelSpacingTests(unittest.TestCase):
                         self.assertEqual(self.layout.main(), 2)
                     self.assertEqual(output.getvalue(), "")
                     self.assertIn("ERROR:", errors.getvalue())
+
+    def test_manifest_review_context_sync_is_opt_in_and_clears_old_text(self) -> None:
+        document: dict[str, Any] = {
+            "boundaries": [
+                {"id": "TB1", "name": "Zone", "reviewContext": "Authority changes."}
+            ],
+            "elements": [
+                {
+                    "id": "P1",
+                    "name": "API",
+                    "boundaryIds": ["TB1"],
+                    "reviewContext": "Receives orders.",
+                }
+            ],
+            "flows": [
+                {
+                    "id": "F1",
+                    "name": "Call",
+                    "sourceId": "P1",
+                    "targetId": "P1",
+                    "reviewContext": "Intent: record.\nOutcome unknown.",
+                }
+            ],
+        }
+        manifest: dict[str, Any] = {
+            "boundaries": [{"alias": "TB1", "name": "TB1: Zone"}],
+            "elements": [
+                {
+                    "alias": "P1",
+                    "name": "P1: API",
+                    "boundary": "TB1",
+                    "props": {"Owner": "Ops"},
+                }
+            ],
+            "flows": [
+                {
+                    "alias": "F1",
+                    "name": "F1: Call",
+                    "from": "P1",
+                    "to": "P1",
+                    "props": {"ReviewContext": "Old", "Protocol": "Unknown"},
+                }
+            ],
+        }
+        layouts = [{"boxes": {"TB1": (0, 0, 250, 150), "P1": (20, 40, 100, 50)}}]
+        refresh = self.layout.manifest_with_layout
+        self.assertEqual(
+            refresh(document, manifest, layouts)["flows"], manifest["flows"]
+        )
+        updated = refresh(document, manifest, layouts, sync_review_context=True)
+        for kind in ("boundaries", "elements", "flows"):
+            self.assertEqual(
+                updated[kind][0]["props"]["ReviewContext"],
+                document[kind][0].pop("reviewContext"),
+            )
+        cleared = refresh(document, updated, layouts, sync_review_context=True)
+        self.assertNotIn("props", cleared["boundaries"][0])
+        self.assertEqual(cleared["elements"][0]["props"], {"Owner": "Ops"})
+        self.assertEqual(cleared["flows"][0]["props"], {"Protocol": "Unknown"})
+        self.assertEqual(manifest["flows"][0]["props"]["ReviewContext"], "Old")
 
     def test_manifest_refresh_preserves_controls_stencils_and_direction(self) -> None:
         document = {

@@ -168,9 +168,7 @@ Consequences for authoring:
   service; an evidenced `F3: Receipt` goes from service to client. Keep all three connector aliases, even if they
   use the same channel. Never add a reply just because the transport supports it. In the rendered candidate, trace
   each label along its own line to the receiving component; counting labels does not verify direction.
-- **The flow name is a label, not a sentence.** Write the display ID (the stable ID by default) plus a terse phrase, and keep the sentence in the
-  diagram name only. The canonical ledger holds the bare phrase, and fuller explanations belong in linked evidence
-  claims or threat descriptions. Long labels need more space, but a collision does not imply that names are wrong.
+- **The flow name is a label, not a sentence.** Write the display ID (stable ID by default) plus a terse phrase. Keep the bare phrase in the ledger and the why in `reviewContext`, backed by the object's `evidenceIds`. The matching manifest key is `props.ReviewContext`; keep the same text on the same alias. Ordinary layout preserves properties. For a ledger-owned narrative, add `--sync-review-context` to `layout.py --manifest` to copy it and clear that key wherever the ledger omits it.
 - **Derive geometry; do not invent it.** The layout generator provided by the loaded `threat-modeling` skill recursively
   packs the existing boundary tree into rows/columns, reserves title space and padding, sizes column gaps from labels,
   and wraps complete columns into rows. Follow the loaded core skill's human-review layout policy:

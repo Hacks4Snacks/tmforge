@@ -127,6 +127,51 @@ def sequence_label(value: object) -> str:
     return normalized.replace(":", " -").replace(";", ",")
 
 
+REVIEW_ESCAPES = str.maketrans({char: f"&#{ord(char)};" for char in "&<>\\`*_[]()!|~@"})
+
+
+def review_text(value: object) -> str:
+    """Keep authored prose literal inside a Markdown table; append_table handles newlines."""
+    return text(value, "").translate(REVIEW_ESCAPES)
+
+
+def handoff(flow: JsonObject, elements: dict[str, JsonObject]) -> str:
+    """Describe the actual endpoints, independent of flow labels or display numbering."""
+    source = elements[str(flow["sourceId"])]
+    target = elements[str(flow["targetId"])]
+    return f"{review_text(source['name'])} -> {review_text(target['name'])}"
+
+
+def append_review_context(lines: list[str], document: JsonObject) -> None:
+    """Include annotated objects even when they are not on a declared workflow path."""
+    elements = {
+        str(item["id"]): item for item in as_object_list(document.get("elements")) or []
+    }
+    rows = []
+    for kind in ("boundaries", "elements", "flows"):
+        for item in as_object_list(document.get(kind)) or []:
+            if not item.get("reviewContext"):
+                continue
+            label = review_text(item["name"])
+            if kind == "flows":
+                label += f": {handoff(item, elements)}"
+            rows.append(
+                (
+                    item["id"],
+                    label,
+                    review_text(item["reviewContext"]),
+                    join_values(item.get("evidenceIds")),
+                )
+            )
+    if rows:
+        lines.extend(("## Review Context", ""))
+        append_table(
+            lines,
+            ("Stable ID", "Object or handoff", "Review context", "Evidence"),
+            rows,
+        )
+
+
 def render_flowchart(document: JsonObject) -> list[str]:
     """Render a stable Mermaid flowchart from canonical elements and flows."""
     if document.get("pages"):
@@ -202,6 +247,10 @@ def render_sequence(document: JsonObject) -> list[str]:
             str(item["id"]): item
             for item in as_object_list(document.get("pages")) or []
         }
+        evidence = {
+            str(item["id"]): item
+            for item in as_object_list(document.get("evidence")) or []
+        }
         path_lines: list[str] = []
         for path in as_object_list(document.get("workflowPaths")) or []:
             steps = [
@@ -229,6 +278,34 @@ def render_sequence(document: JsonObject) -> list[str]:
                 )
             )
             path_lines.extend(sequence_diagram(participants, steps, numbered=True))
+            has_context = any(step.get("reviewContext") for step in steps)
+            append_table(
+                path_lines,
+                (
+                    "Step",
+                    "Stable flow ID",
+                    "Handoff",
+                    *(("Review context",) if has_context else ()),
+                    "Linked evidence",
+                ),
+                (
+                    (
+                        position,
+                        step["id"],
+                        handoff(step, elements_by_id),
+                        *(
+                            (review_text(step.get("reviewContext")),)
+                            if has_context
+                            else ()
+                        ),
+                        "\n".join(
+                            f"{ref} ({evidence[ref]['type']}): {review_text(evidence[ref]['claim'])}"
+                            for ref in as_string_list(step.get("evidenceIds")) or []
+                        ),
+                    )
+                    for position, step in enumerate(steps, 1)
+                ),
+            )
         return path_lines or ["No evidenced workflow path was identified.", ""]
     if document.get("pages"):
         page_lines: list[str] = []
@@ -438,9 +515,12 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
         ),
     )
 
+    append_review_context(lines, document)
     lines.extend(("## Flowchart", ""))
     lines.extend(render_flowchart(document))
-    heading = "Workflow Paths" if "workflowPaths" in document else "Primary Workflow Sequence"
+    heading = (
+        "Workflow Paths" if "workflowPaths" in document else "Primary Workflow Sequence"
+    )
     lines.extend((f"## {heading}", ""))
     lines.extend(render_sequence(document))
 
@@ -623,6 +703,7 @@ def render_threat_model(
         ("Boundaries", "Elements", "Flows", "Assets", "Threat Actors"),
         [(len(boundaries), len(elements), len(flows), len(assets), len(threat_actors))],
     )
+    append_review_context(lines, document)
     if "workflowPaths" in document:
         if standalone:
             lines.extend(("## Workflow Paths", ""))

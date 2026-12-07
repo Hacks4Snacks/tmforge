@@ -23,6 +23,7 @@ const KIND_PLURAL: Record<string, string> = {
  */
 const MIXED = '\u0000mixed';
 const MIXED_LABEL = '(mixed)';
+const REVIEW_CONTEXT = 'ReviewContext';
 
 /** The shared value of one property across a selection, and whether the selection disagrees. */
 export interface PropertySummary {
@@ -130,10 +131,13 @@ function PropertyFields(props: {
   const keyHint = useId();
   const history = useTextHistory(onBeginEdit);
 
-  const schemaFor = schema.filter((descriptor) => descriptor.appliesTo === appliesTo);
-  const schemaNames = new Set(schemaFor.map((descriptor) => descriptor.name));
+  const schemaFor = schema.filter((descriptor) => descriptor.appliesTo === appliesTo && descriptor.name !== REVIEW_CONTEXT);
+  const schemaNames = new Set([REVIEW_CONTEXT, ...schemaFor.map((descriptor) => descriptor.name)]);
   const custom = customKeys(selection, schemaNames);
-  const reserved = schemaFor.find(descriptor => descriptor.name.toLowerCase() === newKey.trim().toLowerCase());
+  const reserved = [...schemaNames].find(name => name.toLowerCase() === newKey.trim().toLowerCase());
+  const context = summarizeProperty(selection, REVIEW_CONTEXT);
+  const prompt = appliesTo === 'flow' ? 'What does this transfer let the receiver do?'
+    : appliesTo === 'boundary' ? 'What trust assumption changes here?' : 'What responsibility does this component own?';
 
   const typedControl = (descriptor: PropertyDescriptorInfo) => {
     const { value, mixed } = summarizeProperty(selection, descriptor.name);
@@ -167,6 +171,11 @@ function PropertyFields(props: {
 
   return (
     <div className="inspector-props">
+      <label className="inspector-field">
+        <span>Review context</span>
+        <textarea rows={3} value={context.value} placeholder={context.mixed ? MIXED_LABEL : prompt}
+          {...history.bind(value => value ? onSet(REVIEW_CONTEXT, value) : onRemove(REVIEW_CONTEXT))} />
+      </label>
       <span className="inspector-props-title">Properties</span>
       {schemaFor.length === 0 && (
         <p className="inspector-hint">
@@ -221,7 +230,7 @@ function PropertyFields(props: {
           Add
         </button>
       </div>
-      {reserved && <p id={keyHint} className="inspector-hint">Use the {reserved.name} field above.</p>}
+      {reserved && <p id={keyHint} className="inspector-hint">Use the {reserved === REVIEW_CONTEXT ? 'Review context' : reserved} field above.</p>}
     </div>
   );
 }

@@ -301,6 +301,12 @@ namespace ThreatModelForge.Engine
                     DiagramElementHelper.SetName(boundaryEntity, boundary.Name!);
                 }
 
+                if (boundaryEntity != null && boundary.Props != null &&
+                    !AuthoringSupport.TryApplyProperties(boundaryEntity, ToAssignments(boundary.Props), null, force, out error, out _))
+                {
+                    return false;
+                }
+
                 if (!string.IsNullOrEmpty(boundary.Alias))
                 {
                     if (!TryAssignAlias(surface, id, boundary.Alias!, aliasIds, out _, out error))
@@ -534,6 +540,7 @@ namespace ThreatModelForge.Engine
                     IReadOnlyDictionary<string, string> props = DiagramElementHelper.GetCustomProperties(entity);
                     string? alias = props.TryGetValue(AuthoringSupport.AliasPropertyName, out string? a) ? a : null;
                     string name = DiagramElementHelper.GetName(entity);
+                    Dictionary<string, string> userProps = FilterProps(props);
                     if (entity is BorderBoundary)
                     {
                         (int? bx, int? by, int? bw, int? bh) = GeometryOf(entity, includeGeometry);
@@ -542,6 +549,7 @@ namespace ThreatModelForge.Engine
                             Alias = alias,
                             Name = NullIfEmpty(name),
                             Page = pageRef,
+                            Props = userProps.Count > 0 ? userProps : null,
                             X = bx,
                             Y = by,
                             Width = bw,
@@ -550,7 +558,6 @@ namespace ThreatModelForge.Engine
                         continue;
                     }
 
-                    Dictionary<string, string> userProps = FilterProps(props);
                     (int? ex, int? ey, int? ew, int? eh) = GeometryOf(entity, includeGeometry);
                     elements.Add(new ManifestElement
                     {

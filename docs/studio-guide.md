@@ -90,6 +90,12 @@ selection. An imported **(unrecognized)** value stays unchanged until you replac
 Use `Unknown` if you lack evidence for a control. `No` and `None` mean you checked and it is absent.
 [How rules treat unknown values](analysis-rules.md#unknown-and-the-three-states-of-a-control).
 
+#### Review context
+
+Select a component, boundary, or arrow and enter **Review context**. Explain the responsibility a component owns, what a transfer enables its receiver to do, or which trust assumption changes at a boundary. Keep the diagram label short. The note stays with that object in native TM7 and canonical JSON. HTML model reports show it under the object's diagram, and Markdown model reports include it beside the object or flow. Clearing the field removes it.
+
+For example, on **Orders API → Audit Log**, an author might write: “Observed: the API emits an order-change event. Intent: support can reconstruct a change after the order is edited again. Unknown: whether checkout waits for the audit write.” Cite the source for an observation. An explanation is not proof of a control or a risk acceptance.
+
 #### Editing several objects at once
 
 Select objects of the same kind or select only flows. The inspector applies a property change to the
