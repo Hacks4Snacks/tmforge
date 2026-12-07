@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.0...v0.15.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* Support reviewContext to provide reviewers additional insight ([#168](https://github.com/Hacks4Snacks/tmforge/issues/168)) ([b926f69](https://github.com/Hacks4Snacks/tmforge/commit/b926f6995c46420ad21faa3446745ded7dc098b5))
+
 ## [0.15.0](https://github.com/Hacks4Snacks/tmforge/compare/v0.14.5...v0.15.0) (2026-12-05)
 
 
