@@ -424,18 +424,28 @@ def model_inventory_check(
                 if kind in display_id_kinds:
                     identifier = normalize_guid(get_case_insensitive(item, "id"))
                     alias = str(
-                        outputs.get(NATIVE_ALIAS_KEYS[kind], {}).get(identifier or "", "")
+                        outputs.get(NATIVE_ALIAS_KEYS[kind], {}).get(
+                            identifier or "", ""
+                        )
                     )
                 if not separator or alias not in expected[kind]:
                     errors.append(f"{model}: unexpected {kind} alias/name {name!r}")
                 else:
                     if alias in seen[kind]:
                         errors.append(f"{model}: duplicate {kind} alias {alias}")
-                    if (
-                        label != expected[kind][alias].get("name")
-                        or label_id != display_id(expected[kind][alias])
-                    ):
+                    if label != expected[kind][alias].get(
+                        "name"
+                    ) or label_id != display_id(expected[kind][alias]):
                         errors.append(f"{model}: {alias} name differs from the ledger")
+                    expected_context = expected[kind][alias].get("reviewContext")
+                    if (
+                        expected_context is not None
+                        and get_case_insensitive(item, "reviewContext")
+                        != expected_context
+                    ):
+                        errors.append(
+                            f"{model}: {alias} review context differs from the ledger"
+                        )
                     seen[kind].add(alias)
                     if pages:
                         page_owner = expected[kind][alias]

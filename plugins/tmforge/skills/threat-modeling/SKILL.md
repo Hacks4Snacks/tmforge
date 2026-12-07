@@ -222,7 +222,7 @@ On update, allocate the next suffix above the highest value in the model and Git
 natural ID order. Sort coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
 
 Use bare, terse ledger names: `{"id":"F1","name":"Submit request"}` displays as `F1: Submit request` exactly once.
-Put fuller explanations in linked evidence claims or threat descriptions; the renderer includes them in the report.
+Use optional `reviewContext` on boundaries, elements, and flows when a reviewer needs the why: what trust changes, which responsibility the component owns, or what the handoff enables. Separate observed behavior, design intent, and unknowns; cite the object's existing `evidenceIds`. Do not infer guarantees from names. Workflow steps show their linked evidence claims next to the handoff; keep finding descriptions for actual risks.
 
 Use `displayId` in declared `pages` for local labels: `{"id":"F68","displayId":"F1","name":"Action results"}` shows
 `F1: Action results`. Per page, opt in by prefix (`A`, `X`, `P`, `DS`, `TB`, `F`); label every object of that prefix

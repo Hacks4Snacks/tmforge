@@ -1074,6 +1074,14 @@ tmforge apply model.json --out model.tm7
 tmforge apply model.json --dry-run
 ```
 
+Keep names short and put reviewer prose in `props.ReviewContext` on a boundary, element, or flow. The same key works with `set --property` without `--force`. For example, a manifest flow can contain:
+
+```json
+{"alias":"audit-event","from":"api","to":"audit","name":"Write audit event","props":{"ReviewContext":"Intent: support can reconstruct an order change. Unknown: whether the order waits for the audit write."}}
+```
+
+`export` retains this text. HTML and Markdown model reports show it with the object and use the actual endpoints for flows. Diagram-only SVG keeps the short label.
+
 Shapes go exactly where the manifest asks, but a flow's label has no coordinates to declare: the tool
 draws the name on the connector itself, so two flows between one pair of elements would print their
 names on the same spot. Every write to `.tm7` therefore places the labels for you, adjusting only the

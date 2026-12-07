@@ -186,6 +186,11 @@
     }
   },
   "$defs": {
+    "reviewContext": {
+      "description": "Plain-text reviewer narrative: explain responsibility, purpose of a transfer, or change in trust. Distinguish observed behavior, design intent, and unknowns; use the object's evidenceIds for sources.",
+      "type": "string",
+      "pattern": "\\S"
+    },
     "workflowPath": {
       "type": "object",
       "additionalProperties": false,
@@ -380,6 +385,7 @@
           "type": "string",
           "minLength": 1
         },
+        "reviewContext": { "$ref": "#/$defs/reviewContext" },
         "pageId": {
           "$ref": "#/$defs/pageId"
         },
@@ -428,6 +434,7 @@
           "type": "string",
           "minLength": 1
         },
+        "reviewContext": { "$ref": "#/$defs/reviewContext" },
         "pageId": {
           "$ref": "#/$defs/pageId"
         },
@@ -487,6 +494,7 @@
           "type": "string",
           "minLength": 1
         },
+        "reviewContext": { "$ref": "#/$defs/reviewContext" },
         "sourceId": {
           "type": "string",
           "pattern": "^(A|X|P|DS)[0-9]+$"

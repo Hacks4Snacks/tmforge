@@ -681,7 +681,11 @@ def compute_pages(
 
 
 def manifest_with_layout(
-    document: dict[str, Any], manifest: dict[str, Any], layouts: list[dict[str, Any]]
+    document: dict[str, Any],
+    manifest: dict[str, Any],
+    layouts: list[dict[str, Any]],
+    *,
+    sync_review_context: bool = False,
 ) -> dict[str, Any]:
     """Refresh an existing manifest without dropping controls, stencils, or topology."""
     if manifest.get("schema", "tmforge-manifest") != "tmforge-manifest":
@@ -704,6 +708,24 @@ def manifest_with_layout(
                 raise ValueError(
                     f"manifest {alias} name must be {expected_name!r}; ledger names hold the bare phrase"
                 )
+            if sync_review_context:
+                context = source.get("reviewContext")
+                if "reviewContext" in source and (
+                    not isinstance(context, str) or not context.strip()
+                ):
+                    raise ValueError(
+                        f"ledger {alias} reviewContext must be nonblank text"
+                    )
+                props = item.get("props", {})
+                if not isinstance(props, dict):
+                    raise ValueError(f"manifest {alias} props must be an object")
+                for key in list(props):
+                    if key.casefold() == "reviewcontext":
+                        del props[key]
+                        if not props:
+                            item.pop("props", None)
+                if context is not None:
+                    item.setdefault("props", {})["ReviewContext"] = context
             if kind == "flows":
                 if (
                     item.get("from") != source["sourceId"]
@@ -859,6 +881,11 @@ def main() -> int:
         help="atomically write the refreshed manifest; otherwise emit it on stdout",
     )
     parser.add_argument(
+        "--sync-review-context",
+        action="store_true",
+        help="with --manifest, copy reviewer text from the ledger by alias; remove it where omitted",
+    )
+    parser.add_argument(
         "--page", help="lay out one page by id, name, or one-based index"
     )
     parser.add_argument(
@@ -882,6 +909,8 @@ def main() -> int:
         parser.error("--restarts must not be negative")
     if args.out is not None and args.manifest is None:
         parser.error("--out requires --manifest")
+    if args.sync_review_context and args.manifest is None:
+        parser.error("--sync-review-context requires --manifest")
     if args.manifest is not None and args.page is not None:
         parser.error("--manifest refreshes all pages; --page is for layout previews")
     if args.manifest is not None and args.restarts and args.tmforge is None:
@@ -895,7 +924,9 @@ def main() -> int:
         layouts = compute_pages(ledger, args.restarts, args.seed, args.page)
         template = load_document(args.manifest) if args.manifest is not None else None
         candidate = (
-            manifest_with_layout(ledger, template, layouts)
+            manifest_with_layout(
+                ledger, template, layouts, sync_review_context=args.sync_review_context
+            )
             if template is not None
             else None
         )
@@ -908,7 +939,12 @@ def main() -> int:
             baseline_layouts = (
                 compute_pages(ledger, seed=args.seed) if args.restarts else layouts
             )
-            baseline = manifest_with_layout(ledger, template, baseline_layouts)
+            baseline = manifest_with_layout(
+                ledger,
+                template,
+                baseline_layouts,
+                sync_review_context=args.sync_review_context,
+            )
             use_restarted, comparison = select_native_layout(
                 baseline, candidate, args.analysis, invocation
             )

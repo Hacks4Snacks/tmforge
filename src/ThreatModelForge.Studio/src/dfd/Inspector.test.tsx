@@ -49,6 +49,43 @@ function otherProcess(id: string, properties: Record<string, string> = {}): DfdN
   return { id, type: 'process', position: { x: 0, y: 0 }, data: { label: id, properties } };
 }
 
+describe('Inspector review context', () => {
+  it('edits an existing flow annotation once without duplicating it among custom or schema fields', () => {
+    const callbacks = handlers();
+    const schema = [...SCHEMA, { appliesTo: 'flow', name: 'ReviewContext', kind: 'string', values: [], default: '' }];
+    render(<Inspector nodes={[]} edges={[edge({ ReviewContext: 'Keep an audit trail.' })]} stencils={[]} propertySchema={schema} {...callbacks} />);
+    const field = screen.getByRole('textbox', { name: 'Review context' });
+    expect(field).toHaveValue('Keep an audit trail.');
+    expect(screen.queryByLabelText('ReviewContext')).not.toBeInTheDocument();
+    fireEvent.change(field, { target: { value: 'What: record the event.\nWhy: reconstruct changes.' } });
+    expect(callbacks.onSetEdgeProperty).toHaveBeenLastCalledWith(['f1'], 'ReviewContext', 'What: record the event.\nWhy: reconstruct changes.');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(callbacks.onSetEdgeProperty).toHaveBeenLastCalledWith(['f1'], 'ReviewContext', '');
+    expect(callbacks.onBeginNameEdit).toHaveBeenCalledOnce();
+  });
+
+  it('removes boundary context offline and reserves its key', () => {
+    const callbacks = handlers();
+    render(<Inspector nodes={[{ ...processNode({ ReviewContext: 'Tenant authority ends here.' }), type: 'boundary' }]} edges={[]} stencils={[]} propertySchema={[]} {...callbacks} />);
+    const field = screen.getByPlaceholderText('What trust assumption changes here?');
+    expect(field).toHaveValue('Tenant authority ends here.');
+    fireEvent.change(field, { target: { value: '' } });
+    expect(callbacks.onRemoveNodeProperty).toHaveBeenCalledWith(['n1'], 'ReviewContext');
+    fireEvent.change(screen.getByLabelText('Custom property name'), { target: { value: ' reviewcontext ' } });
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+  });
+
+  it('leaves mixed component explanations alone until explicitly edited', () => {
+    const callbacks = handlers();
+    render(<Inspector nodes={[processNode({ ReviewContext: 'Authorizes orders.' }), otherProcess('n2')]} edges={[]} stencils={[]} propertySchema={[]} {...callbacks} />);
+    const field = screen.getByLabelText('Review context');
+    expect(field).toHaveAttribute('placeholder', '(mixed)');
+    expect(callbacks.onSetNodeProperty).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: 'Verifies order ownership.' } });
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1', 'n2'], 'ReviewContext', 'Verifies order ownership.');
+  });
+});
+
 describe('Inspector model notes', () => {
   it('closes the narrow-screen notes panel without changing notes', () => {
     const onChangeNotes = vi.fn();

@@ -121,7 +121,7 @@ exception to explicit user approval and local security policy. Never clear attri
 3. **Map the ledger**: map aliases and flows 1:1. For `A -> B -> C`, create separate `A -> B` and `B -> C`
    connectors using the same stable alias for `B`. Reuse a shared connector across paths. `workflowPaths` belongs
    in the ledger, not the native manifest; do not encode order by renumbering aliases. Set properties only from
-   evidence; encode unknown or weak values honestly.
+   evidence; encode unknown or weak values honestly. Copy any ledger `reviewContext` verbatim to `props.ReviewContext` on the corresponding boundary, element, or flow by alias; do not make it a label or a control.
 4. **Create the candidate**: prefer declarative apply when the convention supports it; otherwise use tmforge verbs by
    GUID. On update, start from the existing manifest or a copy of the direct-mode model, not an empty model rebuilt from
    a summary. Keep the candidate outside the owned artifact path.
