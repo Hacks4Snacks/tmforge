@@ -1,4 +1,4 @@
-import { DEFAULT_NODE_SIZE, flowLaneOffsets, laneMidpoint } from './mapping';
+import { DEFAULT_NODE_SIZE, flowLaneOffsets, insertWaypoint, laneMidpoint, polylineMidpoint } from './mapping';
 import type { LayoutElement } from './engineClient';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
@@ -416,8 +416,22 @@ interface LabelObstacle extends Rect {
   id: string;
 }
 
-/** The midpoint of a flow's routed path — its two ports, or the node centres when it is unrouted. */
+export function nextRouteWaypoints(edge: DfdEdge, source: Rect, target: Rect, lane?: number) {
+  const start = handlePoint(source, edge.sourceHandle && isSide(edge.sourceHandle) ? edge.sourceHandle : 't');
+  const end = handlePoint(target, edge.targetHandle && isSide(edge.targetHandle) ? edge.targetHandle : 't');
+  const points = edge.data?.waypoints ?? [];
+  const bend = edge.data?.bendOffset;
+  const middle = bend ? { x: (start.x + end.x) / 2 + bend.x, y: (start.y + end.y) / 2 + bend.y }
+    : start.x === end.x && start.y === end.y ? { x: start.x + 48, y: start.y - 48 } : laneMidpoint(start.x, start.y, end.x, end.y, lane);
+  return insertWaypoint(start, end, points, points.length ? undefined : middle);
+}
+
+/** The midpoint of a flow's routed path, or the node centres when it is unrouted. */
 function labelAnchor(edge: DfdEdge, source: Rect, target: Rect, lane?: number): { x: number; y: number } {
+  if (edge.data?.waypoints?.length) return polylineMidpoint([
+    handlePoint(source, edge.sourceHandle && isSide(edge.sourceHandle) ? edge.sourceHandle : 't'), ...edge.data.waypoints,
+    handlePoint(target, edge.targetHandle && isSide(edge.targetHandle) ? edge.targetHandle : 't'),
+  ]);
   const sp =
     typeof edge.sourceHandle === 'string' && isSide(edge.sourceHandle)
       ? handlePoint(source, edge.sourceHandle)

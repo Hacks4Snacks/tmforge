@@ -41,7 +41,7 @@ import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline, WorkflowLedgerPicker, WorkflowNavigator, useWorkflowReview } from './ModelOutline';
 import { buildOutline, buildReviewIndex, compactWorkflowGuide, resolveEmbeddedPaths, type OutlineOrder } from './outline';
 import { DEFAULT_NODE_SIZE, analysisModelJson, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
-import { applyLayoutGeometry, rectOf, tidyGraph, tidyLabels } from './autosize';
+import { applyLayoutGeometry, nextRouteWaypoints, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
 import { useUndoRedo } from './useUndoRedo';
 import { FlowEdge, FlowLanesContext } from './edges/FlowEdge';
@@ -1626,13 +1626,25 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       ? { ...candidate, data: { ...candidate.data, labelAnchor: fraction } } : candidate));
   }, [setEdges, takeSnapshot]);
 
-  const setEdgeBend = useCallback((id: string, offset: XYPosition | undefined) => {
+  const setEdgeRoute = useCallback((id: string, offset?: XYPosition, points?: XYPosition[]) => {
     const edge = layoutStateRef.current.edges.find(candidate => candidate.id === id);
-    if (!edge || (edge.data?.bendOffset?.x === offset?.x && edge.data?.bendOffset?.y === offset?.y)) return;
+    const previous = edge?.data?.waypoints ?? [];
+    if (!edge || (edge.data?.bendOffset?.x === offset?.x && edge.data?.bendOffset?.y === offset?.y
+      && previous.length === (points?.length ?? 0) && previous.every((point, index) => point.x === points?.[index].x && point.y === points[index].y))) return;
     takeSnapshot();
     setEdges(current => current.map(candidate => candidate.id === id
-      ? { ...candidate, data: { ...candidate.data, bendOffset: offset } } : candidate));
+      ? { ...candidate, data: { ...candidate.data, bendOffset: offset, waypoints: points?.length ? points : undefined } } : candidate));
   }, [setEdges, takeSnapshot]);
+  const setEdgeBend = useCallback((id: string, offset?: XYPosition) => setEdgeRoute(id, offset), [setEdgeRoute]);
+  const setEdgeWaypoints = useCallback((id: string, points: XYPosition[]) => setEdgeRoute(id, undefined, points), [setEdgeRoute]);
+  const addEdgeWaypoint = (id: string) => {
+    const edge = edges.find(candidate => candidate.id === id);
+    if (!edge) return;
+    const source = nodes.find(node => node.id === edge.source), target = nodes.find(node => node.id === edge.target);
+    if (!source || !target) return;
+    const next = nextRouteWaypoints(edge, rectOf(source), rectOf(target), canvasLanes.get(id));
+    if (next.length > (edge.data?.waypoints?.length ?? 0)) setEdgeWaypoints(id, next);
+  };
 
   // The property writers take a set of ids so a bulk edit is one state update under one snapshot.
   // A single selection is just the one-element case, so there is only ever one code path.
@@ -2439,8 +2451,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [engine, nodes, edges, allPages, activePageId, setNodes, setEdges, takeSnapshot, fitView]);
 
   const actions = useMemo<DfdActions>(
-    () => ({ beginEdit: takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend }),
-    [takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend],
+    () => ({ beginEdit: takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend, setEdgeWaypoints }),
+    [takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend, setEdgeWaypoints],
   );
 
   const rulesContent = useMemo(() => rulesVisited && <AnalysisSettings
@@ -2745,6 +2757,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           onRenameEdge={renameEdge}
           onResetLabelAnchor={id => setEdgeLabelAnchor(id, undefined)}
           onSetBend={setEdgeBend}
+          onAddWaypoint={addEdgeWaypoint}
           onSetEdgeProperty={setEdgeProperty}
           onSetNodeProperty={setNodeProperty}
           onRemoveNodeProperty={removeNodeProperty}

@@ -24,6 +24,10 @@ namespace ThreatModelForge.Formats
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public TmForgeJsonPoint? BendOffset { get; init; }
 
+        /// <summary>Gets the ordered interior corners of a manually routed connector in page coordinates.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<TmForgeJsonPoint>? Waypoints { get; init; }
+
         /// <summary>Gets the engine custom properties (for example, <c>Protocol</c>, <c>DataType</c>) attached to the flow.</summary>
         public IReadOnlyDictionary<string, string> Properties { get; init; } = new Dictionary<string, string>();
     }

@@ -629,6 +629,7 @@ export function toModel(dto: components['schemas']['TmForgeModelDto']): TmForgeM
     name: f.name ?? '',
     properties: f.properties ?? {},
     ...(f.bendOffset ? { bendOffset: { x: Number(f.bendOffset.x ?? 0), y: Number(f.bendOffset.y ?? 0) } } : {}),
+    ...(f.waypoints?.length ? { waypoints: f.waypoints.map(point => ({ x: Number(point.x), y: Number(point.y) })) } : {}),
     ...(f.labelOffset ? { labelOffset: { x: Number(f.labelOffset.x ?? 0), y: Number(f.labelOffset.y ?? 0) } } : {}),
     ...(typeof f.labelAnchor === 'number' && f.labelAnchor >= 0 && f.labelAnchor <= 1 ? { labelAnchor: f.labelAnchor } : {}),
     ...(f.sourceHandle ? { sourceHandle: f.sourceHandle } : {}),

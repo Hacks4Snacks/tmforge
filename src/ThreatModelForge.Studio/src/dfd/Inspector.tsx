@@ -1,3 +1,4 @@
+import { MAX_WAYPOINTS } from './mapping';
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { DfdEdge, DfdNode, TmForgeNote } from './types';
 import type { PropertyDescriptorInfo, StencilInfo } from './engineClient';
@@ -91,6 +92,7 @@ interface InspectorProps {
   onRenameEdge: (id: string, label: string) => void;
   onResetLabelAnchor?: (id: string) => void;
   onSetBend?: (id: string, offset: { x: number; y: number } | undefined) => void;
+  onAddWaypoint?: (id: string) => void;
   /** Sets (or, when value is empty, clears) a flow custom property such as Protocol or DataType. */
   onSetEdgeProperty: (ids: string[], key: string, value: string) => void;
   /** Adds or updates an element custom property. */
@@ -357,6 +359,7 @@ export function Inspector(props: InspectorProps) {
   if (edges.length > 0) {
     const single = edges.length === 1 ? edges[0] : null;
     const label = typeof single?.label === 'string' ? single.label : '';
+    const pointCount = single?.data?.waypoints?.length ?? 0;
     return (
       <Panel
         title={single ? 'Data flow' : `${edges.length} data flows`}
@@ -375,11 +378,13 @@ export function Inspector(props: InspectorProps) {
         )}
         {single && props.onSetBend && <div className="inspector-field">
           <span>Line routing</span>
-          <div className="edge-anchor-setting"><span>{single.data?.bendOffset == null ? 'Automatic'
+          <div className="edge-anchor-setting"><span>{pointCount ? `${pointCount} waypoint${pointCount === 1 ? '' : 's'}` : single.data?.bendOffset == null ? 'Automatic'
             : single.data.bendOffset.x === 0 && single.data.bendOffset.y === 0 ? 'Straight' : 'Manual bend'}</span>
-            <button type="button" className="threat-action" disabled={single.data?.bendOffset?.x === 0 && single.data?.bendOffset?.y === 0}
+            {props.onAddWaypoint && <button type="button" className="threat-action" disabled={pointCount >= MAX_WAYPOINTS}
+              onClick={() => props.onAddWaypoint?.(single.id)}>Add waypoint</button>}
+            <button type="button" className="threat-action" disabled={!pointCount && single.data?.bendOffset?.x === 0 && single.data?.bendOffset?.y === 0}
               onClick={() => props.onSetBend?.(single.id, { x: 0, y: 0 })}>Straighten</button>
-            <button type="button" className="threat-action" disabled={single.data?.bendOffset == null}
+            <button type="button" className="threat-action" disabled={!pointCount && single.data?.bendOffset == null}
               onClick={() => props.onSetBend?.(single.id, undefined)}>Reset route</button></div>
         </div>}
         {single && props.onResetLabelAnchor && <div className="inspector-field">

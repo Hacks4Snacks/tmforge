@@ -32,6 +32,7 @@ export type DfdEdgeData = Record<string, unknown> & {
   labelOffset?: { x: number; y: number };
   labelAnchor?: number;
   bendOffset?: { x: number; y: number };
+  waypoints?: { x: number; y: number }[];
   /** Whether Tidy generated the current offset; manual label drags set this to false. */
   autoLabelOffset?: boolean;
 };
@@ -68,6 +69,7 @@ export interface TmForgeFlow {
   labelAnchor?: number | null;
   /** Curve midpoint relative to the straight endpoint midpoint. Absent means automatic routing. */
   bendOffset?: { x: number; y: number } | null;
+  waypoints?: { x: number; y: number }[] | null;
   /** Persisted source/target ports ('t' | 'r' | 'b' | 'l') that Tidy routes the flow through. */
   sourceHandle?: string;
   targetHandle?: string;

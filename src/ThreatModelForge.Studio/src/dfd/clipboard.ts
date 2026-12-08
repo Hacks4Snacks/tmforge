@@ -64,7 +64,8 @@ export function cloneGraph(
       selected: true,
       className: undefined,
       data: edge.data
-        ? { ...edge.data, properties: edge.data.properties ? { ...edge.data.properties } : undefined }
+        ? { ...edge.data, properties: edge.data.properties ? { ...edge.data.properties } : undefined,
+          waypoints: edge.data.waypoints?.map(point => ({ x: point.x + offset.x, y: point.y + offset.y })) }
         : edge.data,
     });
   }

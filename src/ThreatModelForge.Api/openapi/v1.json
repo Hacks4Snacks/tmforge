@@ -2363,6 +2363,16 @@
               }
             ]
           },
+          "waypoints": {
+            "maxItems": 64,
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TmForgePointDto"
+            }
+          },
           "labelAnchor": {
             "maximum": 1,
             "minimum": 0,

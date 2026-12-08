@@ -45,6 +45,39 @@ export function laneMidpoint(sourceX: number, sourceY: number, targetX: number, 
     y: (sourceY + targetY) / 2 + (length ? deltaX / length : 1) * offset };
 }
 
+type RoutePoint = { x: number; y: number };
+export const MAX_WAYPOINTS = 64;
+
+export function polylineMidpoint(vertices: RoutePoint[]): RoutePoint {
+  const lengths = vertices.slice(1).map((point, index) => Math.hypot(point.x - vertices[index].x, point.y - vertices[index].y));
+  let remaining = lengths.reduce((total, length) => total + length, 0) / 2;
+  for (const [index, length] of lengths.entries()) {
+    if (remaining <= length) {
+      const from = vertices[index], to = vertices[index + 1], fraction = length ? remaining / length : 0;
+      return { x: from.x + fraction * (to.x - from.x), y: from.y + fraction * (to.y - from.y) };
+    }
+    remaining -= length;
+  }
+  return vertices[0];
+}
+
+export function insertWaypoint(source: RoutePoint, target: RoutePoint, points: RoutePoint[], at?: RoutePoint): RoutePoint[] {
+  if (points.length >= MAX_WAYPOINTS) return points;
+  const vertices = [source, ...points, target];
+  let best = Infinity, segment = 0;
+  for (let index = 0; index < vertices.length - 1; index++) {
+    const from = vertices[index], to = vertices[index + 1], dx = to.x - from.x, dy = to.y - from.y;
+    const squared = dx * dx + dy * dy;
+    const fraction = at && squared ? Math.max(0, Math.min(1, ((at.x - from.x) * dx + (at.y - from.y) * dy) / squared)) : 0;
+    const score = at ? (at.x - from.x - dx * fraction) ** 2 + (at.y - from.y - dy * fraction) ** 2 : -squared;
+    if (score < best) { best = score; segment = index; }
+  }
+  const from = vertices[segment], to = vertices[segment + 1];
+  const point = { x: Math.round(at?.x ?? (from.x + to.x) / 2), y: Math.round(at?.y ?? (from.y + to.y) / 2) };
+  if ([from, to].some(end => Math.hypot(end.x - point.x, end.y - point.y) < 1)) return points;
+  return [...points.slice(0, segment), point, ...points.slice(segment)];
+}
+
 /** React Flow graph -> canonical tmforge-json. */
 export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
   return {
@@ -90,6 +123,7 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
       }
       if (e.data?.labelAnchor !== undefined) flow.labelAnchor = e.data.labelAnchor;
       if (e.data?.bendOffset) flow.bendOffset = { ...e.data.bendOffset };
+      if (e.data?.waypoints?.length) flow.waypoints = e.data.waypoints.map(point => ({ ...point }));
       // Persist the ports Tidy routed the flow through so the routing survives a reload.
       if (typeof e.sourceHandle === 'string') {
         flow.sourceHandle = e.sourceHandle;
@@ -103,9 +137,9 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
 }
 
 export function analysisModelJson(model: TmForgeModel, documentJson: string): string {
-  const hasLayout = (flow: TmForgeFlow) => flow.labelAnchor != null || flow.labelOffset || flow.bendOffset || flow.sourceHandle || flow.targetHandle;
+  const hasLayout = (flow: TmForgeFlow) => flow.labelAnchor != null || flow.labelOffset || flow.bendOffset || flow.waypoints || flow.sourceHandle || flow.targetHandle;
   if (!model.flows.some(hasLayout) && !model.diagrams?.some(page => page.flows.some(hasLayout))) return documentJson;
-  const withoutLayout = ({ labelOffset, labelAnchor, bendOffset, sourceHandle, targetHandle, ...semantic }: TmForgeFlow) => semantic;
+  const withoutLayout = ({ labelOffset, labelAnchor, bendOffset, waypoints, sourceHandle, targetHandle, ...semantic }: TmForgeFlow) => semantic;
   return JSON.stringify({ ...model, flows: model.flows.map(withoutLayout),
     diagrams: model.diagrams?.map(page => ({ ...page, flows: page.flows.map(withoutLayout) })) });
 }
@@ -144,7 +178,8 @@ export function fromModel(model: TmForgeModel): { nodes: DfdNode[]; edges: DfdEd
       label: f.name,
       type: 'flow',
       markerEnd: { type: MarkerType.ArrowClosed },
-      data: { properties: f.properties ?? {}, labelOffset: f.labelOffset, labelAnchor: f.labelAnchor ?? undefined, bendOffset: f.bendOffset ?? undefined },
+      data: { properties: f.properties ?? {}, labelOffset: f.labelOffset, labelAnchor: f.labelAnchor ?? undefined,
+        bendOffset: f.bendOffset ?? undefined, waypoints: f.waypoints?.length ? f.waypoints.map(point => ({ ...point })) : undefined },
     };
     // Only set the ports when the flow carries them (a Tidy-routed model); leaving the keys off an
     // unrouted flow lets React Flow place the line on its default port.

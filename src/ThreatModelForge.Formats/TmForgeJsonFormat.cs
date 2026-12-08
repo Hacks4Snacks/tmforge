@@ -656,6 +656,11 @@ namespace ThreatModelForge.Formats
                         ((Connector)surface.Lines[connector]).BendOffset = (bend.X, bend.Y);
                     }
 
+                    if (flow.Waypoints is { Count: > 0 } points)
+                    {
+                        ((Connector)surface.Lines[connector]).Waypoints = points.Select(point => (point.X, point.Y)).ToArray();
+                    }
+
                     if (!string.IsNullOrEmpty(flow.Id))
                     {
                         originalIds?[connector] = flow.Id;
@@ -746,6 +751,7 @@ namespace ThreatModelForge.Formats
                     Target = connector.TargetGuid.ToString(),
                     Name = DiagramElementHelper.GetName(connector),
                     BendOffset = connector.BendOffset is { } bend ? new TmForgeJsonPoint { X = bend.X, Y = bend.Y } : null,
+                    Waypoints = connector.Waypoints?.Select(point => new TmForgeJsonPoint { X = point.X, Y = point.Y }).ToArray(),
                     Properties = DiagramElementHelper.GetCustomProperties(connector),
                 });
             }

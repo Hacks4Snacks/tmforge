@@ -119,6 +119,18 @@ namespace ThreatModelForge.Formats
             {
                 string flowPath = path + ".flows[" + index.ToString(CultureInfo.InvariantCulture) + "]";
                 Identity(flow, flowPath, identities, diagnostics);
+                if (Find(flow, "waypoints", out JsonElement points) && points.ValueKind == JsonValueKind.Array)
+                {
+                    if (points.GetArrayLength() > 64 || (points.GetArrayLength() > 0 && Find(flow, "bendOffset", out JsonElement curve) && curve.ValueKind != JsonValueKind.Null))
+                    {
+                        JsonDocumentPreflight.Add(diagnostics, "input.invalid-value", flowPath + ".waypoints", "Use at most 64 waypoints, without a separate bend offset.");
+                    }
+                    else if (points.EnumerateArray().Any(point => !ValidCoordinate(point, "x") || !ValidCoordinate(point, "y")))
+                    {
+                        JsonDocumentPreflight.Add(diagnostics, "input.invalid-value", flowPath + ".waypoints", "Each waypoint requires integer x and y coordinates within one million diagram units.");
+                    }
+                }
+
                 if (Find(flow, "bendOffset", out JsonElement bend) && bend.ValueKind == JsonValueKind.Object)
                 {
                     foreach (string axis in new[] { "x", "y" })
@@ -172,6 +184,10 @@ namespace ThreatModelForge.Formats
                 identities.Add(guid, path);
             }
         }
+
+        private static bool ValidCoordinate(JsonElement point, string axis)
+            => Find(point, axis, out JsonElement coordinate) && coordinate.ValueKind == JsonValueKind.Number
+                && coordinate.TryGetInt32(out int number) && Math.Abs((long)number) <= 1000000;
 
         private static string Text(JsonElement value, string name)
             => Find(value, name, out JsonElement member) && member.ValueKind == JsonValueKind.String ? member.GetString() ?? string.Empty : string.Empty;

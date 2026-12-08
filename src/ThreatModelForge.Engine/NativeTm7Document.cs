@@ -222,7 +222,7 @@ namespace ThreatModelForge.Engine
             });
             bool needsState = canvas.Analysis != null || canvas.WorkflowGuide != null || offsets.Values.Any(offset => offset.X != 0 || offset.Y != 0)
                 || (canvas.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? canvas.Flows ?? Array.Empty<TmForgeFlowDto>())
-                    .Any(flow => flow.BendOffset != null || flow.LabelOffset != null || flow.LabelAnchor != null || flow.SourceHandle != null || flow.TargetHandle != null);
+                    .Any(flow => flow.BendOffset != null || flow.Waypoints is { Count: > 0 } || flow.LabelOffset != null || flow.LabelAnchor != null || flow.SourceHandle != null || flow.TargetHandle != null);
             if (!needsState)
             {
                 model.Save(output);
@@ -384,6 +384,7 @@ namespace ThreatModelForge.Engine
             Dictionary<Guid, Connector> nativeFlows = native.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>().ToDictionary(flow => flow.Guid);
             foreach (Connector projectedFlow in projected.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>())
             {
+                projectedFlow.Waypoints = null;
                 if (projectedFlow.BendOffset is not { } bend)
                 {
                     continue;
@@ -422,7 +423,7 @@ namespace ThreatModelForge.Engine
         {
             model.Analysis,
             Flows = (model.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? model.Flows ?? Array.Empty<TmForgeFlowDto>())
-                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.BendOffset, flow.LabelOffset, flow.LabelAnchor, flow.SourceHandle, flow.TargetHandle }),
+                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.BendOffset, flow.Waypoints, flow.LabelOffset, flow.LabelAnchor, flow.SourceHandle, flow.TargetHandle }),
         };
 
         private static TmForgePointDto Anchor(DrawingSurfaceModel page)
