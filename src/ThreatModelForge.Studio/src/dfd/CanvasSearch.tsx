@@ -1,13 +1,6 @@
-import { useEffect, useId, useMemo, useState } from 'react';
-
-/** One searchable item: a placed node or a flow, with the page it lives on. */
-export interface SearchItem {
-  id: string;
-  name: string;
-  kind: string;
-  pageId: string;
-  pageName: string;
-}
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { compareNatural, type SearchItem } from './outline';
+export type { SearchItem } from './outline';
 
 const KIND_LABEL: Record<string, string> = {
   process: 'Process',
@@ -29,19 +22,29 @@ const MAX_RESULTS = 12;
 export function CanvasSearch({ items, onJump }: { items: SearchItem[]; onJump: (item: SearchItem) => void }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [flowIndex, setFlowIndex] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const q = query.trim().toLowerCase();
+  const expanded = Boolean(q) || flowIndex;
 
   const matches = useMemo(() => {
-    if (!q) {
+    if (!q && !flowIndex) {
       return [];
     }
     const terms = q.split(/\s+/);
-    return items.filter(item => {
-      const description = `${item.name} ${KIND_LABEL[item.kind] ?? item.kind} ${item.pageName}`.toLowerCase();
-      return terms.every(term => description.includes(term));
+    const filtered = items.filter(item => {
+      if (flowIndex && item.kind !== 'flow') return false;
+      const description = [item.name, KIND_LABEL[item.kind] ?? item.kind, item.pageName, item.alias, item.endpoints].join(' ').toLowerCase();
+      return terms.every(term => /^f\d+$/.test(term)
+        ? item.kind === 'flow' && [item.alias, item.id, item.name.match(/^F\d+\b/i)?.[0]].some(id => id?.toLowerCase() === term)
+        : description.includes(term));
     });
-  }, [items, q]);
+    const address = terms.find(term => /^f\d+$/.test(term));
+    const stableMatch = (item: SearchItem) => (item.alias || item.id).toLowerCase() === address;
+    return address || flowIndex ? filtered.sort((left, right) => Number(stableMatch(right)) - Number(stableMatch(left))
+      || compareNatural(left.alias || left.name, right.alias || right.name) || compareNatural(left.pageName, right.pageName)) : filtered;
+  }, [items, q, flowIndex]);
 
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const start = Math.floor(selected / MAX_RESULTS) * MAX_RESULTS;
@@ -51,23 +54,23 @@ export function CanvasSearch({ items, onJump }: { items: SearchItem[]; onJump: (
     if (selectedId) document.getElementById(selectedId)?.scrollIntoView?.({ block: 'nearest' });
   }, [selectedId]);
 
-  const jump = (item: SearchItem) => {
-    onJump(item);
-    setQuery('');
-  };
+  const close = () => { setFlowIndex(false); setQuery(''); setActive(0); };
+  const jump = (item: SearchItem) => { onJump(item); close(); };
 
   return (
-    <div className="canvas-search" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setQuery(''); }}>
+    <div className="canvas-search" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}>
+      <div className="canvas-search-field">
       <input
+        ref={input}
         className="canvas-search-input"
         type="search"
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={Boolean(q)}
-        aria-controls={q ? listId : undefined}
+        aria-expanded={expanded}
+        aria-controls={expanded ? listId : undefined}
         aria-activedescendant={selectedId}
-        placeholder="Find element"
-        aria-label="Find an element or flow on the canvas"
+        placeholder={flowIndex ? 'Find a flow' : 'Find element or flow'}
+        aria-label={flowIndex ? 'Search model-wide flow index' : 'Find an element or flow on the canvas'}
         value={query}
         onChange={(event) => { setActive(0); setQuery(event.target.value); }}
         onKeyDown={(event) => {
@@ -80,12 +83,16 @@ export function CanvasSearch({ items, onJump }: { items: SearchItem[]; onJump: (
             setActive(event.key === 'Home' ? 0 : event.key === 'End' ? matches.length - 1 : Math.max(0, Math.min(matches.length - 1, selected + step)));
           } else if (event.key === 'Escape') {
             event.preventDefault();
-            setQuery('');
+            close();
           }
         }}
       />
-      {q ? (
-        <div className="canvas-search-results"><ul id={listId} role="listbox" aria-label="Matching objects">
+      <button type="button" className="flow-index-toggle" aria-label="Go to flow" aria-pressed={flowIndex} title="Go to flow across sheets"
+        onClick={() => { setFlowIndex(!flowIndex); setQuery(''); setActive(0); input.current?.focus(); }}>F#</button>
+      </div>
+      {expanded ? (
+        <div className="canvas-search-results">{flowIndex && <div className="flow-index-heading">Flow index <span>{matches.length}</span></div>}
+        <ul id={listId} role="listbox" aria-label={flowIndex ? 'Flow index' : 'Matching objects'}>
           {matches.length === 0 ? (
             <li className="canvas-search-empty">No matches</li>
           ) : (
@@ -95,7 +102,9 @@ export function CanvasSearch({ items, onJump }: { items: SearchItem[]; onJump: (
                   <span className="canvas-search-name">{item.name}</span>
                   <span className="canvas-search-meta">
                     {KIND_LABEL[item.kind] ?? item.kind} · {item.pageName}
+                    {item.alias && !item.name.toLowerCase().startsWith(`${item.alias.toLowerCase()}:`) && ` · ${item.alias}`}
                   </span>
+                  {item.endpoints && <span className="canvas-search-meta">{item.endpoints}</span>}
               </li>
             ))
           )}

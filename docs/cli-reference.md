@@ -1059,8 +1059,20 @@ Build a model from a manifest. The whole model is built in memory and written **
 bad manifest never leaves a half-built model; re-running regenerates the model idempotently.
 
 ```text
-tmforge apply <manifest.json> [--out <model>] [--format <id>] [--force] [--dry-run] [--json]
+tmforge apply <manifest.json> [--out <model>] [--format <id>] [--workflow-ledger <analysis.json>] [--force] [--dry-run] [--json]
 ```
+
+For native output, `--workflow-ledger` verifies the declared flows against the generated graph and embeds a compact
+workflow guide for Studio. `--dry-run` also checks the guide without writing a file. Without the option, model generation is unchanged.
+
+To migrate an **existing** native model without rebuilding its diagram, template, or threat register:
+
+```bash
+tmforge import-workflows model.tm7 --ledger analysis.json --out model.workflows.tm7
+```
+
+The output must be a new `.tm7` file. A mismatched inventory, direction, sheet, label, or unsupported path/link
+is rejected before publication. Reviewers need only the resulting native file; the ledger remains the authoring source.
 
 | Option | Meaning |
 | --- | --- |

@@ -17,6 +17,33 @@ function setup(onJump: (item: SearchItem) => void = vi.fn()) {
 }
 
 describe('CanvasSearch', () => {
+  it('browses only flows by stable address and gives canonical hits precedence over local labels', () => {
+    const jump = vi.fn();
+    const flows = [{ ...ITEMS[2], id: 'later', name: 'F2: Other', alias: 'F96' }, { ...ITEMS[2], id: 'first', name: 'F1: Start', alias: 'F2' }];
+    render(<CanvasSearch items={[ITEMS[0], ...flows]} onJump={jump} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Go to flow' }));
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([expect.stringContaining('Start'), expect.stringContaining('Other')]);
+    const input = screen.getByRole('combobox', { name: 'Search model-wide flow index' });
+    fireEvent.change(input, { target: { value: 'F2' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(jump).toHaveBeenCalledWith(flows[1]);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('resolves exact stable or displayed flow IDs across sheets and shows both endpoints', () => {
+    const jump = vi.fn();
+    const flow = { ...ITEMS[2], id: 'native-guid', alias: 'F8', name: 'F1: Deliver action', endpoints: 'Task hub → Backend' };
+    render(<CanvasSearch items={[{ ...flow, id: 'other', alias: 'F80', name: 'F80: Read job' }, flow]} onJump={jump} />);
+    const input = screen.getByRole('combobox');
+    for (const query of ['f8', 'F1 auth', 'task backend']) {
+      fireEvent.change(input, { target: { value: query } });
+      const option = screen.getByRole('option', { name: /Deliver action.*Auth.*F8.*Task hub.*Backend/ });
+      if (query === 'f8') expect(screen.getAllByRole('option')).toHaveLength(1);
+      fireEvent.click(option);
+      expect(jump).toHaveBeenLastCalledWith(flow);
+    }
+  });
+
   it('finds page-qualified names and reaches matches beyond the first twelve by keyboard or paging', () => {
     const items = Array.from({ length: 14 }, (_, index) => ({ ...ITEMS[0], id: `obj${index}`, pageId: `page${index}`, pageName: `Region ${index + 1}` }));
     const jump = vi.fn();

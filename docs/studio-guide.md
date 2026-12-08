@@ -75,11 +75,23 @@ workspace**, you can still undo the clear after a reload if the workspace is sti
 
 ### Reviewing a large model
 
-Use **Find element** to search names, kinds, and page names together. For example, `Gateway Region 13`
-distinguishes gateways on different pages. Use the arrow keys and `Enter` to frame a result on its page.
+Use **Go to flow** (`F#`, beside the canvas search) to browse all sheets by stable flow ID. Type `F8` for exact matches,
+not `F80`. Results show the sheet, connector label, and both endpoints. When a sheet-local number is also a stable ID
+elsewhere, the stable match comes first. Choose the row or press `Enter` to open its sheet and highlight the arrow
+and both ends. Ordinary canvas search also matches names, kinds, pages, and flow endpoints.
 
-Open **Outline** to follow numbered flows or see objects grouped by boundary. Select a row to inspect
-the object or both ends of a flow. **Model order** follows the file; **Name order** sorts by name.
+Open a guided `.tm7` and choose **Workflows**. **Embedded in model** means no companion file is needed, even after
+closing and reopening the model. Choose a named path to see its steps;
+**Next** names the destination before moving. A **Continues on** link appears at the end of a path only when the author
+declared it. **Related view** opens context, not another execution step. **Back** returns to the originating step.
+For an older model, use **Open ledger** to attach the matching Strider `analysis.json`, then **Download guided .tm7 copy**
+to migrate it once. Attachment alone is temporary; the download does not overwrite the original. Only path names,
+stable flow IDs, endpoint/sheet bindings and explicit links are embedded, not the findings or evidence text.
+If the native state or a referenced step no longer matches, navigation is disabled; import a matching current ledger.
+Other editors may discard TMForge-specific state. A file with no declarations still supports **Go to flow**, not inferred workflows.
+
+Open **Outline** to browse the current sheet's inventory or see objects grouped by boundary. This is not execution
+order. Select a row to inspect the object or both ends of a flow. **Model order** follows the file; **Name order** sorts by name.
 **Boundary-crossing only** filters the list without renumbering it. Use the previous/next controls or
 `Alt+Up` / `Alt+Down` to step through flows. Click blank canvas to clear highlights.
 

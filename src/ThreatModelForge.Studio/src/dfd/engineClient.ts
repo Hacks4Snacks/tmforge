@@ -638,6 +638,7 @@ export function toModel(dto: components['schemas']['TmForgeModelDto']): TmForgeM
     schema: 'tmforge-json',
     version: '0.1',
     metadata: dto.metadata ?? undefined,
+    ...(dto.workflowGuide ? { workflowGuide: dto.workflowGuide } : {}),
     notes: dto.notes?.map(note => ({
       id: Number(note.id ?? 0),
       message: note.message ?? undefined,

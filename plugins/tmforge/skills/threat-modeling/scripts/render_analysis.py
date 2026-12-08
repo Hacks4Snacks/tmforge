@@ -142,6 +142,58 @@ def handoff(flow: JsonObject, elements: dict[str, JsonObject]) -> str:
     return f"{review_text(source['name'])} -> {review_text(target['name'])}"
 
 
+def append_flow_index(
+    lines: list[str], document: JsonObject, *, link_sheets: bool
+) -> None:
+    elements = {
+        str(item["id"]): item for item in as_object_list(document.get("elements")) or []
+    }
+    sheets = {
+        str(item["id"]): item for item in as_object_list(document.get("pages")) or []
+    }
+    visits: dict[str, list[str]] = {}
+    for number, path in enumerate(
+        as_object_list(document.get("workflowPaths")) or [], 1
+    ):
+        for step, flow_id in enumerate(as_string_list(path.get("flowIds")) or [], 1):
+            visits.setdefault(flow_id, []).append(
+                f"[{review_text(path['name'])} · {step}](#path-{number}-step-{step})"
+            )
+    rows: list[tuple[object, ...]] = []
+    for flow in sorted(
+        as_object_list(document.get("flows")) or [],
+        key=lambda item: natural_key(str(item["id"])),
+    ):
+        flow_id = str(flow["id"])
+        sheet = sheets.get(str(elements[str(flow["sourceId"])].get("pageId")))
+        location = review_text(sheet["name"]) if sheet else "Default sheet"
+        if sheet and link_sheets:
+            location = f"[{location}](#sheet-{str(sheet['id']).lower()})"
+        rows.append(
+            (
+                f'<a id="flow-{flow_id.lower()}"></a>{flow_id}',
+                location,
+                display_id(flow),
+                review_text(flow["name"]),
+                handoff(flow, elements),
+                "\n".join(visits.get(flow_id, [])) or "None declared",
+            )
+        )
+    lines.extend(
+        (
+            "## Flow Index",
+            "",
+            "Flow IDs are addresses. Only declared workflow steps imply traversal order.",
+            "",
+        )
+    )
+    append_table(
+        lines,
+        ("Stable ID", "Sheet", "Display ID", "Flow", "Handoff", "Workflow steps"),
+        rows,
+    )
+
+
 def append_review_context(lines: list[str], document: JsonObject) -> None:
     """Include annotated objects even when they are not on a declared workflow path."""
     elements = {
@@ -178,7 +230,12 @@ def render_flowchart(document: JsonObject) -> list[str]:
         page_lines: list[str] = []
         for page, view in page_views(document):
             page_lines.extend(
-                (f"### {markdown(page['id'])}: {markdown(page['name'])}", "")
+                (
+                    f'<a id="sheet-{str(page["id"]).lower()}"></a>',
+                    "",
+                    f"### {markdown(page['id'])}: {markdown(page['name'])}",
+                    "",
+                )
             )
             page_lines.extend(render_flowchart(view))
         return page_lines
@@ -252,7 +309,11 @@ def render_sequence(document: JsonObject) -> list[str]:
             for item in as_object_list(document.get("evidence")) or []
         }
         path_lines: list[str] = []
-        for path in as_object_list(document.get("workflowPaths")) or []:
+        paths = as_object_list(document.get("workflowPaths")) or []
+        destinations = {
+            str(path["name"]): number for number, path in enumerate(paths, 1)
+        }
+        for number, path in enumerate(paths, 1):
             steps = [
                 flows_by_id[flow_id]
                 for flow_id in as_string_list(path.get("flowIds")) or []
@@ -271,6 +332,8 @@ def render_sequence(document: JsonObject) -> list[str]:
                 )
             path_lines.extend(
                 (
+                    f'<a id="path-{number}"></a>',
+                    "",
                     f"### {heading}",
                     "",
                     f"Evidence: {join_values(path.get('evidenceIds'))}",
@@ -290,8 +353,8 @@ def render_sequence(document: JsonObject) -> list[str]:
                 ),
                 (
                     (
-                        position,
-                        step["id"],
+                        f'<a id="path-{number}-step-{position}"></a>{position}',
+                        f"[{step['id']}](#flow-{str(step['id']).lower()})",
                         handoff(step, elements_by_id),
                         *(
                             (review_text(step.get("reviewContext")),)
@@ -306,6 +369,24 @@ def render_sequence(document: JsonObject) -> list[str]:
                     for position, step in enumerate(steps, 1)
                 ),
             )
+            for link in as_object_list(path.get("links")) or []:
+                target = str(link["path"])
+                target_number = destinations[target]
+                target_steps = as_string_list(paths[target_number - 1].get("flowIds")) or []
+                first_flow = flows_by_id[target_steps[0]]
+                sheet = pages_by_id.get(
+                    str(elements_by_id[str(first_flow["sourceId"])].get("pageId"))
+                )
+                label = (
+                    "Continues on" if link["kind"] == "continues-on" else "Related view"
+                )
+                location = f"{review_text(sheet['name'])} / " if sheet else ""
+                path_lines.extend(
+                    (
+                        f"{label}: [{location}{review_text(target)}](#path-{target_number}) ({join_values(link.get('evidenceIds'))})",
+                        "",
+                    )
+                )
         return path_lines or ["No evidenced workflow path was identified.", ""]
     if document.get("pages"):
         page_lines: list[str] = []
@@ -516,6 +597,8 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
     )
 
     append_review_context(lines, document)
+    if document.get("pages") or "workflowPaths" in document:
+        append_flow_index(lines, document, link_sheets=True)
     lines.extend(("## Flowchart", ""))
     lines.extend(render_flowchart(document))
     heading = (
@@ -704,6 +787,11 @@ def render_threat_model(
         [(len(boundaries), len(elements), len(flows), len(assets), len(threat_actors))],
     )
     append_review_context(lines, document)
+    if document.get("pages") or "workflowPaths" in document:
+        if standalone:
+            append_flow_index(lines, document, link_sheets=False)
+        else:
+            lines.extend(("[Flow index](./data-flow.md#flow-index)", ""))
     if "workflowPaths" in document:
         if standalone:
             lines.extend(("## Workflow Paths", ""))

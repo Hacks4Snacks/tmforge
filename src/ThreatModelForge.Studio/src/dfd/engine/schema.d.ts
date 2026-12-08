@@ -922,6 +922,7 @@ export interface components {
             version?: null | string;
             metadata?: null | components["schemas"]["MetaInformation"];
             notes?: null | components["schemas"]["Note"][];
+            workflowGuide?: null | components["schemas"]["WorkflowGuideDto"];
             elements?: null | components["schemas"]["TmForgeElementDto"][];
             flows?: null | components["schemas"]["TmForgeFlowDto"][];
             diagrams?: null | components["schemas"]["TmForgeDiagramDto"][];
@@ -933,6 +934,29 @@ export interface components {
             x?: number | string;
             /** Format: int32 */
             y?: number | string;
+        };
+        WorkflowBindingDto: {
+            source?: string;
+            target?: string;
+            sheet?: null | string;
+        };
+        WorkflowGuideDto: {
+            /** Format: int32 */
+            version?: number | string;
+            stale?: boolean;
+            paths?: components["schemas"]["WorkflowPathDto"][];
+            bindings?: {
+                [key: string]: components["schemas"]["WorkflowBindingDto"];
+            };
+        };
+        WorkflowLinkDto: {
+            kind?: string;
+            path?: string;
+        };
+        WorkflowPathDto: {
+            name?: string;
+            flowIds?: string[];
+            links?: null | components["schemas"]["WorkflowLinkDto"][];
         };
     };
     responses: never;

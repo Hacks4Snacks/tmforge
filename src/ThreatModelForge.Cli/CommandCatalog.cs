@@ -39,6 +39,7 @@ namespace ThreatModelForge.Cli
             new CommandInfo("report", "Generate an HTML or Markdown report, or an SVG diagram, from a threat model.", "output, format, bytes", ReportCommand.Run),
             new CommandInfo("convert", "Convert a threat model between file formats.", "input, output, format, diagnostics[]{code,severity,path,message}", ConvertCommand.Run),
             new CommandInfo("apply", "Build a model from a declarative JSON manifest (all-or-nothing).", "output, format, dryRun, boundaries, elements, flows", ApplyCommand.Run),
+            new CommandInfo("import-workflows", "Create a separate native copy with embedded workflows from a matching ledger.", "input, output, bytes", ImportWorkflowsCommand.Run),
             new CommandInfo("export", "Export a model as a declarative JSON manifest.", "output, boundaries, elements, flows", ExportCommand.Run),
             new CommandInfo("git-setup", "Wire git to use tmforge for .tm7 diff/merge (or --print the commands).", null, GitSetupCommand.Run),
             new CommandInfo("mcp", "Run an MCP server over stdio for AI agents (exposes the engine + authoring facade as tools).", null, McpCommand.Run),

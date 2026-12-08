@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildOutline, compareNatural, NO_BOUNDARY_GROUP } from './outline';
+import { buildOutline, buildReviewIndex, compactWorkflowGuide, compareNatural, NO_BOUNDARY_GROUP, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths } from './outline';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
 function node(id: string, type: DfdKind, label: string, x: number, y: number, w: number, h: number, properties?: Record<string, string>): DfdNode {
@@ -31,7 +31,36 @@ function sampleNodes(): DfdNode[] {
   ];
 }
 
-describe('compareNatural', () => {
+describe('workflow navigation', () => {
+  it('binds only declared steps by stable identity and refuses a stale or disconnected ledger', () => {
+    const nodes = sampleNodes();
+    const edges = [edge('F96', 'p1', 'ds1', 'F3: Route'), edge('F2', 'x1', 'p1', 'F1: Submit')];
+    const index = buildReviewIndex([{ id: 'one', name: 'Site', nodes, edges }]);
+    const declared = { name: 'Create', flowIds: ['F2', 'F96'], evidenceIds: ['E001'] };
+    const document = { schemaVersion: 1, evidence: [{ id: 'E001', type: 'source' }], pages: [{ id: 'PG1', name: 'Site' }], elements: nodes.map(item => ({ id: item.id, pageId: 'PG1' })),
+      flows: [{ id: 'F96', name: 'Route', displayId: 'F3', sourceId: 'p1', targetId: 'ds1' }, { id: 'F2', name: 'Submit', displayId: 'F1', sourceId: 'x1', targetId: 'p1' }],
+      workflowPaths: [declared] };
+    const resolve = (data: unknown) => resolveReviewPaths(readWorkflowLedger(data), index.flows);
+    expect(resolve(document)[0].steps.map(step => step.id)).toEqual(['F2', 'F96']);
+    const embedded = compactWorkflowGuide(resolve(document));
+    expect(resolveEmbeddedPaths(embedded, [...index.flows].reverse())).toEqual(resolve(document));
+    expect(embedded.paths?.[0].flowIds).toEqual(['F2', 'F96']);
+    expect(JSON.stringify(embedded)).not.toContain('evidence');
+    expect(() => resolveEmbeddedPaths(embedded, index.flows.slice(1))).toThrow(/stale/);
+    expect(() => resolveEmbeddedPaths(embedded, index.flows.map(flow => ({ ...flow, sourceRef: 'different' })))).toThrow(/stale/);
+    expect(() => resolveEmbeddedPaths({ ...embedded, version: 2 }, index.flows)).toThrow(/version/);
+    expect(resolve({ ...document, workflowPaths: [] })).toEqual([]);
+    expect(() => resolve({ ...document, pages: [{ id: 'PG1', name: 'Other' }] })).toThrow(/does not match/);
+    expect(() => resolve({ ...document, flows: [document.flows[0], document.flows[0]] })).toThrow(/inventories/);
+    expect(() => resolve({ ...document, flows: [{ ...document.flows[0], targetId: 'x1' }, document.flows[1]] })).toThrow(/does not match/);
+    expect(() => resolve({ ...document, workflowPaths: [{ ...declared, flowIds: ['F96', 'F2'] }] })).toThrow(/Disconnected/);
+    expect(() => resolve({ ...document, workflowPaths: [{ ...declared, flowIds: ['F80'] }] })).toThrow(/missing flow/);
+    expect(() => resolve({ ...document, workflowPaths: [{ ...declared, links: [{ kind: 'related-view', path: 'Unknown', evidenceIds: ['E001'] }] }] })).toThrow(/workflow link/);
+    expect(() => resolve({ ...document, evidence: [{ id: 'E001', type: 'assumption' }] })).toThrow(/evidence/);
+  });
+  });
+
+  describe('compareNatural', () => {
   it('compares digit runs as numbers, so F2 sorts before F10', () => {
     expect(compareNatural('F2: send', 'F10: send')).toBeLessThan(0);
     expect(['F10', 'F2', 'F1'].sort(compareNatural)).toEqual(['F1', 'F2', 'F10']);
@@ -45,6 +74,16 @@ describe('compareNatural', () => {
 });
 
 describe('buildOutline — flows', () => {
+  it('indexes native flow and endpoint aliases independently of display names and page order', () => {
+    const nodes = sampleNodes();
+    nodes[2].data.properties = { Alias: 'P4' };
+    const flow = { ...edge('native-flow', 'p1', 'ds1', 'F1: Store'), data: { properties: { Alias: 'F96' } } };
+    const index = buildReviewIndex([{ id: 'one', name: 'Intake', nodes: [], edges: [] }, { id: 'two', name: 'Delivery', nodes, edges: [flow] }]);
+    expect(index.flows).toEqual([{ id: 'native-flow', name: 'F1: Store', alias: 'F96', pageId: 'two', pageName: 'Delivery',
+      kind: 'flow', sourceRef: 'P4', targetRef: 'ds1', endpoints: 'P1: API server → DS1: Secret' }]);
+    expect(index.items).toContain(index.flows[0]);
+  });
+
   it('numbers every flow in the model order by default', () => {
     const flows = buildOutline(sampleNodes(), [edge('f2', 'p1', 'ds1', 'F2: read'), edge('f1', 'x1', 'p1', 'F1: create')]).flows;
 

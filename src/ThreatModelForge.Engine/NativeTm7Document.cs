@@ -4,6 +4,7 @@ namespace ThreatModelForge.Engine
     using System.Security.Cryptography;
     using System.Text;
     using System.Text.Json;
+    using System.Text.Json.Nodes;
     using System.Xml;
     using System.Xml.Linq;
     using System.Xml.Schema;
@@ -46,8 +47,13 @@ namespace ThreatModelForge.Engine
             using MemoryStream input = new MemoryStream(original, writable: false);
             ThreatModel native = ThreatModel.Load(input);
             XDocument before = Serialize(native);
-            StudioState? state = ReadState(retained, native);
-            TmForgeModelDto baseline = WithNativeThreatScopes(state?.Model ?? ModelDtoMapper.ToDto(native), native);
+            StudioState? state = ReadState(retained, native, out bool carriedGuide);
+            TmForgeModelDto baseline = RestoredCanvas(state?.Model ?? ModelDtoMapper.ToDto(native), native, state == null && carriedGuide);
+            if (edited.WorkflowGuide == null && baseline.WorkflowGuide != null)
+            {
+                edited = WithThreats(edited, edited.Threats, edited.Notes, baseline.WorkflowGuide);
+            }
+
             TranslateCoordinates(native, state, -1);
             XDocument editableBefore = Serialize(native);
             ThreatModel beforeProjection = ModelDtoMapper.ToModel(baseline);
@@ -94,10 +100,17 @@ namespace ThreatModelForge.Engine
             edited = WithoutDeletedThreats(edited, deletedThreatIds);
             ApplyThreats(native, previousThreats, edited.Threats, requested, rules, ruleErrors, deletedThreatIds);
 
-            bool viewChanged = !Same(View(baseline), View(edited));
-            if (XNode.DeepEquals(editableBefore, Serialize(native)) && !viewChanged && native.KnowledgeBase != null)
+            if (XNode.DeepEquals(editableBefore, Serialize(native)) && Same(View(baseline), View(edited)))
             {
-                return original.ToArray();
+                if (edited.WorkflowGuide != null && !Same(baseline.WorkflowGuide, edited.WorkflowGuide))
+                {
+                    return EmbedGuide(original, edited.WorkflowGuide);
+                }
+
+                if (native.KnowledgeBase != null)
+                {
+                    return original.ToArray();
+                }
             }
 
             Dictionary<Guid, TmForgePointDto> positions = native.DrawingSurfaceList.ToDictionary(page => page.Guid, Anchor);
@@ -141,7 +154,52 @@ namespace ThreatModelForge.Engine
         /// <param name="fallback">The native canvas projection.</param>
         /// <returns>The current Studio projection or the native projection after an external edit.</returns>
         internal static TmForgeModelDto RestoreView(byte[] content, ThreatModel native, TmForgeModelDto fallback)
-            => WithNativeThreatScopes(ReadState(ReadXml(content), native)?.Model ?? fallback, native);
+        {
+            StudioState? state = ReadState(ReadXml(content), native, out bool carriedGuide);
+            return RestoredCanvas(state?.Model ?? fallback, native, state == null && carriedGuide);
+        }
+
+        internal static byte[] EmbedGuide(byte[] content, WorkflowGuideDto guide)
+        {
+            XDocument retained = ReadXml(content);
+            using MemoryStream input = new MemoryStream(content, writable: false);
+            ThreatModel native = ThreatModel.Load(input);
+            StudioState? state = ReadState(retained, native);
+            TmForgeModelDto canvas = state?.Model ?? ModelDtoMapper.ToDto(native);
+            if (Same(canvas.WorkflowGuide, guide))
+            {
+                return content.ToArray();
+            }
+
+            XElement? existing = retained.Root!.Element(StudioStateName);
+            if (state != null && existing != null)
+            {
+                JsonNode? preserved = JsonNode.Parse(existing.Value, new JsonNodeOptions { PropertyNameCaseInsensitive = true });
+                JsonNode model = preserved?["model"] ?? throw new InvalidDataException("Invalid native Studio state.");
+                model["workflowGuide"] = JsonSerializer.SerializeToNode(guide, StateOptions);
+                existing.Value = preserved!.ToJsonString();
+            }
+            else
+            {
+                StudioState next = new StudioState { Fingerprint = Fingerprint(native), Model = WithThreats(canvas, canvas.Threats, canvas.Notes, guide) };
+                existing?.Remove();
+                retained.Root.Add(new XElement(StudioStateName, JsonSerializer.Serialize(next, StateOptions)));
+            }
+
+            using MemoryStream output = new MemoryStream();
+            using (XmlWriter writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), OmitXmlDeclaration = retained.Declaration == null, NewLineHandling = NewLineHandling.None }))
+            {
+                retained.Save(writer);
+            }
+
+            byte[] result = output.ToArray();
+            if (result.Length > JsonDocumentPreflight.MaxBytes || !Same(EngineService.ReadModel(result, Tm7Format.FormatId).WorkflowGuide, guide))
+            {
+                throw new InvalidDataException("The workflow guide could not be verified in the standalone native model.");
+            }
+
+            return result;
+        }
 
         /// <summary>Writes a new TM7 while retaining presentation unavailable in MTMT's model.</summary>
         /// <param name="model">The prepared native document.</param>
@@ -162,7 +220,7 @@ namespace ThreatModelForge.Engine
                 X = Anchor(page).X - positions[page.Guid].X,
                 Y = Anchor(page).Y - positions[page.Guid].Y,
             });
-            bool needsState = canvas.Analysis != null || offsets.Values.Any(offset => offset.X != 0 || offset.Y != 0)
+            bool needsState = canvas.Analysis != null || canvas.WorkflowGuide != null || offsets.Values.Any(offset => offset.X != 0 || offset.Y != 0)
                 || (canvas.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? canvas.Flows ?? Array.Empty<TmForgeFlowDto>())
                     .Any(flow => flow.BendOffset != null || flow.LabelOffset != null || flow.LabelAnchor != null || flow.SourceHandle != null || flow.TargetHandle != null);
             if (!needsState)
@@ -218,8 +276,13 @@ namespace ThreatModelForge.Engine
             }
         }
 
-        private static TmForgeModelDto WithNativeThreatScopes(TmForgeModelDto canvas, ThreatModel native)
+        private static TmForgeModelDto RestoredCanvas(TmForgeModelDto canvas, ThreatModel native, bool staleGuide)
         {
+            if (staleGuide)
+            {
+                canvas = WithThreats(canvas, canvas.Threats, canvas.Notes, new WorkflowGuideDto { Version = 1, Stale = true });
+            }
+
             IReadOnlyList<Note>? notes = native.Notes.Count > 0 ? native.Notes.ToArray() : canvas.Notes;
             if (canvas.Threats == null)
             {
@@ -265,18 +328,22 @@ namespace ThreatModelForge.Engine
             return WithThreats(canvas, canvas.Threats?.Where(threat => !deleted.Contains(threat.Id)).ToArray(), canvas.Notes);
         }
 
-        private static TmForgeModelDto WithThreats(TmForgeModelDto canvas, IReadOnlyList<ThreatStateDto>? threats, IReadOnlyList<Note>? notes)
+        private static TmForgeModelDto WithThreats(TmForgeModelDto canvas, IReadOnlyList<ThreatStateDto>? threats, IReadOnlyList<Note>? notes, WorkflowGuideDto? guide = null)
         {
             return new TmForgeModelDto
             {
                 Schema = canvas.Schema, Version = canvas.Version, Metadata = canvas.Metadata, Notes = notes,
                 Diagrams = canvas.Diagrams, Elements = canvas.Elements, Flows = canvas.Flows, Analysis = canvas.Analysis,
-                Threats = threats,
+                Threats = threats, WorkflowGuide = guide ?? canvas.WorkflowGuide,
             };
         }
 
         private static StudioState? ReadState(XDocument document, ThreatModel native)
+            => ReadState(document, native, out _);
+
+        private static StudioState? ReadState(XDocument document, ThreatModel native, out bool carriedGuide)
         {
+            carriedGuide = false;
             XElement? element = document.Root?.Element(StudioStateName);
             if (element == null)
             {
@@ -299,6 +366,7 @@ namespace ThreatModelForge.Engine
                 throw new NotSupportedException("This TM7 contains a newer Studio state version. Update tmforge to edit it without losing that state.");
             }
 
+            carriedGuide = state.Model?.WorkflowGuide != null;
             if (state.Fingerprint != Fingerprint(native))
             {
                 return null;

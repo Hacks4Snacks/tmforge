@@ -442,6 +442,13 @@
   width: 220px;
 }
 
+.canvas-search-field { display: flex; align-items: stretch; position: relative; }
+.canvas-search-field .canvas-search-input { padding-inline-end: 32px; min-width: 0; }
+.flow-index-toggle { position: absolute; inset: 2px 2px 2px auto; width: 28px; border: 0; border-radius: 6px; cursor: pointer;
+  background: var(--surface-2); color: var(--muted); font: 600 11px monospace; }
+.flow-index-toggle:is(:hover, [aria-pressed='true']) { color: var(--action-ink); background: var(--action-bg); }
+.flow-index-heading { display: flex; justify-content: space-between; padding: 4px 8px; color: var(--muted); font-size: 11px; font-weight: 600; }
+
 .canvas-search-input {
   font: inherit;
   font-size: 13px;
@@ -508,6 +515,18 @@
   font-size: 13px;
   font-weight: 600;
 }
+
+.canvas-search-item, .workflow-navigator { overflow-wrap: anywhere; }
+.outline-triggers, .workflow-heading, .workflow-directions { display: flex; align-items: center; gap: 5px; }
+.outline-triggers .val-panel-toggle[aria-expanded='true'] { border-color: var(--action-bg); }
+.workflow-navigator { display: grid; gap: 7px; min-width: 0; }
+.workflow-heading { color: var(--ink); font-size: 12px; }
+.workflow-heading button { margin-inline-start: auto; }
+.workflow-navigator .outline-order { width: 100%; min-width: 0; }
+.workflow-position { color: var(--muted); font-size: 11px; }
+.workflow-next, .workflow-link { white-space: normal; text-align: start; }
+.workflow-next { flex: 1; }
+.workflow-steps { overflow-y: auto; max-height: 24vh; }
 
 .canvas-search-meta {
   font-size: 11px;
@@ -1959,6 +1978,8 @@ a.threat-ref:hover {
   .canvas-tools .outline-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; max-width: none; min-height: 0; }
   .canvas-tools .canvas-search { width: auto; min-width: 0; z-index: 3; }
   .canvas-tools .outline { grid-column: 1 / -1; width: 100%; max-height: 22vh; }
+  .canvas-tools .workflow-navigator { max-height: min(42vh, 360px); }
+  .canvas-tools .outline-triggers .val-off-count { display: none; }
   .canvas-tools .val-panel { width: 100%; min-height: 0; max-width: none; gap: 4px; }
   .analysis-triggers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .analysis-triggers .val-panel-toggle { min-width: 0; padding-inline: 5px; }

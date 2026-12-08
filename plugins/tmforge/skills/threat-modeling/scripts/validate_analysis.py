@@ -1207,7 +1207,9 @@ def validate_document(document: object) -> list[str]:
         for item_id, item in index.items():
             check_evidence_ids(f"{name}.{item_id}", item)
 
-    for path_index, path in enumerate(as_object_list(root.get("workflowPaths")) or []):
+    paths = as_object_list(root.get("workflowPaths")) or []
+    path_names = [path.get("name") for path in paths]
+    for path_index, path in enumerate(paths):
         owner = f"workflowPaths[{path_index}]"
         check_evidence_ids(owner, path)
         if all(
@@ -1226,6 +1228,24 @@ def validate_document(document: object) -> list[str]:
                     f"but {flow_id} starts at {flow['sourceId']}"
                 )
             previous = flow
+
+        destinations: set[str] = set()
+        for link_index, link in enumerate(as_object_list(path.get("links")) or []):
+            link_owner = f"{owner}.links[{link_index}]"
+            destination = str(link.get("path", ""))
+            if destination == path.get("name") or path_names.count(destination) != 1:
+                error(f"{link_owner}: destination must name exactly one other workflow")
+            if destination in destinations:
+                error(f"{link_owner}: duplicate workflow destination {destination}")
+            destinations.add(destination)
+            check_evidence_ids(link_owner, link)
+            if all(
+                evidence.get(ref, {}).get("type") == "assumption"
+                for ref in as_string_list(link.get("evidenceIds")) or []
+            ):
+                error(
+                    f"{link_owner}: assumptions alone do not establish a workflow link"
+                )
 
     for boundary_id, boundary in boundaries.items():
         axis = boundary.get("axis")
