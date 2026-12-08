@@ -533,6 +533,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [activePageId, setActivePageId] = useState<string>(initialActive.id);
   const [nodes, setNodes, onNodesChange] = useNodesState<DfdNode>(initialActive.nodes);
   const [edges, setEdges] = useEdgesState<DfdEdge>(initialActive.edges);
+  const canvasEdges = useMemo(() => edges.map(edge => edge.selected && typeof edge.markerEnd !== 'string'
+    ? { ...edge, markerEnd: { type: MarkerType.ArrowClosed, ...edge.markerEnd, color: 'context-stroke' } }
+    : edge), [edges]);
   const canvasLanes = useMemo(() => flowLaneOffsets(edges), [edges]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [threats, setThreats] = useState<Threat[]>([]);
@@ -2529,7 +2532,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           <FlowLanesContext.Provider value={canvasLanes}>
           <ReactFlow<DfdNode, DfdEdge>
             nodes={nodes}
-            edges={edges}
+            edges={canvasEdges}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}

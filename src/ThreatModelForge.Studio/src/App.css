@@ -1381,8 +1381,15 @@
 
 /* edges */
 .react-flow__edge.flagged .react-flow__edge-path {
-  stroke: #f59e0b;
+  --flow-warning-stroke: #f59e0b;
+  stroke: var(--flow-warning-stroke);
   stroke-width: 2.5;
+}
+
+.canvas-flow .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--flow-warning-stroke, var(--accent));
+  stroke-width: 3.5;
+  filter: drop-shadow(0 0 2px var(--accent));
 }
 
 .react-flow__edge-text {
