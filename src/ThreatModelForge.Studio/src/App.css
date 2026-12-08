@@ -519,6 +519,7 @@
 .canvas-search-item, .workflow-navigator { overflow-wrap: anywhere; }
 .outline-triggers, .workflow-heading, .workflow-directions { display: flex; align-items: center; gap: 5px; }
 .outline-triggers .val-panel-toggle[aria-expanded='true'] { border-color: var(--action-bg); }
+.workflow-refresh { color: var(--unsaved-ink); border-inline-start: 1px solid var(--border); padding-inline-start: 6px; font-size: 11px; white-space: nowrap; }
 .workflow-navigator { display: grid; gap: 7px; min-width: 0; }
 .workflow-heading { color: var(--ink); font-size: 12px; }
 .workflow-heading button { margin-inline-start: auto; }
@@ -1977,6 +1978,8 @@ a.threat-ref:hover {
   .react-flow__panel.canvas-tools { flex-direction: column; align-items: stretch; margin: 8px; max-height: calc(100% - 16px); gap: 4px; }
   .canvas-tools .outline-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; max-width: none; min-height: 0; }
   .canvas-tools .canvas-search { width: auto; min-width: 0; z-index: 3; }
+  .canvas-tools .canvas-search:only-child,
+  .canvas-tools .outline-panel:has(.workflow-refresh) > :is(.canvas-search, .outline-triggers) { grid-column: 1 / -1; }
   .canvas-tools .outline { grid-column: 1 / -1; width: 100%; max-height: 22vh; }
   .canvas-tools .workflow-navigator { max-height: min(42vh, 360px); }
   .canvas-tools .outline-triggers .val-off-count { display: none; }

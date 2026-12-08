@@ -38,7 +38,7 @@ import { FALLBACK_PACKS, FALLBACK_STENCILS } from './stencils';
 import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlineEngine, probeEngine, toBase64, WasmEngineClient, type AnalysisReportFormat, type Finding, type FormatInfo, type IEngineClient, type PackInfo, type PreflightResult, type PropertyDescriptorInfo, type RuleBundle, type RuleInfo, type RulePackInfo, type RuleSource, type StencilInfo, type Threat } from './engineClient';
 import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatEdit, type ThreatScopeOption } from './ThreatsPanel';
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
-import { ModelOutline, WorkflowNavigator } from './ModelOutline';
+import { ModelOutline, WorkflowLedgerPicker, WorkflowNavigator, useWorkflowReview } from './ModelOutline';
 import { buildOutline, buildReviewIndex, compactWorkflowGuide, resolveEmbeddedPaths, type OutlineOrder } from './outline';
 import { DEFAULT_NODE_SIZE, analysisModelJson, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, rectOf, tidyGraph, tidyLabels } from './autosize';
@@ -650,7 +650,13 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const preflightDecision = useRef<((proceed: boolean) => void) | undefined>(undefined);
   const preflightVersion = useRef(0);
   const [reviewPanel, setReviewPanel] = useState<'outline' | 'workflows' | null>(null);
-  const showOutline = reviewPanel === 'outline';
+  const reviewDocumentKey = documentKey.current;
+  useLayoutEffect(() => { setReviewPanel(null); }, [reviewDocumentKey]);
+  const hasOutline = nodes.length > 0 || edges.length > 0;
+  const showOutline = hasOutline && reviewPanel === 'outline';
+  useEffect(() => {
+    if (!hasOutline) setReviewPanel(current => current === 'outline' ? null : current);
+  }, [hasOutline]);
   const [outlineOrder, setOutlineOrder] = useState<OutlineOrder>(loadOutlineOrder);
   const [outlineCrossingOnly, setOutlineCrossingOnly] = useState(false);
   const analysisRequestRef = useRef(0);
@@ -1864,6 +1870,14 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
 
   // Every placed element and flow across all pages, for the canvas search box.
   const { items: searchItems, flows: reviewFlows } = useMemo(() => buildReviewIndex(allPages), [allPages]);
+  const workflows = useWorkflowReview(reviewDocumentKey, reviewFlows, workflowGuide);
+  const workflowTrigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (workflows.ledger) {
+      setCompactPanel('canvas');
+      workflowTrigger.current?.focus({ preventScroll: true });
+    }
+  }, [workflows.ledger]);
 
   // The elements and flows a manual threat can be scoped to (reuses the canvas search index).
   const scopeOptions = useMemo<ThreatScopeOption[]>(
@@ -2460,6 +2474,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           if (snapshot) beginShare({ mode: 'create', json: snapshot.json, pageUrl: window.location.href });
         }}
         onNotes={() => openRail(true)}
+        onLoadWorkflowPaths={workflows.openPicker}
         onMerge={() => {
           mergeOpener.current = document.activeElement as HTMLElement | null;
           interruptEditorWork();
@@ -2555,8 +2570,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             <Panel position="top-left" className="canvas-tools">
               <div className="outline-panel">
                 <CanvasSearch items={searchItems} onJump={jumpToSearchItem} />
-                <div className="outline-triggers">
-                <button
+                {(hasOutline || workflows.visible) && <div className="outline-triggers">
+                {hasOutline && <button
                   type="button"
                   className="val-panel-toggle"
                   onClick={() => setReviewPanel(showOutline ? null : 'outline')}
@@ -2567,14 +2582,16 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                     ▸
                   </span>
                   Outline
-                  <span className="val-off-count">{outline.flows.length} flows</span>
-                </button>
-                <button type="button" className="val-panel-toggle" aria-expanded={reviewPanel === 'workflows'}
-                  onClick={() => setReviewPanel(reviewPanel === 'workflows' ? null : 'workflows')} title="Follow a declared workflow">
+                  {outline.flows.length > 0 && <span className="val-off-count">{outline.flows.length} {outline.flows.length === 1 ? 'flow' : 'flows'}</span>}
+                </button>}
+                {workflows.visible && <button ref={workflowTrigger} type="button" className="val-panel-toggle" aria-expanded={reviewPanel === 'workflows'}
+                  aria-label={workflows.error ? 'Workflows: Needs refresh' : 'Workflows'}
+                  onClick={() => setReviewPanel(reviewPanel === 'workflows' ? null : 'workflows')} title={workflows.error ? 'Refresh stale workflow paths' : 'Follow a declared workflow'}>
                   <span className={`val-caret${reviewPanel === 'workflows' ? ' open' : ''}`} aria-hidden>▸</span> Workflows
-                </button></div>
-                <WorkflowNavigator open={reviewPanel === 'workflows'} documentKey={documentKey.current} flows={reviewFlows}
-                  selectedFlowId={selection.edges[0] ?? null} pageId={activePageId} onJump={jumpToSearchItem} embedded={workflowGuide}
+                  {workflows.error && <span className="workflow-refresh">Needs refresh</span>}
+                </button>}</div>}
+                <WorkflowNavigator open={reviewPanel === 'workflows'} review={workflows}
+                  selectedFlowId={selection.edges[0] ?? null} pageId={activePageId} onJump={jumpToSearchItem}
                   onCopy={downloadWorkflowCopy} />
                 {showOutline && (
                   <ModelOutline
@@ -2723,6 +2740,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           onDelete={deleteSelected}
         />}
       </div>
+      <WorkflowLedgerPicker review={workflows} />
     </div>
     {replacement?.phase === 'confirm' && <div className="modal-backdrop" role="dialog" aria-modal="true"
       aria-label={replacement.action.kind === 'clear' ? 'Clear workspace?' : 'Replace workspace?'}

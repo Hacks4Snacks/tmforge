@@ -153,6 +153,7 @@ interface ToolbarProps {
   /** Opens the three-way merge / conflict-resolution dialog. */
   onMerge: () => void;
   onCompare: () => void;
+  onLoadWorkflowPaths: () => void;
   /** True when the model has changes not yet written to a file. */
   dirty: boolean;
   /** Name of the file the model is bound to (what Save overwrites), or null when unsaved. */
@@ -236,10 +237,11 @@ export function Toolbar(props: ToolbarProps) {
           { id: 'clear', label: 'Clear workspace' },
         ]} onSelect={id => runCommand(id === 'clear' ? props.onClear : id === 'share' ? props.onShare : id === 'notes' ? props.onNotes : undefined)} />
         <ExportMenu formats={props.exportFormats} onExport={format => runCommand(() => props.onExport(format))} />
-        <ToolbarMenu label="Review" ariaLabel="Review" title="Compare or merge models" options={[
+        <ToolbarMenu label="Review" ariaLabel="Review" title="Review model" options={[
           { id: 'compare', label: 'Compare', disabled: !props.engineOnline, hint: props.engineOnline ? undefined : 'Requires the analysis engine' },
           { id: 'merge', label: 'Merge' },
-        ]} onSelect={id => runCommand(id === 'compare' ? props.onCompare : props.onMerge)} />
+          { id: 'workflows', label: 'Load workflow paths' },
+        ]} onSelect={id => runCommand(id === 'compare' ? props.onCompare : id === 'merge' ? props.onMerge : props.onLoadWorkflowPaths)} />
       </div>
 
       <span className="toolbar-div" />

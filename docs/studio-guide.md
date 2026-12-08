@@ -80,18 +80,22 @@ not `F80`. Results show the sheet, connector label, and both endpoints. When a s
 elsewhere, the stable match comes first. Choose the row or press `Enter` to open its sheet and highlight the arrow
 and both ends. Ordinary canvas search also matches names, kinds, pages, and flow endpoints.
 
-Open a guided `.tm7` and choose **Workflows**. **Embedded in model** means no companion file is needed, even after
-closing and reopening the model. Choose a named path to see its steps;
+**Workflows** appears collapsed when the model includes declared paths or you attach a matching ledger. It stays off
+the canvas for an unguided model, regardless of how the model was created. **Embedded in model** means no companion
+file is needed after reopening a guided `.tm7`. Choose a named path to see its steps;
 **Next** names the destination before moving. A **Continues on** link appears at the end of a path only when the author
 declared it. **Related view** opens context, not another execution step. **Back** returns to the originating step.
-For an older model, use **Open ledger** to attach the matching Strider `analysis.json`, then **Download guided .tm7 copy**
-to migrate it once. Attachment alone is temporary; the download does not overwrite the original. Only path names,
+Use **Review > Load workflow paths** to attach the matching Strider `analysis.json` (on a narrow screen, open **More commands** first).
+Then open **Workflows** and choose **Download guided .tm7 copy** to keep those paths. Attachment alone is temporary;
+the download does not overwrite the original. Only path names,
 stable flow IDs, endpoint/sheet bindings and explicit links are embedded, not the findings or evidence text.
-If the native state or a referenced step no longer matches, navigation is disabled; import a matching current ledger.
+If the native state or a referenced step no longer matches, **Workflows** shows **Needs refresh**. Open it for the
+reason and choose **Refresh workflow paths**. Navigation stays disabled until the guide matches.
 Other editors may discard TMForge-specific state. A file with no declarations still supports **Go to flow**, not inferred workflows.
 
-Open **Outline** to browse the current sheet's inventory or see objects grouped by boundary. This is not execution
-order. Select a row to inspect the object or both ends of a flow. **Model order** follows the file; **Name order** sorts by name.
+**Outline** appears collapsed once the current sheet has an object, boundary, or flow; it is hidden on an empty sheet.
+Open it to browse the sheet's inventory or see objects grouped by boundary. This is not execution order. Select a row to
+inspect the object or both ends of a flow. **Model order** follows the file; **Name order** sorts by name.
 **Boundary-crossing only** filters the list without renumbering it. Use the previous/next controls or
 `Alt+Up` / `Alt+Down` to step through flows. Click blank canvas to clear highlights.
 

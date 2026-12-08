@@ -12,6 +12,7 @@ function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineO
       onExport={vi.fn()}
       onMerge={vi.fn()}
       onCompare={vi.fn()}
+      onLoadWorkflowPaths={vi.fn()}
       onAnalyze={vi.fn()}
       onReport={onReport}
       onClear={vi.fn()}
