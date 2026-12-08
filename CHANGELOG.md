@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.15.2](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.1...v0.15.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* Adjust geometry for line flexibility ([#175](https://github.com/Hacks4Snacks/tmforge/issues/175)) ([600e048](https://github.com/Hacks4Snacks/tmforge/commit/600e0480b8b7439eb34efa09e730932bfe4899b5))
+* make cross-sheet threat model reviews self-contained ([#172](https://github.com/Hacks4Snacks/tmforge/issues/172)) ([7f5a552](https://github.com/Hacks4Snacks/tmforge/commit/7f5a552b01b7ddfb90011046a92b907a07558cb8))
+* Reduce UI clutter ([#174](https://github.com/Hacks4Snacks/tmforge/issues/174)) ([9576ef3](https://github.com/Hacks4Snacks/tmforge/commit/9576ef30389c922163d65a4551353d26d7b3353b))
+* retain tidy defined label locations when saving a model ([#176](https://github.com/Hacks4Snacks/tmforge/issues/176)) ([f3036f0](https://github.com/Hacks4Snacks/tmforge/commit/f3036f02b948b7f5e42353bea98ddacbe0e327ad))
+
 ## [0.15.1](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.0...v0.15.1) (2026-12-07)
 
 
