@@ -2099,6 +2099,23 @@ describe('Editor — the outline highlights what it picks', () => {
   });
 });
 
+describe('Flow endpoint selection', () => {
+  it('only enables reconnecting the sole selected flow at a shared port', async () => {
+    const model = chain() as TmForgeModel;
+    Object.assign(model.flows[0], { targetHandle: 'l' });
+    Object.assign(model.flows[1], { source: 'c', target: 'b', targetHandle: 'l' });
+    await mountEditor(model);
+    const reconnectable = () => flow!.getEdges().filter(edge => edge.reconnectable).map(edge => edge.id);
+    const select = (...ids: string[]) => act(() => flow!.setEdges(current => current.map(edge => ({ ...edge, selected: ids.includes(edge.id) }))));
+    expect(reconnectable()).toEqual([]);
+    for (const ids of [['ab'], ['bc'], ['ab', 'bc'], ['ab'], []]) {
+      select(...ids);
+      await waitFor(() => expect(reconnectable()).toEqual(ids.length === 1 ? ids : []));
+    }
+    expect(undoButton()).toBeDisabled();
+  });
+});
+
 describe('Flow label attachment', () => {
   it('straightens or resets only the selected route, each as one undoable edit', async () => {
     const model = chain() as TmForgeModel;

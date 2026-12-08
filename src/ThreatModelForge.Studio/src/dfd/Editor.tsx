@@ -10,11 +10,11 @@ import {
   Panel,
   getNodesBounds as boundsOfNodes,
   getViewportForBounds,
-  reconnectEdge,
   applyEdgeChanges as applyEdgeChangesToGraph,
   useNodesState,
   useEdgesState,
   useReactFlow,
+  useStore,
   ConnectionMode,
   MarkerType,
   type Connection,
@@ -436,9 +436,10 @@ export function applyCanvasEdgeChanges(changes: EdgeChange<DfdEdge>[], current: 
       return change;
     }
     const existing = byId.get(change.id);
-    const replacement = change.item;
-    if (!existing || existing.source !== replacement.source || existing.target !== replacement.target) {
-      return change;
+    if (!existing) return change;
+    const replacement = { ...change.item, markerEnd: existing.markerEnd, reconnectable: existing.reconnectable };
+    if (existing.source !== replacement.source || existing.target !== replacement.target) {
+      return { ...change, item: replacement };
     }
     return {
       ...change,
@@ -458,7 +459,7 @@ export function applyCanvasEdgeChanges(changes: EdgeChange<DfdEdge>[], current: 
 
 export function connectFlow(edges: DfdEdge[], connection: Connection, previous?: DfdEdge): DfdEdge[] {
   if (!connection.source || !connection.target) return edges;
-  if (previous) return reconnectEdge(previous, connection, edges, { shouldReplaceId: false });
+  if (previous) return edges.map(edge => edge.id === previous.id ? { ...edge, ...connection } : edge);
   return [...edges, { ...connection, id: crypto.randomUUID(), type: 'flow', label: 'data flow',
     markerEnd: { type: MarkerType.ArrowClosed }, data: { properties: {} } }];
 }
@@ -533,9 +534,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [activePageId, setActivePageId] = useState<string>(initialActive.id);
   const [nodes, setNodes, onNodesChange] = useNodesState<DfdNode>(initialActive.nodes);
   const [edges, setEdges] = useEdgesState<DfdEdge>(initialActive.edges);
-  const canvasEdges = useMemo(() => edges.map(edge => edge.selected && typeof edge.markerEnd !== 'string'
-    ? { ...edge, markerEnd: { type: MarkerType.ArrowClosed, ...edge.markerEnd, color: 'context-stroke' } }
-    : edge), [edges]);
   const canvasLanes = useMemo(() => flowLaneOffsets(edges), [edges]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [threats, setThreats] = useState<Threat[]>([]);
@@ -2459,6 +2457,13 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     const ids = new Set(selection.edges);
     return edges.filter((e) => ids.has(e.id));
   }, [edges, selection.edges]);
+  const reconnectId = selectedEdges.length === 1 ? selectedEdges[0].id : undefined;
+  const reconnectZoom = useStore(state => reconnectId ? state.transform[2] : 1);
+  const canvasEdges = useMemo(() => edges.map(edge => edge.selected ? {
+    ...edge,
+    reconnectable: edge.id === reconnectId,
+    markerEnd: typeof edge.markerEnd === 'string' ? edge.markerEnd : { type: MarkerType.ArrowClosed, ...edge.markerEnd, color: 'context-stroke' },
+  } : edge), [edges, reconnectId]);
 
   return (
     <DfdActionsContext.Provider value={actions}>
@@ -2545,6 +2550,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             defaultEdgeOptions={defaultEdgeOptions}
+            edgesReconnectable={false}
+            reconnectRadius={12 / reconnectZoom}
+            elevateEdgesOnSelect
             connectionMode={ConnectionMode.Loose}
             deleteKeyCode={editorBlocked ? null : DELETE_KEYS}
             elevateNodesOnSelect={false}

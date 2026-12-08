@@ -46,6 +46,10 @@ With the round handle focused, an arrow key moves the attachment by 1%; `Shift` 
 `Home` and `End` choose the source and target. `Escape` cancels a drag or rename. **Inspector > Label
 attachment > Reset to automatic** restores the default attachment. These layout edits do not change the connection or its analysis.
 
+To reconnect a flow, select just that line, either on the canvas or in **Outline** if the lines overlap.
+Drag the outlined ring just outside its source or destination onto another port. Other flows sharing the
+original port stay attached. **Undo** restores the previous connection.
+
 ### Editing
 
 | Action | How |

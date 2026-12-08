@@ -49,6 +49,15 @@ describe('Threat scope deletion', () => {
     expect(connectFlow([repinned], { ...connection, target: 'other' }, repinned)[0]).toMatchObject({ id: edge.id, target: 'other' });
   });
 
+  it('reconnects only the chosen flow at a shared port without reordering or copying canvas styling', () => {
+    const shared = { source: 'client', target: 'service', sourceHandle: 'r', targetHandle: 'l' };
+    const [first, second] = connectFlow(connectFlow([], shared), shared);
+    const rendered = { ...first, markerEnd: 'selected-arrow', reconnectable: true };
+    const moved = connectFlow([first, second], { ...shared, targetHandle: 't' }, rendered);
+    expect(moved[0]).toEqual({ ...first, targetHandle: 't' });
+    expect(moved[1]).toBe(second);
+  });
+
   it('matches sparse generated identities and explicit scopes without deleting model-wide decisions', async () => {
     const objectId = '11111111-2222-4333-8444-555555555555';
     const flowId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
