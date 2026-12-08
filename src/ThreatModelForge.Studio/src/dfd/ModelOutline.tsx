@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { compactWorkflowGuide, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, type ModelOutline, type OutlineFlow, type OutlineGroup, type OutlineOrder, type ReviewFlow, type WorkflowLedger } from './outline';
 import type { TmForgeModel } from './types';
+import { toast } from './toast';
 
 /** Short kind labels for the object rows. */
 const KIND_LABEL: Record<string, string> = {
@@ -16,39 +17,56 @@ const ORDER_OPTIONS: readonly { value: OutlineOrder; label: string; hint: string
 ];
 
 type StepPosition = { path: number; step: number };
-type LedgerAttachment = { key: symbol; name: string; ledger?: WorkflowLedger; error?: string };
+type LedgerAttachment = { key: symbol; ledger: WorkflowLedger };
 
-export function WorkflowNavigator({ open, documentKey, flows, selectedFlowId, pageId, embedded, onCopy, onJump }: {
-  open: boolean; documentKey: symbol; flows: ReviewFlow[]; selectedFlowId: string | null; pageId: string; onJump: (flow: ReviewFlow) => void;
-  embedded?: TmForgeModel['workflowGuide']; onCopy?: (guide: NonNullable<TmForgeModel['workflowGuide']>) => Promise<void>;
-}) {
+export function useWorkflowReview(documentKey: symbol, flows: ReviewFlow[], embedded?: TmForgeModel['workflowGuide']) {
   const [attachment, setAttachment] = useState<LedgerAttachment>();
-  const [cursor, setCursor] = useState<StepPosition>({ path: 0, step: 0 });
-  const [trail, setTrail] = useState<StepPosition[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const request = useRef(0);
-  useEffect(() => { setCursor({ path: 0, step: 0 }); setTrail([]); return () => { request.current++; }; }, [documentKey]);
-  const current = attachment?.key === documentKey ? attachment : undefined;
+  const liveFlows = useRef(flows);
+  useLayoutEffect(() => { liveFlows.current = flows; }, [flows]);
+  useLayoutEffect(() => () => { request.current++; }, [documentKey]);
+  const ledger = attachment?.key === documentKey ? attachment.ledger : undefined;
   const resolved = useMemo(() => {
-    try { return { paths: current ? (current.ledger ? resolveReviewPaths(current.ledger, flows) : []) : embedded ? resolveEmbeddedPaths(embedded, flows) : [], error: current?.error }; }
+    try { return { paths: ledger ? resolveReviewPaths(ledger, flows) : embedded ? resolveEmbeddedPaths(embedded, flows) : [] }; }
     catch (error) { return { paths: [], error: String(error instanceof Error ? error.message : error) }; }
-  }, [current, embedded, flows]);
+  }, [ledger, embedded, flows]);
   async function attach(file: File) {
     const generation = ++request.current;
-    const pending = { key: documentKey, name: file.name };
-    setAttachment(pending);
-    setTrail([]);
-    setCursor({ path: 0, step: 0 });
     try {
       if (file.size > 8 * 1024 * 1024) throw new Error('Workflow ledger exceeds 8 MiB.');
-      const ledger = readWorkflowLedger(JSON.parse(await file.text()));
-      if (generation === request.current) setAttachment({ ...pending, ledger });
+      const text = await file.text();
+      if (generation !== request.current) return;
+      const candidate = readWorkflowLedger(JSON.parse(text));
+      const paths = resolveReviewPaths(candidate, liveFlows.current);
+      if (!paths.length) { toast('No workflow paths declared in this ledger.'); return; }
+      setAttachment({ key: documentKey, ledger: candidate });
+      toast(`Loaded ${paths.length} workflow ${paths.length === 1 ? 'path' : 'paths'}.`, 'success');
     } catch (error) {
-      if (generation === request.current) setAttachment({ ...pending, error: error instanceof SyntaxError ? 'The workflow ledger is not valid JSON.' : String(error instanceof Error ? error.message : error) });
+      if (generation === request.current) toast(error instanceof SyntaxError ? 'The workflow ledger is not valid JSON.' : String(error instanceof Error ? error.message : error), 'error');
     }
   }
-  if (!open) return null;
-  const paths = resolved.paths;
+  return { ...resolved, ledger, embedded, picker, attach, visible: Boolean(resolved.error || resolved.paths.length),
+    openPicker: () => picker.current?.click(), restoreEmbedded: () => { request.current++; setAttachment(undefined); } };
+}
+
+type WorkflowReview = ReturnType<typeof useWorkflowReview>;
+
+export function WorkflowLedgerPicker({ review }: { review: WorkflowReview }) {
+  return <input hidden ref={review.picker} type="file" aria-label="Open workflow ledger" accept=".json,application/json" onChange={event => {
+    const file = event.target.files?.[0]; event.target.value = ''; if (file) void review.attach(file);
+  }} />;
+}
+
+export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy, onJump }: {
+  open: boolean; review: WorkflowReview; selectedFlowId: string | null; pageId: string; onJump: (flow: ReviewFlow) => void;
+  onCopy?: (guide: NonNullable<TmForgeModel['workflowGuide']>) => Promise<void>;
+}) {
+  const [cursor, setCursor] = useState<StepPosition>({ path: 0, step: 0 });
+  const [trail, setTrail] = useState<StepPosition[]>([]);
+  const { paths, error, ledger, embedded } = review;
+  useEffect(() => { setCursor({ path: 0, step: 0 }); setTrail([]); }, [ledger, embedded]);
+  if (!open || !review.visible) return null;
   const selected = (flow: ReviewFlow) => flow.pageId === pageId && flow.id === selectedFlowId;
   const matchingPath = paths.findIndex(path => path.steps.some(selected));
   const pathIndex = paths[cursor.path]?.steps.some(selected) || matchingPath < 0 ? (paths[cursor.path] ? cursor.path : 0) : matchingPath;
@@ -66,16 +84,12 @@ export function WorkflowNavigator({ open, documentKey, flows, selectedFlowId, pa
   const continuation = !next && continuations.length === 1 ? paths.findIndex(entry => entry.name === continuations[0].path) : -1;
   return <section className="outline workflow-navigator" aria-label="Workflow navigator">
     <header className="workflow-heading"><strong>Workflow paths</strong><span className="outline-count">{paths.length}</span>
-      <button type="button" className="threat-action" onClick={() => picker.current?.click()}>{current ? 'Replace ledger' : embedded ? 'Use other ledger' : 'Open ledger'}</button>
-      <input hidden ref={picker} type="file" aria-label="Open workflow ledger" accept=".json,application/json" onChange={event => {
-        const file = event.target.files?.[0]; event.target.value = ''; if (file) void attach(file);
-      }} />
+      <button type="button" className="threat-action" onClick={review.openPicker}>{error ? 'Refresh workflow paths' : ledger ? 'Replace ledger' : 'Use other ledger'}</button>
     </header>
-    {embedded && !current && !resolved.error && <div className="workflow-position">Embedded in model</div>}
-    {current && embedded && <button type="button" className="threat-action" onClick={() => { request.current++; setAttachment(undefined); setCursor({ path: 0, step: 0 }); setTrail([]); }}>Use embedded workflows</button>}
-    {current?.ledger && paths.length > 0 && onCopy && <button type="button" className="threat-action" onClick={() => void onCopy(compactWorkflowGuide(paths))}>Download guided .tm7 copy</button>}
-    {resolved.error ? <p role="alert" className="outline-empty">{resolved.error}</p> : !path ? <p className="outline-empty" role="status">
-      {current && !current.ledger ? 'Reading ledger…' : embedded || current ? 'No workflow paths declared.' : 'No workflow ledger attached.'}</p> : <>
+    {embedded && !ledger && !error && <div className="workflow-position">Embedded in model</div>}
+    {ledger && embedded && <button type="button" className="threat-action" onClick={review.restoreEmbedded}>Use embedded workflows</button>}
+    {ledger && paths.length > 0 && onCopy && <button type="button" className="threat-action" onClick={() => void onCopy(compactWorkflowGuide(paths))}>Download guided .tm7 copy</button>}
+    {error ? <p role="alert" className="outline-empty">{error}</p> : path && <>
       <select aria-label="Declared workflow" className="outline-order" value={pathIndex} onChange={event => {
         const destination = Number(event.target.value);
         visit({ path: destination, step: Math.max(0, paths[destination].steps.findIndex(selected)) }, true);

@@ -217,6 +217,82 @@ beforeEach(() => {
   engineState.hosted = undefined;
 });
 
+describe('Contextual review controls', () => {
+  const model = chain();
+  const ledger = { schemaVersion: 1, evidence: [{ id: 'E001', type: 'source' }], elements: model.elements,
+    flows: model.flows.map(edge => ({ id: edge.id, name: edge.name, sourceId: edge.source, targetId: edge.target })),
+    workflowPaths: [{ name: 'Delivery', flowIds: ['ab', 'bc'], evidenceIds: ['E001'] }] };
+  const attach = (contents: string) => fireEvent.change(screen.getByLabelText('Open workflow ledger'), {
+    target: { files: [{ name: 'analysis.json', size: contents.length, text: async () => contents }] },
+  });
+
+  it('hides Outline on an empty sheet and restores it collapsed for a boundary-only sheet', async () => {
+    await mountEditor(chain());
+    const outline = () => screen.queryByTitle(/List this page's flows/);
+    expect(outline()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(outline()!);
+    expect(outline()).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Add page' }));
+    expect(outline()).toBeNull();
+    expect(screen.queryByLabelText('Outline order')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Workflows/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Place Trust Boundary' }));
+    expect(outline()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('offers opt-in import under Review without surfacing Workflows until there are declared paths', async () => {
+    await mountEditor(model);
+    const button = () => screen.queryByRole('button', { name: /Workflows/ });
+    const picker = screen.getByLabelText('Open workflow ledger');
+    const click = vi.spyOn(picker, 'click');
+    expect(button()).toBeNull();
+    toolbarAction('Review', 'Load workflow paths');
+    expect(click).toHaveBeenCalledOnce();
+    fireEvent.change(picker, { target: { files: [] } });
+    expect(button()).toBeNull();
+    attach(JSON.stringify({ ...ledger, workflowPaths: [] }));
+    await screen.findByText('No workflow paths declared in this ledger.');
+    expect(button()).toBeNull();
+    attach(JSON.stringify(ledger));
+    await screen.findByText('Loaded 1 workflow path.');
+    expect(button()).toHaveAttribute('aria-expanded', 'false');
+    expect(button()).toHaveFocus();
+    expect(screen.queryByLabelText('Declared workflow')).toBeNull();
+    fireEvent.click(button()!);
+    expect(screen.getByLabelText('Declared workflow')).toHaveValue('0');
+    attach('{');
+    await screen.findByText('The workflow ledger is not valid JSON.');
+    expect(screen.getByRole('button', { name: /^Start: a to b/ })).toBeEnabled();
+    expect(undoButton()).toBeDisabled();
+  });
+
+  it('keeps stale embedded workflows discoverable for repair without offering navigation', async () => {
+    await mountEditor({ ...model, workflowGuide: { version: 1, stale: true, paths: [], bindings: {} } } as TmForgeModel);
+    const trigger = screen.getByRole('button', { name: 'Workflows: Needs refresh' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    expect(screen.getByRole('alert')).toHaveTextContent(/stale/i);
+    expect(screen.getByRole('button', { name: 'Refresh workflow paths' })).toBeEnabled();
+    expect(screen.queryByLabelText('Declared workflow')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Previous workflow step|^Next:/ })).toBeNull();
+    attach(JSON.stringify(ledger));
+    expect(await screen.findByRole('button', { name: 'Workflows' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByText('Needs refresh')).toBeNull();
+    expect(screen.getByLabelText('Declared workflow')).toHaveValue('0');
+  });
+
+  it('distinguishes an empty embedded guide from a valid hand-authored path', async () => {
+    const guide = { version: 1, paths: [], bindings: {} };
+    await mountEditor({ ...model, workflowGuide: guide } as TmForgeModel);
+    expect(screen.queryByRole('button', { name: /Workflows/ })).toBeNull();
+    cleanup();
+    await mountEditor({ ...model, workflowGuide: { ...guide, paths: [{ name: 'Manual delivery', flowIds: ['ab'] }],
+      bindings: { ab: { source: 'a', target: 'b' } } } } as TmForgeModel);
+    expect(screen.getByRole('button', { name: 'Workflows' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByLabelText('Declared workflow')).toBeNull();
+  });
+});
+
 describe('Model notes in Studio', () => {
   it.each(['duplicate', 'paste'])('copies only internal flows along with both selected endpoints via %s', async method => {
     await mountEditor(chain());

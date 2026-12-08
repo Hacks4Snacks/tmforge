@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
-import { useState } from 'react';
-import { ModelOutline, WorkflowNavigator } from './ModelOutline';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
+import { useState, type ComponentProps } from 'react';
+import { ModelOutline, WorkflowLedgerPicker, WorkflowNavigator, useWorkflowReview } from './ModelOutline';
 import { buildOutline, compactWorkflowGuide, readWorkflowLedger, resolveReviewPaths, type OutlineOrder, type ReviewFlow } from './outline';
-import type { DfdEdge, DfdKind, DfdNode } from './types';
+import type { DfdEdge, DfdKind, DfdNode, TmForgeModel } from './types';
+import { Toaster } from './toast';
 
 function node(id: string, type: DfdKind, label: string, x: number, y: number, w: number, h: number): DfdNode {
   return { id, type, position: { x, y }, width: w, height: h, data: { label } };
@@ -144,6 +145,12 @@ describe('ModelOutline — objects', () => {
 });
 
 describe('WorkflowNavigator', () => {
+  function NavigatorFixture({ documentKey, flows, embedded, ...props }: Omit<ComponentProps<typeof WorkflowNavigator>, 'review'> & {
+    documentKey: symbol; flows: ReviewFlow[]; embedded?: TmForgeModel['workflowGuide'];
+  }) {
+    const review = useWorkflowReview(documentKey, flows, embedded);
+    return <><WorkflowLedgerPicker review={review} /><WorkflowNavigator {...props} review={review} /><Toaster /></>;
+  }
   const flows: ReviewFlow[] = [
     ['F2', 'Submit', 'Site', 'Client', 'Gateway'], ['F96', 'Route', 'Site', 'Gateway', 'Worker'],
     ['F8', 'Deliver', 'Arc', 'Hub', 'Backend'], ['F3', 'Upload', 'Publication', 'Publisher', 'Registry'],
@@ -165,7 +172,7 @@ describe('WorkflowNavigator', () => {
     const key = Symbol();
     function Harness() {
       const [flow, select] = useState(flows[0]);
-      return <WorkflowNavigator open documentKey={key} flows={flows} selectedFlowId={flow.id} pageId={flow.pageId} onJump={select} />;
+      return <NavigatorFixture open documentKey={key} flows={flows} selectedFlowId={flow.id} pageId={flow.pageId} onJump={select} />;
     }
     render(<Harness />);
     expect(screen.queryByText(/^Next:/)).toBeNull();
@@ -184,26 +191,37 @@ describe('WorkflowNavigator', () => {
 
   it('does not reuse a guide for another document or a changed endpoint', async () => {
     const props = { open: true, documentKey: Symbol(), flows, selectedFlowId: flows[0].id, pageId: 'Site', onJump: vi.fn() };
-    const { rerender } = render(<WorkflowNavigator {...props} />);
+    const { rerender } = render(<NavigatorFixture {...props} />);
     attach(async () => JSON.stringify(ledger));
     await screen.findByLabelText('Declared workflow');
-    rerender(<WorkflowNavigator {...props} flows={flows.map(flow => ({ ...flow, sourceRef: 'different' }))} />);
+    rerender(<NavigatorFixture {...props} flows={flows.map(flow => ({ ...flow, sourceRef: 'different' }))} />);
     expect(screen.getByRole('alert')).toHaveTextContent('does not match');
     expect(screen.queryByLabelText('Declared workflow')).toBeNull();
-    rerender(<WorkflowNavigator {...props} documentKey={Symbol()} />);
-    expect(screen.getByText('No workflow ledger attached.')).toBeInTheDocument();
+    rerender(<NavigatorFixture {...props} documentKey={Symbol()} />);
+    expect(screen.queryByRole('region', { name: 'Workflow navigator' })).toBeNull();
     attach(async () => JSON.stringify({ ...ledger, pages: [] }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('identify the sheets');
+    expect(await screen.findByText(/must identify the sheets/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Workflow navigator' })).toBeNull();
+  });
+
+  it('ignores a pending file read for a replaced document', async () => {
+    let finish!: (contents: string) => void;
+    const props = { open: true, documentKey: Symbol(), flows, selectedFlowId: null, pageId: 'Site', onJump: vi.fn() };
+    const { rerender } = render(<NavigatorFixture {...props} />);
+    attach(() => new Promise(resolve => { finish = resolve; }));
+    rerender(<NavigatorFixture {...props} documentKey={Symbol()} />);
+    await act(async () => finish(JSON.stringify(ledger)));
+    expect(screen.queryByRole('region', { name: 'Workflow navigator' })).toBeNull();
   });
 
   it('navigates an embedded guide without an attachment, withholds stale paths, and exports an explicitly attached copy', async () => {
     const embedded = compactWorkflowGuide(resolveReviewPaths(readWorkflowLedger(ledger), flows));
     const props = { open: true, documentKey: Symbol(), flows, selectedFlowId: flows[0].id, pageId: 'Site', onJump: vi.fn(), onCopy: vi.fn().mockResolvedValue(undefined) };
-    const { rerender } = render(<WorkflowNavigator {...props} embedded={embedded} />);
+    const { rerender } = render(<NavigatorFixture {...props} embedded={embedded} />);
     expect(screen.getByText('Embedded in model')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next: F96: Route · Site' }));
     expect(props.onJump).toHaveBeenCalledWith(flows[1]);
-    rerender(<WorkflowNavigator {...props} embedded={{ ...embedded, stale: true }} />);
+    rerender(<NavigatorFixture {...props} embedded={{ ...embedded, stale: true }} />);
     expect(screen.getByRole('alert')).toHaveTextContent('stale');
     expect(screen.queryByLabelText('Declared workflow')).toBeNull();
     attach(async () => JSON.stringify(ledger));
