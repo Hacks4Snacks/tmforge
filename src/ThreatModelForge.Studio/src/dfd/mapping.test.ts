@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { tidyLabels } from './autosize';
 import { analysisModelJson, toModel, fromModel, pagesFromModel, modelFromPages } from './mapping';
 import type { DfdEdge, DfdNode } from './types';
 
@@ -67,13 +68,33 @@ describe('mapping — property round-trip (inspector edits reach the engine)', (
     expect(model.elements[1].properties).toBeUndefined();
   });
 
-  it('does not serialize a transient Tidy label offset', () => {
+  it('does not serialize a transient import label offset', () => {
     const automatic: DfdEdge = {
       ...edges[0],
-      data: { ...edges[0].data, labelOffset: { x: 0, y: 24 }, autoLabelOffset: true },
+      data: { ...edges[0].data, labelOffset: { x: 0, y: 24 }, labelOffsetOrigin: 'preview' },
     };
 
     expect(toModel(nodes, [automatic]).flows[0].labelOffset).toBeUndefined();
+  });
+
+  it('retains explicit Tidy label placement on reopen and can tidy it again after an obstacle moves', () => {
+    const row = ['n1', 'obstacle', 'n2'].map((id, index) => ({ ...nodes[0], id, position: { x: index * 200, y: 0 }, width: 100, height: 60 }));
+    const preview = tidyLabels(row, edges, 'preview');
+    expect(toModel(row, preview.edges).flows[0]).not.toHaveProperty('labelOffset');
+    const tidied = tidyLabels(row, preview.edges);
+    const offset = tidied.edges[0].data?.labelOffset;
+    expect(offset).toBeDefined();
+    expect(offset).not.toEqual({ x: 0, y: 0 });
+
+    expect(offset).toEqual(preview.edges[0].data?.labelOffset);
+    const saved = toModel(tidied.nodes, tidied.edges);
+    expect(saved.flows[0].autoLabelOffset).toBe(true);
+    expect(analysisModelJson(saved, JSON.stringify(saved))).toBe(JSON.stringify(toModel(row, edges)));
+    const reopened = fromModel(JSON.parse(JSON.stringify(saved)));
+    expect(reopened.edges[0].data?.labelOffset).toEqual(offset);
+    const clear = reopened.nodes.filter(node => node.id !== 'obstacle');
+    expect(tidyLabels(clear, reopened.edges, 'preview').edges[0].data?.labelOffset).toEqual(offset);
+    expect(tidyLabels(clear, reopened.edges).edges[0].data?.labelOffset).toBeUndefined();
   });
 
   it.each([0, 0.275, 1])('round-trips an independent leader attachment at %s', labelAnchor => {

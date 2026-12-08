@@ -423,7 +423,7 @@ namespace ThreatModelForge.Engine
         {
             model.Analysis,
             Flows = (model.Diagrams?.SelectMany(page => page.Flows ?? Array.Empty<TmForgeFlowDto>()) ?? model.Flows ?? Array.Empty<TmForgeFlowDto>())
-                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.BendOffset, flow.Waypoints, flow.LabelOffset, flow.LabelAnchor, flow.SourceHandle, flow.TargetHandle }),
+                .OrderBy(flow => flow.Id, StringComparer.Ordinal).Select(flow => new { flow.Id, flow.BendOffset, flow.Waypoints, flow.LabelOffset, flow.AutoLabelOffset, flow.LabelAnchor, flow.SourceHandle, flow.TargetHandle }),
         };
 
         private static TmForgePointDto Anchor(DrawingSurfaceModel page)

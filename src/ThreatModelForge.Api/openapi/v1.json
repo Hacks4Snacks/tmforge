@@ -2353,6 +2353,9 @@
               }
             ]
           },
+          "autoLabelOffset": {
+            "type": "boolean"
+          },
           "bendOffset": {
             "oneOf": [
               {

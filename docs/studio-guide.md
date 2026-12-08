@@ -75,6 +75,9 @@ It preserves trust-boundary membership and crossings. If it refuses a change, ch
 flow or boundary, or use **Tidy options > Labels only** to keep all shapes in place. To generate
 a new arrangement instead, use [`tmforge layout`](cli-reference.md#layout).
 
+After **Tidy** or **Labels only**, save the model to keep those label positions when you reopen it in Studio.
+Running Tidy again can reposition those labels; labels you dragged by hand stay where you placed them.
+
 ### Pages
 
 Click a page tab to switch diagrams. Use **+** to add a page, double-click a tab or press `F2` to

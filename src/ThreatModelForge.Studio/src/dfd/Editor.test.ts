@@ -417,7 +417,7 @@ describe('Editor — Tidy edge geometry', () => {
       data: {
         labelOffset: { x: 0, y: index * 18 },
         route,
-        autoLabelOffset: true,
+        labelOffsetOrigin: 'tidy',
         properties: { Protocol: 'HTTPS' },
       },
     }));
@@ -440,7 +440,7 @@ describe('Editor — Tidy edge geometry', () => {
       expect(result[index].sourceHandle).toBe('r');
       expect(result[index].targetHandle).toBe('l');
       expect(result[index].data?.route).toEqual(route);
-      expect(result[index].data?.autoLabelOffset).toBe(true);
+      expect(result[index].data?.labelOffsetOrigin).toBe('tidy');
       expect(result[index].data?.labelOffset).toEqual({ x: 0, y: index * 18 });
       expect(result[index].data?.properties).toEqual({ Port: '443' });
     }

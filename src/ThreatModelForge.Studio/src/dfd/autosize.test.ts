@@ -439,28 +439,28 @@ describe('deconflictEdgeLabels', () => {
   });
 
   it('recomputes an automatic offset after object geometry changes', () => {
-    const automatic = {
+    const automatic: DfdEdge = {
       ...edge('req', 'a', 'b', { x: 0, y: -40 }),
-      data: { labelOffset: { x: 0, y: -40 }, autoLabelOffset: true },
+      data: { labelOffset: { x: 0, y: -40 }, labelOffsetOrigin: 'tidy' },
     };
     const obstacle = node('c', 'process', 'C', 220, 20, 120, 80);
 
     const [out] = deconflictEdgeLabels([...nodes, obstacle], [automatic]);
 
-    expect(out.data?.autoLabelOffset).toBe(true);
+    expect(out.data?.labelOffsetOrigin).toBe('tidy');
     expect(out.data?.labelOffset).not.toEqual({ x: 0, y: -40 });
   });
 
   it('clears a stale automatic offset when the label no longer needs one', () => {
-    const automatic = {
+    const automatic: DfdEdge = {
       ...edge('only', 'a', 'b', { x: 0, y: 40 }),
-      data: { labelOffset: { x: 0, y: 40 }, autoLabelOffset: true },
+      data: { labelOffset: { x: 0, y: 40 }, labelOffsetOrigin: 'tidy' },
     };
 
     const [out] = deconflictEdgeLabels(nodes, [automatic]);
 
     expect(out.data?.labelOffset).toBeUndefined();
-    expect(out.data?.autoLabelOffset).toBeUndefined();
+    expect(out.data?.labelOffsetOrigin).toBeUndefined();
   });
 
   it('keeps labels clear of a trust-boundary title strip', () => {
@@ -493,7 +493,7 @@ describe('deconflictEdgeLabels', () => {
     const placed = deconflictEdgeLabels(dense, routed);
 
     expect(findEdgeLabelObjectOverlaps(dense, placed)).toEqual([]);
-    expect(placed.every((flow) => flow.data?.autoLabelOffset)).toBe(true);
+    expect(placed.every((flow) => flow.data?.labelOffsetOrigin === 'tidy')).toBe(true);
   });
 
   it('is stable across repeated runs', () => {

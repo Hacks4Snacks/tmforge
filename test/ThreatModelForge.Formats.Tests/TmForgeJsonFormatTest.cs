@@ -113,6 +113,7 @@ namespace ThreatModelForge.Formats.Tests
         [DataRow("{\"flows\":[{\"labelAnchor\":1.01}]}", "input.invalid-value")]
         [DataRow("{\"flows\":[{\"labelAnchor\":-0.1}]}", "input.invalid-value")]
         [DataRow("{\"flows\":[{\"labelAnchor\":\"0.5\"}]}", "input.invalid-value")]
+        [DataRow("{\"flows\":[{\"autoLabelOffset\":\"yes\"}]}", "input.invalid-value")]
         [DataRow("{\"flows\":[{\"bendOffset\":{\"x\":7}}]}", "input.invalid-value")]
         [DataRow("{\"flows\":[{\"bendOffset\":{\"x\":1.5,\"y\":4}}]}", "input.invalid-value")]
         [DataRow("{\"flows\":[{\"bendOffset\":{\"x\":-2147483648,\"y\":4}}]}", "input.invalid-value")]
