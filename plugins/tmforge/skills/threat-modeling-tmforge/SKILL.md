@@ -118,7 +118,7 @@ exception to explicit user approval and local security policy. Never clear attri
 2. **Baseline existing artifacts**: capture metadata, page names, boundaries, elements, flows, generated threats,
    persisted threats, stable IDs, and rendered boundary membership before mutation. Keep the original as the comparison
    source when recovery or conversion is needed; account for conversion losses separately from intended model changes.
-3. **Map the ledger**: map aliases and flows 1:1. For `A -> B -> C`, create separate `A -> B` and `B -> C`
+3. **Map the ledger**: create one connector per canonical flow, not per call site, retry, or named path. For `A -> B -> C`, create separate `A -> B` and `B -> C`
    connectors using the same stable alias for `B`. Reuse a shared connector across paths. `workflowPaths` belongs
    in the ledger, not the native manifest; do not encode order by renumbering aliases. Set properties only from
    evidence; encode unknown or weak values honestly. Copy any ledger `reviewContext` verbatim to `props.ReviewContext` on the corresponding boundary, element, or flow by alias; do not make it a label or a control.
@@ -129,8 +129,10 @@ exception to explicit user approval and local security policy. Never clear attri
    material finding in the canonical STRIDE ledger.
 6. **Validate**: open, list, show material properties, render, analyze, list generated threats, and list persisted
    threats. Compare the candidate with the original by resource, page, endpoint, properties, and boundary membership,
-   applying the core skill's removal and consolidation rules. Walk each declared path on the rendered page and check
-   the serialized source and target of each hop; nearby shapes and matching counts do not prove a connection.
+   applying the core skill's removal and consolidation rules. Walk each declared path at normal reading size on the
+   rendered page: each label must identify one arrow, its receiving endpoint, and any visible trust crossing without
+   guessing. If routes are ambiguous, adjust geometry or label placement and render again. Check the serialized
+   source and target of each hop; a clean layout or matching counts do not prove a connection.
    Then compare final IDs and counts with the candidate and canonical ledger. Passing ledger parity alone does not
    establish a faithful update.
 7. **Promote**: replace the owned sibling `.tm7` only after all required checks pass. Preserve the authoritative

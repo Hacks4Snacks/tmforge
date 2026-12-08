@@ -132,22 +132,22 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    scope ledger and evidence ledger defined by the core skill.
 4. **Model**: Build the canonical `analysis.json` representation before rendering prose or diagrams. Complete the
    deterministic STRIDE coverage ledger; every required cell must map to a threat or a justified `not-applicable`.
-   Give each distinct evidenced transfer its own labelled arrow, including separate arrows for a material request
-   and reply. Shared endpoints are not a reason to combine flows. Reference the stable IDs in `workflowPaths`.
+   Apply the core skill's materiality test before allocating flow IDs. Draw the handoffs that explain who handles
+   the asset and under what authority. Reuse an equivalent transfer across calls and `workflowPaths`; keep a separate
+   directed arrow for a materially different operation or reply, even between the same endpoints.
    Decide each boundary's axis and evidence where every process and store runs before assigning membership; those two
    choices determine which flows cross a boundary and therefore what STRIDE coverage is required at all.
 5. **Score**: Rate current residual risk using only verified controls. Unknown controls do not reduce risk.
 6. **Render**: Produce only the artifacts required by the selected mode. Use the core skill's deterministic renderer
    for persistent Markdown; change the ledger and rerender instead of editing generated documents. For every retained
    `formal-package` or `update`, generate or refresh the sibling `.tm7` through tmforge. The declarative manifest
-   remains authoritative when present; never hand-edit its generated `.tm7`. Carry diagram geometry in the manifest
-   so the result is reviewable; a diagram is an argument, and one that stacks shapes or misplaces them argues badly.
-   Keep the stable flow ID in `id` and a bare phrase in the ledger's `name`; only the manifest and diagram name add
-   `F1: ` once. Keep explanations in evidence claims and threat descriptions. Derive geometry with the core skill's
-   layout generator and follow its human-review layout policy rather than choosing coordinates by hand. Inspect
-   boundary proportions, captions and routing in every affected native view. Declare `pages` and boundary/element
-   `pageId` values for page-local views when needed; preserve
-   directionality and every material flow. Do not merge reverse flows or drop content merely to fit the canvas.
+   remains authoritative when present; never hand-edit its generated `.tm7`. Lead with the primary path from trigger
+   to outcome. Give flows short verb-and-object names such as `Queue order`; the display ID appears once. Put protocol
+   details, controls, and rationale in properties, evidence, or `reviewContext`, not in captions. Use the core skill's
+   layout generator for manifest geometry. Use named sequences for connected branches and separate pages for
+   independent workflows when no material connector or boundary membership would be cut.
+   At normal reading size, follow the arrows without the ledger: who started the work, what moved, where did trust
+   change, and what was the outcome? Fix ambiguous labels or routes, not the facts of the model.
 7. **Validate**: Run the core skill's unified package verifier for retained packages, including explicit
    candidate/final paths when promotion occurs. When tmforge is involved, also follow the tmforge skill's candidate
    workflow, including its diagram-legibility check. Run discovered stricter local gates when compatible with the

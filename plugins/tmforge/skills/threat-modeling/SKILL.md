@@ -149,10 +149,10 @@ Flows require one shared page. IDs stay globally unique; page names are unique a
 
 ### Trace handoffs from trigger to outcome
 
-Trace what moves and who receives it at every material hop, even inside one trust boundary. Give each distinct, evidenced transfer its own directed flow ID and short label, even between the same endpoints. A gateway writing to a queue and a worker consuming it are two flows, not a gateway-to-worker call.
-New ledgers declare `workflowPaths`, primary first, e.g. `[{"name":"Deliver order","flowIds":["F7","F2"],"evidenceIds":["E003"]}]`. Use stable flow IDs in traversal order; each target is the next source.
-Cite evidence for the handoff order. Neither timing nor a shared dependency proves a transfer. Model a material request and reply as two opposite arrows, never one bidirectional or compound label; a duplex transport alone does not establish a reply. Reuse an identical transfer across named paths; do not split one payload into arrows for its fields, or infer retries or loops.
-Investigate isolated material elements and unexpected dead ends. Record missing handoffs as unknowns or scope exclusions instead of bridging gaps. Use `workflowPaths: []` when no path is evidenced; older ledgers may omit it.
+- **Draw the transfer, not the call trace.** Give an evidenced handoff its own directed flow if omitting it would change who sends or receives the data, what is exposed or persisted, which identity or control applies, or the threat under review. This holds inside a trust boundary too: draw `Gateway -> Queue` and `Queue -> Worker`, never `Gateway -> Worker`.
+- **Reuse equivalent transfers.** Keep one flow ID when endpoints, direction, asset, authority, protection, and security effect are the same. Put fields, routine polls, and retries in evidence or `reviewContext` when useful. Assess the return leg independently: omit an empty HTTP 202 that only confirms receipt; keep a reply that returns a scoped token or an acknowledgement that authorizes deletion. A material return needs its own reverse arrow.
+- **Show the primary path first.** New ledgers declare `workflowPaths`, e.g. `[{"name":"Deliver order","flowIds":["F7","F2"],"evidenceIds":["E003"]}]`. Reuse stable flow IDs in traversal order; each target is the next source. Add a branch for a distinct security outcome, not for every execution variant. Cite evidence for the order; timing or a shared dependency does not prove a transfer.
+- **Stop where evidence stops.** Investigate isolated material elements and unexpected dead ends. Record missing handoffs as unknowns or scope exclusions instead of bridging gaps. Use `workflowPaths: []` when no path is evidenced; older ledgers may omit it.
 
 ### Declare a boundary axis and keep boundaries flat
 
@@ -221,7 +221,7 @@ For a new model, freeze the discovered inventory, sort it, then allocate:
 On update, allocate the next suffix above the highest value in the model and Git history for each prefix; append entries, then sort by
 natural ID order. Sort coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
 
-Use bare, terse ledger names: `{"id":"F1","name":"Submit request"}` displays as `F1: Submit request` exactly once.
+Name a flow with a short verb and the asset, usually two to four words: `{"id":"F1","name":"Submit order"}` displays as `F1: Submit order` exactly once. Keep protocol, field lists, evidence IDs, and control descriptions off the label unless a short qualifier distinguishes material flows.
 Use optional `reviewContext` on boundaries, elements, and flows when a reviewer needs the why: what trust changes, which responsibility the component owns, or what the handoff enables. Separate observed behavior, design intent, and unknowns; cite the object's existing `evidenceIds`. Do not infer guarantees from names. Workflow steps show their linked evidence claims next to the handoff; keep finding descriptions for actual risks.
 
 Use `displayId` in declared `pages` for local labels: `{"id":"F68","displayId":"F1","name":"Action results"}` shows
@@ -406,10 +406,10 @@ flows. In manifest-as-source mode retain both sibling files: edit the manifest, 
 never hand-edit the generated artifact. In `update` mode regenerate the `.tm7` whenever the manifest or modeled
 topology changes.
 
-The data-flow document includes the full topology and a separate numbered sequence for each declared workflow path.
-Standalone reports include those sequences inline. Step numbers describe traversal, not stable flow IDs or ordering
-between branches. Keep intentionally excluded or absent flows visible in scope and unknowns. Do not add a diagram
-flow that is absent from the ledger.
+The data-flow document shows the full topology. Its numbered workflow sequences (also inline in standalone reports) let a reader follow one outcome at a time; step numbers are not stable IDs or an ordering between branches.
+Lay out the primary path in one reading direction where possible, with room for arrowheads and labels. Keep supporting paths to the side. Use named pages for independent workflows only when their material flows and boundary memberships stay intact.
+If workflows share endpoints, keep the connected topology together and use the named sequences as detail views. Do not duplicate nodes, invent cross-page proxies, or skip a material hop to simplify a picture.
+Keep intentionally excluded or absent flows in scope and unknowns. Do not add a diagram flow that is absent from the ledger.
 
 Select attack scenarios from open or unknown high/critical threats, ordered by score descending and then natural
 threat ID. Include at most five distinct end-to-end paths and omit the section when no plausible high-impact path

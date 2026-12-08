@@ -47,12 +47,14 @@ setup requires the exact matching release; it never falls back to an older versi
 Use `analyze` for one Markdown report, `formal-package` for a ledger and diagram, `verify` for a
 read-only check, or `update` to revise an existing model. Review generated drafts before approval.
 
-New models trace a workflow from its trigger to its outcome. Each evidenced transfer gets a directed connector;
-the report shows the steps in order, with alternate paths shown separately. A gap in the evidence is recorded
-as a gap, not drawn as a connection.
+Start with the primary path from trigger to outcome. Each arrow names a handoff that matters to security, not
+an individual API call. The report shows a separate sequence when a branch changes the outcome. Missing evidence
+stays an explicit gap, not a guessed connection.
 
-For example, a checkout might have `F7` client to gateway, `F2` gateway to queue, `F5` queue to worker,
-and `F9` gateway to client on rejection. The ledger records two walks over those four connectors:
+For example, a checkout client retries `F7: Submit order` twice. The gateway queues an accepted order (`F2: Queue order`)
+and the worker receives it (`F5: Deliver order`). On rejection the gateway returns a token that authorizes a correction
+(`F9: Return correction token`). There are four connectors: the retries reuse `F7`, and an empty transport acknowledgement
+adds no arrow. The two paths share `F7`:
 
 ```json
 {

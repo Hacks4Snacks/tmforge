@@ -164,10 +164,12 @@ the manifest:
 
 Consequences for authoring:
 
-- **One transfer, one arrow, one label.** For example, `F1: Submit` and `F2: Cancel` can both go from client to
-  service; an evidenced `F3: Receipt` goes from service to client. Keep all three connector aliases, even if they
-  use the same channel. Never add a reply just because the transport supports it. In the rendered candidate, trace
-  each label along its own line to the receiving component; counting labels does not verify direction.
+- **One material transfer, one arrow.** `Submit order` and `Cancel order` change state differently: keep both even
+  on the same channel. Three identical submission attempts use the same connector. An empty acknowledgement that
+  only confirms receipt needs none of its own; a reply disclosing order details has its own reverse connector.
+  Follow the primary path on the rendered page, then the branches. Each label should sit beside its own route, clear
+  of shapes, boundary titles, and arrowheads. Separate parallel or opposing routes if their labels could be swapped
+  without the reader noticing; a clean overlap count alone cannot establish that the diagram reads correctly.
 - **The flow name is a label, not a sentence.** Write the display ID (stable ID by default) plus a terse phrase. Keep the bare phrase in the ledger and the why in `reviewContext`, backed by the object's `evidenceIds`. The matching manifest key is `props.ReviewContext`; keep the same text on the same alias. Ordinary layout preserves properties. For a ledger-owned narrative, add `--sync-review-context` to `layout.py --manifest` to copy it and clear that key wherever the ledger omits it.
 - **Derive geometry; do not invent it.** The layout generator provided by the loaded `threat-modeling` skill recursively
   packs the existing boundary tree into rows/columns, reserves title space and padding, sizes column gaps from labels,
@@ -189,7 +191,8 @@ Consequences for authoring:
 - **Use explicit page-local views when wrapping is insufficient.** Declare ordered `pages` with stable `PG1`, `PG2`
   IDs and unique names in the ledger, then assign every boundary and element a `pageId`. Flows inherit the shared
   endpoint page; cross-page connectors are rejected, not dropped. Split only where no material flow crosses the
-  split. Do not merge request/response flows, remove content, or invent external endpoints just to pass a layout gate.
+  split and every boundary keeps its members. If a split would sever a handoff, keep one native page and use the
+  report's named workflow sequences for focused views. Do not clone endpoints, merge material flows, or drop a branch to make a page fit.
 
 For an existing alias-keyed manifest, refresh geometry without rewriting its controls or stencil selections:
 
