@@ -33,8 +33,8 @@ export type DfdEdgeData = Record<string, unknown> & {
   labelAnchor?: number;
   bendOffset?: { x: number; y: number };
   waypoints?: { x: number; y: number }[];
-  /** Whether Tidy generated the current offset; manual label drags set this to false. */
-  autoLabelOffset?: boolean;
+  /** Automatic placement is transient on import, committed by Tidy, and absent for manual drags. */
+  labelOffsetOrigin?: 'preview' | 'tidy';
 };
 
 export type DfdNode = Node<DfdNodeData, DfdKind>;
@@ -65,6 +65,8 @@ export interface TmForgeFlow {
   properties?: Record<string, string>;
   /** Persisted label offset (px) so overlapping labels on parallel flows can be separated. */
   labelOffset?: { x: number; y: number };
+  /** A saved Tidy offset may be recalculated; an unmarked offset is author-placed. */
+  autoLabelOffset?: boolean;
   /** Manual leader attachment, as a fraction of path length from source to target. */
   labelAnchor?: number | null;
   /** Curve midpoint relative to the straight endpoint midpoint. Absent means automatic routing. */

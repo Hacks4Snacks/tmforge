@@ -2839,10 +2839,11 @@ describe('Editor native TM7 saves', () => {
 
   it('saves manual label edits without requiring conversion', async () => {
     const { saveTm7, write, convert } = await prepareNative();
-    act(() => flow!.setEdges(edges => edges.map(edge => ({ ...edge, data: { ...edge.data, labelOffset: { x: 32, y: -20 }, autoLabelOffset: false } }))));
+    act(() => flow!.setEdges(edges => edges.map(edge => ({ ...edge, data: { ...edge.data, labelOffset: { x: 32, y: -20 }, labelOffsetOrigin: undefined } }))));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(write).toHaveBeenCalledOnce());
     expect(saveTm7.mock.calls[0][1].flows[0].labelOffset).toEqual({ x: 32, y: -20 });
+    expect(saveTm7.mock.calls[0][1].flows[0]).not.toHaveProperty('autoLabelOffset');
     expect(convert).not.toHaveBeenCalled();
   });
 

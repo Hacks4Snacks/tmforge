@@ -261,8 +261,8 @@ export function applyLayoutGeometry(nodes: DfdNode[], elements: LayoutElement[])
 }
 
 /** Presentation-only cleanup, safe on import and offline: no shape or boundary geometry changes. */
-export function tidyLabels(nodes: DfdNode[], edges: DfdEdge[]): { nodes: DfdNode[]; edges: DfdEdge[] } {
-  return { nodes, edges: deconflictEdgeLabels(nodes, routeEdges(nodes, edges)) };
+export function tidyLabels(nodes: DfdNode[], edges: DfdEdge[], origin: 'tidy' | 'preview' = 'tidy'): { nodes: DfdNode[]; edges: DfdEdge[] } {
+  return { nodes, edges: deconflictEdgeLabels(nodes, routeEdges(nodes, edges), origin) };
 }
 
 export type FitMode = 'grow' | 'exact';
@@ -521,7 +521,7 @@ function labelCandidates(label: LabelBox): { x: number; y: number }[] {
  * prefer vertical movement but can move horizontally out of dense object corridors. Repeated runs
  * are stable.
  */
-export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdge[] {
+export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin: 'tidy' | 'preview' = 'tidy'): DfdEdge[] {
   const rects = new Map<string, Rect>();
   for (const n of nodes) {
     rects.set(n.id, rectOf(n));
@@ -532,6 +532,10 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
   const obstacles = labelObstacles(nodes);
   const movable: LabelBox[] = [];
   const lanes = flowLaneOffsets(edges);
+  const fixedOffset = (edge: DfdEdge) => {
+    const offset = edge.data?.labelOffset, source = edge.data?.labelOffsetOrigin;
+    return offset && (offset.x !== 0 || offset.y !== 0) && (!source || (origin === 'preview' && source === 'tidy')) ? offset : undefined;
+  };
 
   for (const e of edges) {
     const s = rects.get(e.source);
@@ -542,9 +546,8 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
     const anchor = labelAnchor(e, s, t, lanes.get(e.id));
     const text = typeof e.label === 'string' && e.label ? e.label : 'data flow';
     const box = edgeLabelBox(text);
-    const off = e.data?.labelOffset;
-    if (off && (off.x !== 0 || off.y !== 0) && !e.data?.autoLabelOffset) {
-      // Author-placed: never move it, but keep it as an obstacle the auto-placed labels avoid.
+    const off = fixedOffset(e);
+    if (off) {
       obstacles.push({
         id: `manual:${e.id}`,
         x: anchor.x + off.x - box.w / 2,
@@ -630,25 +633,24 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[]): DfdEdg
 
   return edges.map((e) => {
     const off = e.data?.labelOffset;
-    const manual = Boolean(off && (off.x !== 0 || off.y !== 0) && !e.data?.autoLabelOffset);
-    if (manual) {
+    if (fixedOffset(e)) {
       return e;
     }
     const next = offsets.get(e.id) ?? { x: 0, y: 0 };
     const cur = off ?? { x: 0, y: 0 };
     if (next.x === 0 && next.y === 0) {
-      if (!e.data?.autoLabelOffset && cur.x === 0 && cur.y === 0) {
+      if (!e.data?.labelOffsetOrigin && cur.x === 0 && cur.y === 0) {
         return e;
       }
       const data = { ...e.data };
       delete data.labelOffset;
-      delete data.autoLabelOffset;
+      delete data.labelOffsetOrigin;
       return { ...e, data };
     }
     if (cur.x === next.x && cur.y === next.y) {
-      return e.data?.autoLabelOffset ? e : { ...e, data: { ...e.data, autoLabelOffset: true } };
+      return e.data?.labelOffsetOrigin === origin ? e : { ...e, data: { ...e.data, labelOffsetOrigin: origin } };
     }
-    return { ...e, data: { ...e.data, labelOffset: next, autoLabelOffset: true } };
+    return { ...e, data: { ...e.data, labelOffset: next, labelOffsetOrigin: origin } };
   });
 }
 

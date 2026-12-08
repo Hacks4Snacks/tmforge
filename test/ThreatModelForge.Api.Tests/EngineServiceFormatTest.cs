@@ -663,6 +663,37 @@ namespace ThreatModelForge.Api.Tests
             Assert.AreEqual("Web App", verified.Elements![0].Name);
         }
 
+        /// <summary>A Tidy placement survives native save and can become manual without changing its coordinates.</summary>
+        [TestMethod]
+        public void SaveTm7RetainsTidyLabelPlacementAndManualOverride()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto flow = seed.Flows!.Single();
+            TmForgeModelDto At(bool automatic) => new TmForgeModelDto
+            {
+                Elements = seed.Elements,
+                Flows = new[]
+                {
+                    new TmForgeFlowDto
+                    {
+                        Id = flow.Id, Source = flow.Source, Target = flow.Target, Name = flow.Name, Properties = flow.Properties,
+                        LabelOffset = new TmForgePointDto { X = 0, Y = -60 }, AutoLabelOffset = automatic,
+                    },
+                },
+            };
+
+            byte[] bytes = EngineService.ExportTm7(seed);
+            foreach (bool automatic in new[] { true, false })
+            {
+                bytes = EngineService.SaveTm7(bytes, At(automatic));
+                TmForgeModelDto reopened = EngineService.ReadModel(bytes, "tm7");
+                TmForgeFlowDto restored = reopened.Flows!.Single();
+                Assert.AreEqual((0, -60), (restored.LabelOffset!.X, restored.LabelOffset.Y));
+                Assert.AreEqual(automatic, restored.AutoLabelOffset);
+                CollectionAssert.AreEqual(bytes, EngineService.SaveTm7(bytes, reopened));
+            }
+        }
+
         /// <summary>New TM7 exports retain their first canvas layout before a native save has occurred.</summary>
         [TestMethod]
         public void SaveTm7ExportRetainsInitialStudioLayout()

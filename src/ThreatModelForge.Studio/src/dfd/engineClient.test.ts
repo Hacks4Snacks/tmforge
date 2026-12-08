@@ -139,6 +139,17 @@ describe('engine model normalization', () => {
     expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' });
   });
 
+  it('distinguishes a saved Tidy offset from a manual offset on a native sheet', () => {
+    const offset = { x: 0, y: -60 };
+    const model = toModel({ diagrams: [{ id: 'page', flows: [
+      { id: 'tidied', labelOffset: offset, autoLabelOffset: true }, { id: 'manual', labelOffset: offset },
+    ] }] });
+    const [tidied, manual] = model.diagrams![0].flows;
+    expect(tidied).toMatchObject({ labelOffset: offset, autoLabelOffset: true });
+    expect(manual.labelOffset).toEqual(offset);
+    expect(manual).not.toHaveProperty('autoLabelOffset');
+  });
+
   it('restores ordered native route corners on each page without replacing an omitted route', () => {
     const flow = { id: 'flow', source: 'a', target: 'b', waypoints: [{ x: 0, y: -28 }, { x: 100, y: 52 }] };
     const model = toModel({ flows: [flow], diagrams: [{ id: 'page', flows: [flow, { id: 'automatic' }] }] });

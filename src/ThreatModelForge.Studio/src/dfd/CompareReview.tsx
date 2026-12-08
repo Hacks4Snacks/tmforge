@@ -34,7 +34,7 @@ function canvasInput(model: TmForgeModel, name: string | null): ReviewInput {
 
 function diagramPages(input: ReviewInput | null, result: ModelCompareResult | null) {
   return input && result?.success
-    ? pagesFromModel(toModel(input.model)).map((page) => ({ ...page, ...tidyLabels(page.nodes, page.edges) }))
+    ? pagesFromModel(toModel(input.model)).map((page) => ({ ...page, ...tidyLabels(page.nodes, page.edges, 'preview') }))
     : [];
 }
 

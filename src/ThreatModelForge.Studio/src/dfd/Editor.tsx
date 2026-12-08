@@ -1612,7 +1612,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     (id: string, offset: { x: number; y: number }) =>
       setEdges((eds) =>
         eds.map((e) =>
-          e.id === id ? { ...e, data: { ...e.data, labelOffset: offset, autoLabelOffset: false } } : e,
+          e.id === id ? { ...e, data: { ...e.data, labelOffset: offset, labelOffsetOrigin: undefined } } : e,
         ),
       ),
     [setEdges],
@@ -2109,7 +2109,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       // sizing and arrangement require an explicit Tidy action and the engine's preservation guard.
       const nextPages = pagesFromModel(model).map((p) => {
         if (preserveView) return p;
-        const tidied = tidyLabels(p.nodes, p.edges);
+        const tidied = tidyLabels(p.nodes, p.edges, 'preview');
         return { ...p, nodes: tidied.nodes, edges: tidied.edges };
       });
       const nextPacks = model.analysis?.disabledPacks ?? [];

@@ -179,7 +179,13 @@ namespace ThreatModelForge.Formats
                     Add(diagnostics, "input.invalid-value", memberPath, "The label attachment must be a number from 0 to 1, measured from the flow source.");
                 }
 
-                bool viewField = labelAnchor || (type == typeof(TmForgeJsonFlow) && (member.Name == "sourceHandle" || member.Name == "targetHandle" || member.Name == "labelOffset"));
+                bool autoLabelOffset = type == typeof(TmForgeJsonFlow) && string.Equals(member.Name, "autoLabelOffset", StringComparison.OrdinalIgnoreCase);
+                if (autoLabelOffset && member.Value.ValueKind != JsonValueKind.True && member.Value.ValueKind != JsonValueKind.False)
+                {
+                    Add(diagnostics, "input.invalid-value", memberPath, "The automatic label placement flag must be a boolean.");
+                }
+
+                bool viewField = labelAnchor || autoLabelOffset || (type == typeof(TmForgeJsonFlow) && (member.Name == "sourceHandle" || member.Name == "targetHandle" || member.Name == "labelOffset"));
                 if (contract?.Kind == JsonTypeInfoKind.Object && property == null && !viewField)
                 {
                     string hint = member.Name == "properties" && contract.Properties.Any(candidate => candidate.Name == "props")

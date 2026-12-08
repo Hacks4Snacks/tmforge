@@ -118,8 +118,9 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
         flow.properties = props;
       }
       const offset = e.data?.labelOffset;
-      if (!e.data?.autoLabelOffset && offset && (offset.x !== 0 || offset.y !== 0)) {
+      if (e.data?.labelOffsetOrigin !== 'preview' && offset && (offset.x !== 0 || offset.y !== 0)) {
         flow.labelOffset = { x: Math.round(offset.x), y: Math.round(offset.y) };
+        if (e.data?.labelOffsetOrigin === 'tidy') flow.autoLabelOffset = true;
       }
       if (e.data?.labelAnchor !== undefined) flow.labelAnchor = e.data.labelAnchor;
       if (e.data?.bendOffset) flow.bendOffset = { ...e.data.bendOffset };
@@ -139,7 +140,7 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
 export function analysisModelJson(model: TmForgeModel, documentJson: string): string {
   const hasLayout = (flow: TmForgeFlow) => flow.labelAnchor != null || flow.labelOffset || flow.bendOffset || flow.waypoints || flow.sourceHandle || flow.targetHandle;
   if (!model.flows.some(hasLayout) && !model.diagrams?.some(page => page.flows.some(hasLayout))) return documentJson;
-  const withoutLayout = ({ labelOffset, labelAnchor, bendOffset, waypoints, sourceHandle, targetHandle, ...semantic }: TmForgeFlow) => semantic;
+  const withoutLayout = ({ labelOffset, autoLabelOffset, labelAnchor, bendOffset, waypoints, sourceHandle, targetHandle, ...semantic }: TmForgeFlow) => semantic;
   return JSON.stringify({ ...model, flows: model.flows.map(withoutLayout),
     diagrams: model.diagrams?.map(page => ({ ...page, flows: page.flows.map(withoutLayout) })) });
 }
@@ -179,6 +180,7 @@ export function fromModel(model: TmForgeModel): { nodes: DfdNode[]; edges: DfdEd
       type: 'flow',
       markerEnd: { type: MarkerType.ArrowClosed },
       data: { properties: f.properties ?? {}, labelOffset: f.labelOffset, labelAnchor: f.labelAnchor ?? undefined,
+        labelOffsetOrigin: f.labelOffset && f.autoLabelOffset === true ? 'tidy' : undefined,
         bendOffset: f.bendOffset ?? undefined, waypoints: f.waypoints?.length ? f.waypoints.map(point => ({ ...point })) : undefined },
     };
     // Only set the ports when the flow carries them (a Tidy-routed model); leaving the keys off an

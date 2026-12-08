@@ -908,6 +908,7 @@ export interface components {
             target?: string;
             name?: null | string;
             labelOffset?: null | components["schemas"]["TmForgePointDto"];
+            autoLabelOffset?: boolean;
             bendOffset?: null | components["schemas"]["TmForgePointDto"];
             waypoints?: null | components["schemas"]["TmForgePointDto"][];
             /** Format: double */
