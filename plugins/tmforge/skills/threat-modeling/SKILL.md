@@ -144,12 +144,12 @@ The ledger contains:
 
 Do not hand-maintain duplicate counts or inventories in rendered documents.
 
-For multi-page diagrams, declare `pages: [{"id": "PG1", "name": "Runtime"}, ...]` and a `pageId` on every boundary and element.
-Flows require one shared page. IDs stay globally unique; page names are unique and ordered. Omit `pages` for legacy ledgers.
+For multi-page diagrams, declare ordered `pages: [{"id": "PG1", "name": "Runtime"}, ...]` with unique names and a `pageId` on every boundary and element. Flow endpoints must share a page. IDs stay globally unique; legacy ledgers may omit `pages`.
 
 ### Trace handoffs from trigger to outcome
 
 - **Draw the transfer, not the call trace.** Give an evidenced handoff its own directed flow if omitting it would change who sends or receives the data, what is exposed or persisted, which identity or control applies, or the threat under review. This holds inside a trust boundary too: draw `Gateway -> Queue` and `Queue -> Worker`, never `Gateway -> Worker`.
+- **Name who initiates a read.** For a receiver-initiated read, poll, or dequeue, draw the arrow in the direction the payload moves. Name the initiator in that flow's `reviewContext`, backed by its `evidenceIds`. For `Queue -> Worker`, label the flow `Consume queued order` and note: "The gateway enqueues the order. The worker initiates the dequeue and receives the order from the queue." Draw a separate request arrow only if the request itself is security-relevant (for example, it carries a credential). If the evidence shows delivery but not who initiated it, say so rather than assuming push or pull.
 - **Reuse equivalent transfers.** Keep one flow ID when endpoints, direction, asset, authority, protection, and security effect are the same. Put fields, routine polls, and retries in evidence or `reviewContext` when useful. Assess the return leg independently: omit an empty HTTP 202 that only confirms receipt; keep a reply that returns a scoped token or an acknowledgement that authorizes deletion. A material return needs its own reverse arrow.
 - **Show the primary path first.** New ledgers declare `workflowPaths`, e.g. `[{"name":"Deliver order","flowIds":["F7","F2"],"evidenceIds":["E003"]}]`. Reuse stable flow IDs in traversal order; each target is the next source. Add a branch for a distinct security outcome, not for every execution variant. Cite evidence for the order; timing or a shared dependency does not prove a transfer.
 - **Stop where evidence stops.** Investigate isolated material elements and unexpected dead ends. Record missing handoffs as unknowns or scope exclusions instead of bridging gaps. Use `workflowPaths: []` when no path is evidenced; older ledgers may omit it.

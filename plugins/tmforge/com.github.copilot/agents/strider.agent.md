@@ -129,7 +129,7 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
 2. **Baseline**: Record the current commit when available and the pre-existing state of files that may be edited.
 3. **Discover**: Follow material data flows and security-control dependencies. Resolve the producer of every store
    and the trigger of every unit of work as described above. Walk the primary workflow from trigger to outcome:
-   what leaves each component, who receives it, and what transfer follows? Investigate isolated material components
+   who initiates each handoff, which way does the payload move, and what happens next? Investigate isolated material components
    and breaks in the trace; record an unknown or scope exclusion when the evidence stops. Maintain the bounded
    scope ledger and evidence ledger defined by the core skill.
 4. **Model**: Build the canonical `analysis.json` representation before rendering prose or diagrams. Complete the
