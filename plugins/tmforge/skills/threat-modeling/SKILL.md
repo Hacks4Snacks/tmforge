@@ -408,7 +408,7 @@ topology changes.
 
 The data-flow document shows the full topology. Its numbered workflow sequences (also inline in standalone reports) let a reader follow one outcome at a time; step numbers are not stable IDs or an ordering between branches.
 Lay out the primary path in one reading direction where possible, with room for arrowheads and labels. Keep supporting paths to the side. Use named pages for independent workflows only when their material flows and boundary memberships stay intact.
-If workflows share endpoints, keep the connected topology together and use the named sequences as detail views. Do not duplicate nodes, invent cross-page proxies, or skip a material hop to simplify a picture.
+Keep connected topology together. To link declared paths, use optional `links`, e.g. `{"kind":"related-view","path":"Publish artifact","evidenceIds":["E003"]}`. Use `continues-on` only when evidence establishes execution resumes in the named path after the last step; `related-view` is context, never a next step. Do not invent links, cross-page connectors, proxy nodes, or skipped hops.
 Keep intentionally excluded or absent flows in scope and unknowns. Do not add a diagram flow that is absent from the ledger.
 
 Select attack scenarios from open or unknown high/critical threats, ordered by score descending and then natural

@@ -1277,6 +1277,46 @@ class PackageContractTests(unittest.TestCase):
                     errors,
                 )
 
+    def test_workflow_links_require_a_distinct_destination_and_evidence(self) -> None:
+        self.use_local_flow_numbers()
+        link = {"kind": "continues-on", "path": "Publish", "evidenceIds": ["E001"]}
+        paths = [
+            {
+                "name": "Submit",
+                "flowIds": ["F1"],
+                "evidenceIds": ["E001"],
+                "links": [link],
+            },
+            {"name": "Publish", "flowIds": ["F9"], "evidenceIds": ["E001"]},
+        ]
+        self.document["workflowPaths"] = paths
+        for kind in ("continues-on", "related-view"):
+            link["kind"] = kind
+            self.assertEqual(self.verifier.validate_document(self.document), [])
+            reports = self.verifier.render_documents(self.document)
+            data_flow = reports["data-flow.md"]
+            label = "Continues on" if kind == "continues-on" else "Related view"
+            self.assertIn(f"{label}: [Build / Publish](#path-2) (E001)", data_flow)
+            self.assertIn("[Build](#sheet-pg2)", data_flow)
+            self.assertIn("[Publish · 1](#path-2-step-1)", data_flow)
+            self.assertIn("[F9](#flow-f9)", data_flow)
+            for anchor in ("sheet-pg2", "path-2", "path-2-step-1", "flow-f9"):
+                self.assertEqual(data_flow.count(f'id="{anchor}"'), 1)
+            self.assertIn(
+                "[Flow index](./data-flow.md#flow-index)", reports["threat-model.md"]
+            )
+        for replacement in (
+            {"path": "Submit"},
+            {"path": "Absent"},
+            {"evidenceIds": ["E999"]},
+            {"kind": "next-number"},
+        ):
+            with self.subTest(replacement=replacement):
+                paths[0]["links"] = [{**link, **replacement}]
+                self.assertTrue(self.verifier.validate_document(self.document))
+        paths[0]["links"] = [link, link]
+        self.assertTrue(self.verifier.validate_document(self.document))
+
     def test_review_context_and_flow_evidence_are_local_to_the_handoff(self) -> None:
         self.document["elements"][1]["reviewContext"] = "Owns the request decision."
         self.document["boundaries"][0][
@@ -1346,37 +1386,54 @@ class PackageContractTests(unittest.TestCase):
         for alias, name in (("X2", "Build sender"), ("X3", "Build receiver")):
             self.document["elements"].append(
                 {
-                    "id": alias, "name": name, "kind": "external",
-                    "boundaryIds": [], "pageId": "PG2",
-                    "material": False, "evidenceIds": ["E001"],
+                    "id": alias,
+                    "name": name,
+                    "kind": "external",
+                    "boundaryIds": [],
+                    "pageId": "PG2",
+                    "material": False,
+                    "evidenceIds": ["E001"],
                 }
             )
             self.outputs["components"]["items"].append(
-                {"ID": alias.lower(), "Name": f"{alias}: {name}",
-                 "DiagramHeader": "Build"}
+                {
+                    "ID": alias.lower(),
+                    "Name": f"{alias}: {name}",
+                    "DiagramHeader": "Build",
+                }
             )
         self.outputs["components"]["count"] += 2
         self.document["flows"][0]["displayId"] = "F1"
         self.document["flows"].append(
             {
                 **self.document["flows"][0],
-                "id": "F9", "displayId": "F1", "name": "Build records",
-                "sourceId": "X2", "targetId": "X3",
-                "crossesTrustBoundary": False, "material": False,
+                "id": "F9",
+                "displayId": "F1",
+                "name": "Build records",
+                "sourceId": "X2",
+                "targetId": "X3",
+                "crossesTrustBoundary": False,
+                "material": False,
             }
         )
         self.outputs["flows"]["items"].append(
             {
-                "ID": "f9", "Name": "F1: Build records", "DiagramHeader": "Build",
-                "SourceComponentID": "x2", "TargetComponentID": "x3",
+                "ID": "f9",
+                "Name": "F1: Build records",
+                "DiagramHeader": "Build",
+                "SourceComponentID": "x2",
+                "TargetComponentID": "x3",
             }
         )
         self.outputs["flows"]["count"] += 1
         self.outputs["flow-aliases"] = {"f1": "F1", "f9": "F9"}
         self.outputs["diagrams"]["items"].append(
             {
-                "id": "build-page", "header": "Build", "componentCount": 2,
-                "connectorCount": 1, "trustBoundaryCount": 0,
+                "id": "build-page",
+                "header": "Build",
+                "componentCount": 2,
+                "connectorCount": 1,
+                "trustBoundaryCount": 0,
             }
         )
         self.outputs["diagrams"]["count"] += 1
@@ -1386,7 +1443,9 @@ class PackageContractTests(unittest.TestCase):
         self.document["boundaries"].append(
             {
                 **self.document["boundaries"][0],
-                "id": "TB9", "name": "Build boundary", "pageId": "PG2",
+                "id": "TB9",
+                "name": "Build boundary",
+                "pageId": "PG2",
             }
         )
         for element in self.document["elements"]:
@@ -1399,9 +1458,13 @@ class PackageContractTests(unittest.TestCase):
         ):
             self.document["elements"].append(
                 {
-                    "id": identifier, "name": name, "kind": kind,
-                    "pageId": "PG2", "boundaryIds": ["TB9"],
-                    "material": False, "evidenceIds": ["E001"],
+                    "id": identifier,
+                    "name": name,
+                    "kind": kind,
+                    "pageId": "PG2",
+                    "boundaryIds": ["TB9"],
+                    "material": False,
+                    "evidenceIds": ["E001"],
                 }
             )
         validator = sys.modules[self.verifier.validate_document.__module__]
@@ -1423,7 +1486,9 @@ class PackageContractTests(unittest.TestCase):
                     {
                         "ID": item["id"].lower(),
                         "Name": f"{item['displayId']}: {item['name']}",
-                        "DiagramHeader": "Runtime" if item["pageId"] == "PG1" else "Build",
+                        "DiagramHeader": (
+                            "Runtime" if item["pageId"] == "PG1" else "Build"
+                        ),
                     }
                     for item in items
                 ],
@@ -1431,7 +1496,8 @@ class PackageContractTests(unittest.TestCase):
             self.outputs[alias_key] = {item["id"].lower(): item["id"] for item in items}
         for page in self.outputs["diagrams"]["items"]:
             for kind, count_key in (
-                ("components", "componentCount"), ("boundaries", "trustBoundaryCount")
+                ("components", "componentCount"),
+                ("boundaries", "trustBoundaryCount"),
             ):
                 page[count_key] = sum(
                     item["DiagramHeader"] == page["header"]
@@ -1473,7 +1539,9 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual(self.document["coverage"], baseline["coverage"])
         self.assertEqual(self.document["threats"], baseline["threats"])
 
-    def test_object_numbering_requires_pages_and_contiguous_matching_prefixes(self) -> None:
+    def test_object_numbering_requires_pages_and_contiguous_matching_prefixes(
+        self,
+    ) -> None:
         original = copy.deepcopy(self.document)
         for kind in ("boundaries", "elements"):
             self.document = copy.deepcopy(original)
@@ -1488,7 +1556,9 @@ class PackageContractTests(unittest.TestCase):
         baseline = copy.deepcopy(self.document)
         for value in ("X1", "X3", "X0", "X01", "P2", "A2", "DS2", None):
             with self.subTest(value=value):
-                item = next(item for item in self.document["elements"] if item["id"] == "X3")
+                item = next(
+                    item for item in self.document["elements"] if item["id"] == "X3"
+                )
                 item["displayId"] = value
                 self.assertTrue(self.verifier.validate_document(self.document))
         del item["displayId"]
@@ -1505,7 +1575,9 @@ class PackageContractTests(unittest.TestCase):
         del store["displayId"]
         self.assertEqual(self.verifier.validate_document(self.document), [])
 
-    def test_native_object_aliases_disambiguate_labels_and_enforce_identity(self) -> None:
+    def test_native_object_aliases_disambiguate_labels_and_enforce_identity(
+        self,
+    ) -> None:
         self.use_local_object_numbers()
         self.assertEqual(self.check()["status"], "pass", self.check())
         baseline = copy.deepcopy(self.outputs)
@@ -1529,11 +1601,17 @@ class PackageContractTests(unittest.TestCase):
         ):
             with self.subTest(kind=kind, field=field):
                 self.outputs = copy.deepcopy(baseline)
-                item = next(item for item in self.outputs[kind]["items"] if item["ID"] == identifier)
+                item = next(
+                    item
+                    for item in self.outputs[kind]["items"]
+                    if item["ID"] == identifier
+                )
                 item[field] = value
                 self.assertEqual(self.check()["status"], "fail")
 
-    def test_page_local_labels_preserve_stable_references_and_render_mapping(self) -> None:
+    def test_page_local_labels_preserve_stable_references_and_render_mapping(
+        self,
+    ) -> None:
         baseline = copy.deepcopy(self.document)
         self.use_local_flow_numbers()
         original = copy.deepcopy(self.document)
@@ -1564,15 +1642,21 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual(self.document["coverage"], baseline["coverage"])
         self.assertEqual(self.document["threats"], baseline["threats"])
 
-    def test_local_numbering_requires_pages_and_complete_contiguous_labels(self) -> None:
+    def test_local_numbering_requires_pages_and_complete_contiguous_labels(
+        self,
+    ) -> None:
         self.document["flows"][0]["displayId"] = "F1"
         self.assertIn(
             "flows.F1: displayId requires a pages declaration",
             self.verifier.validate_document(self.document),
         )
         self.use_local_flow_numbers()
-        second = {**self.document["flows"][1], "id": "F10", "name": "Build result",
-                  "displayId": "F2"}
+        second = {
+            **self.document["flows"][1],
+            "id": "F10",
+            "name": "Build result",
+            "displayId": "F2",
+        }
         self.document["flows"].append(second)
         self.assertEqual(self.verifier.validate_document(self.document), [])
         for value in ("F1", "F3", "F0", "F01", "1", None):
@@ -1581,24 +1665,27 @@ class PackageContractTests(unittest.TestCase):
                 self.assertTrue(self.verifier.validate_document(self.document))
         del second["displayId"]
         self.assertTrue(
-            any("number every flow" in error
-                for error in self.verifier.validate_document(self.document))
+            any(
+                "number every flow" in error
+                for error in self.verifier.validate_document(self.document)
+            )
         )
         self.document["flows"].pop()
         del self.document["flows"][0]["displayId"]
         self.assertEqual(self.verifier.validate_document(self.document), [])
         self.document["flows"][1]["name"] = "F1: Build records"
         self.assertTrue(
-            any("bare phrase" in error
-                for error in self.verifier.validate_document(self.document))
+            any(
+                "bare phrase" in error
+                for error in self.verifier.validate_document(self.document)
+            )
         )
 
     def test_native_aliases_disambiguate_repeated_flow_labels(self) -> None:
         self.use_local_flow_numbers()
         self.assertEqual(self.check()["status"], "pass", self.check())
         baseline = copy.deepcopy(self.outputs)
-        for aliases in ({}, {"f1": "F1", "f9": "F1"},
-                        {"f1": "F9", "f9": "F1"}):
+        for aliases in ({}, {"f1": "F1", "f9": "F1"}, {"f1": "F9", "f9": "F1"}):
             with self.subTest(aliases=aliases):
                 self.outputs["flow-aliases"] = aliases
                 self.assertEqual(self.check()["status"], "fail")
@@ -1615,11 +1702,13 @@ class PackageContractTests(unittest.TestCase):
     def test_native_alias_readback_rejects_missing_or_mismatched_objects(self) -> None:
         flow = self.outputs["flows"]["items"][0]
         detail = {
-            "id": flow["ID"], "name": flow["Name"],
+            "id": flow["ID"],
+            "name": flow["Name"],
             "properties": {"Alias": "F1"},
         }
         with patch.object(
-            self.verifier, "run_process",
+            self.verifier,
+            "run_process",
             return_value=(json.dumps({"data": detail}), None),
         ) as run:
             aliases, errors = self.verifier.native_aliases(
@@ -1637,8 +1726,9 @@ class PackageContractTests(unittest.TestCase):
             (None, "readback failed"),
         ]
         for response in invalid:
-            with self.subTest(response=response), patch.object(
-                self.verifier, "run_process", return_value=response
+            with (
+                self.subTest(response=response),
+                patch.object(self.verifier, "run_process", return_value=response),
             ):
                 aliases, errors = self.verifier.native_aliases(
                     Path("model.tm7"), self.outputs["flows"], ["mock-tmforge"], 60
@@ -1646,9 +1736,10 @@ class PackageContractTests(unittest.TestCase):
                 self.assertEqual(aliases, {})
                 self.assertTrue(errors)
         for inventory in ({}, {"items": "invalid"}, {"items": [{}]}):
-            with self.subTest(inventory=inventory), patch.object(
-                self.verifier, "run_process"
-            ) as run:
+            with (
+                self.subTest(inventory=inventory),
+                patch.object(self.verifier, "run_process") as run,
+            ):
                 aliases, errors = self.verifier.native_aliases(
                     Path("model.tm7"), inventory, ["mock-tmforge"], 60
                 )
@@ -1981,7 +2072,10 @@ class PackageContractTests(unittest.TestCase):
             "version": 1,
             "name": "Multi-page layout regression",
             "boundaries": [
-                {"alias": item["id"], "name": f"{item.get('displayId', item['id'])}: {item['name']}"}
+                {
+                    "alias": item["id"],
+                    "name": f"{item.get('displayId', item['id'])}: {item['name']}",
+                }
                 for item in self.document["boundaries"]
             ],
             "elements": [
@@ -2052,9 +2146,14 @@ class PackageContractTests(unittest.TestCase):
             run([*invocation, "apply", str(candidate), "--out", str(model)])
             inventories: dict[str, Any] = {}
             checks = self.verifier.tmforge_model_checks(
-                model, package, invocation, 60, inventories,
+                model,
+                package,
+                invocation,
+                60,
+                inventories,
                 display_id_kinds=(
-                    {"boundaries", "components", "flows"} if local_objects
+                    {"boundaries", "components", "flows"}
+                    if local_objects
                     else {"flows"} if local_numbering else set()
                 ),
             )
@@ -2825,7 +2924,6 @@ class FlowLabelSpacingTests(unittest.TestCase):
         ]
         self.flow = {"id": "F1", "name": "x" * 150, "sourceId": "P1", "targetId": "P3"}
 
-
     def test_tall_boundary_uses_multiple_columns_without_changing_the_inventory(
         self,
     ) -> None:
@@ -3497,7 +3595,6 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 self.layout.select_native_layout(
                     baseline, restarted, Path("analysis.json"), ["chosen"]
                 )
-
 
     def test_native_proportion_preference_balances_routing_and_each_page(self) -> None:
         def page(crossings: int, excess: float) -> dict[str, Any]:

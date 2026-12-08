@@ -67,11 +67,12 @@ adds no arrow. The two paths share `F7`:
 
 ## CLI setup for diagrams
 
-Installing the plugin does not download or execute tmforge. On first `.tm7` use,
-Strider requests approval before the [managed launcher](skills/threat-modeling-tmforge/scripts/tmforge.py)
-downloads the exact matching release. Downloads are version-pinned and checksum-verified;
-verified cached binaries work offline. No global installation or separate .NET runtime
-is needed for the managed binary. You can instead supply an approved existing CLI.
+Installing the plugin does not download or execute tmforge. When a `.tm7` task needs a missing binary, Strider
+asks whether to download the pinned release for your platform to the stated private cache and waits for your answer.
+**Yes** runs the [managed launcher](skills/threat-modeling-tmforge/scripts/tmforge.py) and resumes the native task;
+**No** skips the download and leaves the native artifact blocked unless you supply an existing CLI.
+Copilot CLI's `--allow-all-tools` does not answer this question. A verified cache hit needs no download or approval.
+Downloads are checksum-verified; no global installation or separate .NET runtime is needed.
 
 See [tool setup](skills/threat-modeling-tmforge/SKILL.md#locate-the-tool) for status,
 installation, cache options, and invocation syntax, or the

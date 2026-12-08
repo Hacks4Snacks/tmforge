@@ -113,6 +113,12 @@ tmf apply <model.tm.json> --dry-run
 tmf apply <model.tm.json> --out <candidate.tm7>
 ```
 
+When a validated ledger declares workflow paths, add `--workflow-ledger <analysis.json>` to `apply` (including
+dry-run) to embed them. For an existing native file, use `tmf import-workflows <source.tm7> --ledger <analysis.json>
+--out <new-guided.tm7>` after native authoring is finished. The importer refuses to overwrite an existing file.
+Check that the selected CLI advertises these options; an older binary cannot deliver a standalone guide. The ledger
+remains authoritative, but Studio reviewers can open the guided `.tm7` without attaching it.
+
 Use `export` only to bootstrap a manifest from an existing direct-mode artifact:
 
 ```bash

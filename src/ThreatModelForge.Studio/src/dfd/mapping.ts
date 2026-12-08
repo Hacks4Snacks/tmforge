@@ -208,6 +208,7 @@ export function modelFromPages(
   threats?: TmForgeModel['threats'],
   metadata?: TmForgeModel['metadata'],
   notes?: TmForgeModel['notes'],
+  workflowGuide?: TmForgeModel['workflowGuide'],
 ): TmForgeModel {
   const perPage = pages.map((p) => ({ page: p, graph: toModel(p.nodes, p.edges) }));
   const first = perPage[0]?.graph;
@@ -239,5 +240,6 @@ export function modelFromPages(
   if (notes) {
     model.notes = notes;
   }
+  if (workflowGuide) model.workflowGuide = workflowGuide;
   return model;
 }

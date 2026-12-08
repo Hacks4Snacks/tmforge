@@ -209,6 +209,20 @@
             "pattern": "^F[0-9]+$"
           }
         },
+        "links": {
+          "description": "Explicit links to uniquely named workflows. A continuation follows the final step; a related view supplies context only.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "path", "evidenceIds"],
+            "properties": {
+              "kind": {"enum": ["continues-on", "related-view"]},
+              "path": {"type": "string", "pattern": "\\S"},
+              "evidenceIds": {"$ref": "#/$defs/evidenceIds"}
+            }
+          }
+        },
         "evidenceIds": {
           "$ref": "#/$defs/evidenceIds"
         }

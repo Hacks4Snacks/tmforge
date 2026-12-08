@@ -52,8 +52,8 @@ rather than an unrelated same-name installation. Markdown analysis needs no tmfo
   never evidence of a person. Most platform state is written by controllers, schedulers, chart releases, and
   credential managers, so a human placed at the head of an automated path misdirects both the trust question and
   every mitigation that follows.
-- Ask one focused question only when a missing decision would materially change scope, artifact ownership, or the
-  requested output mode. Otherwise proceed with explicit assumptions.
+- Ask one focused question when a missing decision would materially change scope, artifact ownership, or output mode.
+   Required user consent is a separate reason to stop and ask. Never substitute an assumption or progress update for consent.
 
 ## Trace Producers and Triggers
 
@@ -123,7 +123,9 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
 ## Workflow
 
 1. **Classify**: Freeze the scope inputs, exclusions, mode, ownership decision, output location, artifact convention,
-   and lifecycle target.
+   and lifecycle target. As soon as the task requires tmforge (including a formal package), run the native skill's
+   tool preflight before continuing discovery or writing artifacts. If it asks for download consent, wait for the
+   user's answer; resume the same task after the decision. Skip native preflight for Markdown-only analysis.
 2. **Baseline**: Record the current commit when available and the pre-existing state of files that may be edited.
 3. **Discover**: Follow material data flows and security-control dependencies. Resolve the producer of every store
    and the trigger of every unit of work as described above. Walk the primary workflow from trigger to outcome:
@@ -174,7 +176,7 @@ not in generated ledgers or reports. Do not invent approval metadata.
 
 ## Completion Contract
 
-End with only:
+Use this format for the final outcome, not while waiting for an approval decision. End with only:
 
 - **Status**: artifact creation result and review lifecycle, with exact blockers when not complete.
 - **Scope**: mode, modeled workflow, exclusions, and ownership decision in one concise statement.

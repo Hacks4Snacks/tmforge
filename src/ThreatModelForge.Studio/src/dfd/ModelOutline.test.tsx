@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
-import { ModelOutline } from './ModelOutline';
-import { buildOutline, type OutlineOrder } from './outline';
+import { useState } from 'react';
+import { ModelOutline, WorkflowNavigator } from './ModelOutline';
+import { buildOutline, compactWorkflowGuide, readWorkflowLedger, resolveReviewPaths, type OutlineOrder, type ReviewFlow } from './outline';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
 function node(id: string, type: DfdKind, label: string, x: number, y: number, w: number, h: number): DfdNode {
@@ -139,5 +140,76 @@ describe('ModelOutline — objects', () => {
 
     expect(handlers.onSelectObject).toHaveBeenNthCalledWith(1, 'p2');
     expect(handlers.onSelectObject).toHaveBeenNthCalledWith(2, 'tb1');
+  });
+});
+
+describe('WorkflowNavigator', () => {
+  const flows: ReviewFlow[] = [
+    ['F2', 'Submit', 'Site', 'Client', 'Gateway'], ['F96', 'Route', 'Site', 'Gateway', 'Worker'],
+    ['F8', 'Deliver', 'Arc', 'Hub', 'Backend'], ['F3', 'Upload', 'Publication', 'Publisher', 'Registry'],
+  ].map(([alias, name, page, source, target]) => ({ id: `native-${alias}`, alias, kind: 'flow', pageId: page, pageName: page,
+    name: `${alias}: ${name}`, sourceRef: source, targetRef: target, endpoints: `${source} → ${target}` }));
+  const refs = { evidenceIds: ['E001'] };
+  const ledger = { schemaVersion: 1, evidence: [{ id: 'E001', type: 'source' }],
+    pages: ['Site', 'Arc', 'Publication'].map(name => ({ id: name, name })),
+    elements: [...new Map(flows.flatMap(flow => [flow.sourceRef, flow.targetRef].map(id => [id, { id, pageId: flow.pageId }] as const))).values()],
+    flows: flows.map(flow => ({ id: flow.alias, name: flow.name.split(': ')[1], sourceId: flow.sourceRef, targetId: flow.targetRef })),
+    workflowPaths: [{ name: 'Submit job', flowIds: ['F2', 'F96'], ...refs, links: [
+      { kind: 'continues-on', path: 'Execute', ...refs }, { kind: 'related-view', path: 'Publish', ...refs }] },
+    { name: 'Execute', flowIds: ['F8'], ...refs }, { name: 'Publish', flowIds: ['F3'], ...refs }] };
+  const attach = (text: () => Promise<string>) => fireEvent.change(screen.getByLabelText('Open workflow ledger'), {
+    target: { files: [{ name: 'analysis.json', size: 512, text }] },
+  });
+
+  it('previews the next destination, distinguishes related views, and returns to the originating step', async () => {
+    const key = Symbol();
+    function Harness() {
+      const [flow, select] = useState(flows[0]);
+      return <WorkflowNavigator open documentKey={key} flows={flows} selectedFlowId={flow.id} pageId={flow.pageId} onJump={select} />;
+    }
+    render(<Harness />);
+    expect(screen.queryByText(/^Next:/)).toBeNull();
+    attach(async () => JSON.stringify(ledger));
+    await screen.findByRole('button', { name: 'Next: F96: Route · Site' });
+    expect(screen.queryByRole('button', { name: /^Continues on:/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Related view: Publication · Publish' }));
+    expect(screen.getByText('Step 1 of 1 · Publication')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Back to F2/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next: F96: Route · Site' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continues on: Arc · Execute · F8: Deliver' }));
+    expect(screen.getByText('Step 1 of 1 · Arc')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Back to F96/ }));
+    expect(screen.getByText('Step 2 of 2 · Site')).toBeInTheDocument();
+  });
+
+  it('does not reuse a guide for another document or a changed endpoint', async () => {
+    const props = { open: true, documentKey: Symbol(), flows, selectedFlowId: flows[0].id, pageId: 'Site', onJump: vi.fn() };
+    const { rerender } = render(<WorkflowNavigator {...props} />);
+    attach(async () => JSON.stringify(ledger));
+    await screen.findByLabelText('Declared workflow');
+    rerender(<WorkflowNavigator {...props} flows={flows.map(flow => ({ ...flow, sourceRef: 'different' }))} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('does not match');
+    expect(screen.queryByLabelText('Declared workflow')).toBeNull();
+    rerender(<WorkflowNavigator {...props} documentKey={Symbol()} />);
+    expect(screen.getByText('No workflow ledger attached.')).toBeInTheDocument();
+    attach(async () => JSON.stringify({ ...ledger, pages: [] }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('identify the sheets');
+  });
+
+  it('navigates an embedded guide without an attachment, withholds stale paths, and exports an explicitly attached copy', async () => {
+    const embedded = compactWorkflowGuide(resolveReviewPaths(readWorkflowLedger(ledger), flows));
+    const props = { open: true, documentKey: Symbol(), flows, selectedFlowId: flows[0].id, pageId: 'Site', onJump: vi.fn(), onCopy: vi.fn().mockResolvedValue(undefined) };
+    const { rerender } = render(<WorkflowNavigator {...props} embedded={embedded} />);
+    expect(screen.getByText('Embedded in model')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next: F96: Route · Site' }));
+    expect(props.onJump).toHaveBeenCalledWith(flows[1]);
+    rerender(<WorkflowNavigator {...props} embedded={{ ...embedded, stale: true }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('stale');
+    expect(screen.queryByLabelText('Declared workflow')).toBeNull();
+    attach(async () => JSON.stringify(ledger));
+    fireEvent.click(await screen.findByRole('button', { name: 'Download guided .tm7 copy' }));
+    expect(props.onCopy).toHaveBeenCalledWith(embedded);
+    fireEvent.click(screen.getByRole('button', { name: 'Use embedded workflows' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('stale');
   });
 });

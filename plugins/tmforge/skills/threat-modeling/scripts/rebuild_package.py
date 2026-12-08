@@ -440,6 +440,14 @@ def rebuild(
                 )
                 failed = name
                 continue
+        if name == "apply":
+            validated = (
+                directory.read(ledger.name)
+                if directory is not None
+                else artifact_bytes(ledger)
+            )
+            if validated and json.loads(validated).get("workflowPaths"):
+                command = [*command, "--workflow-ledger", ledger.name]
         manifest_before = None
         ledger_before = None
         if name == "manifest":

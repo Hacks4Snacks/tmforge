@@ -6,6 +6,7 @@ namespace ThreatModelForge.Cli.Tests
     using System.IO;
     using System.Linq;
     using System.Text.Json;
+    using System.Text.Json.Nodes;
     using System.Xml.Linq;
     using Microsoft.VisualStudio.TestTools.UnitTesting;
     using ThreatModelForge.Engine;
@@ -127,6 +128,63 @@ namespace ThreatModelForge.Cli.Tests
             {
                 Directory.Delete(this.WorkingDirectory, recursive: true);
             }
+        }
+
+        /// <summary>Generated and migrated native files are self-contained; import never rewrites an existing destination.</summary>
+        [TestMethod]
+        public void WorkflowGuideGenerationAndMigrationPreserveNativeData()
+        {
+            const string Ledger = """
+                {"schemaVersion":1,"elements":[{"id":"a"},{"id":"b"}],"evidence":[{"id":"E1","type":"source","claim":"PRIVATE-LEDGER-TEXT"}],
+                 "flows":[{"id":"primary","sourceId":"a","targetId":"b","name":"Request"}],
+                 "workflowPaths":[{"name":"Deliver","flowIds":["primary"],"evidenceIds":["E1"],"links":[{"kind":"related-view","path":"Related","evidenceIds":["E1"]}]},
+                                  {"name":"Related","flowIds":["primary"],"evidenceIds":["E1"]}]}
+                """;
+            string manifest = Path.Join(this.WorkingDirectory, "model.tm.json");
+            string ledger = Path.Join(this.WorkingDirectory, "analysis.json");
+            string original = Path.Join(this.WorkingDirectory, "source.tm7");
+            string generated = Path.Join(this.WorkingDirectory, "generated.tm7");
+            string migrated = Path.Join(this.WorkingDirectory, "migrated.tm7");
+            File.WriteAllText(manifest, AliasedFlowManifest);
+            File.WriteAllText(ledger, Ledger);
+            Assert.AreEqual(0, ApplyCommand.Run(new[] { manifest, "--out", generated, "--workflow-ledger", ledger }));
+            Assert.AreEqual(0, ApplyCommand.Run(new[] { manifest, "--out", original }));
+            XDocument opaque = XDocument.Load(original);
+            opaque.Root!.Add(new XElement(XNamespace.Get("urn:fixture") + "Annotation", "retained"));
+            opaque.Save(original);
+            byte[] baseline = File.ReadAllBytes(original);
+            Assert.AreEqual(0, ImportWorkflowsCommand.Run(new[] { original, "--ledger", ledger, "--out", migrated }));
+            foreach (string output in new[] { generated, migrated })
+            {
+                WorkflowGuideDto? guide = EngineService.ReadModel(File.ReadAllBytes(output), "tm7").WorkflowGuide;
+                Assert.IsNotNull(guide);
+                Assert.AreEqual("primary", guide.Paths[0].FlowIds.Single());
+                Assert.AreEqual("related-view", guide.Paths[0].Links![0].Kind);
+                Assert.AreEqual("Related", guide.Paths[0].Links![0].Path);
+                Assert.AreEqual("a", guide.Bindings["primary"].Source);
+                Assert.IsFalse(File.ReadAllText(output).Contains("PRIVATE-LEDGER-TEXT", StringComparison.Ordinal));
+            }
+
+            XDocument copied = XDocument.Load(migrated);
+            copied.Root!.Element(XNamespace.Get("urn:tmforge:studio:v1") + "State")?.Remove();
+            Assert.IsTrue(XNode.DeepEquals(XDocument.Load(original).Root, copied.Root));
+            CollectionAssert.AreEqual(baseline, File.ReadAllBytes(original));
+            Assert.AreEqual(1, ImportWorkflowsCommand.Run(new[] { original, "--ledger", ledger, "--out", original }));
+            XDocument extended = XDocument.Load(migrated);
+            XElement state = extended.Root!.Elements(XNamespace.Get("urn:tmforge:studio:v1") + "State").Single();
+            JsonObject stateJson = JsonNode.Parse(state.Value)?.AsObject() ?? throw new InvalidOperationException();
+            stateJson["futureViewField"] = "untouched";
+            state.Value = stateJson.ToJsonString();
+            extended.Save(migrated);
+            string refreshed = Path.Join(this.WorkingDirectory, "refreshed.tm7");
+            File.WriteAllText(ledger, Ledger.Replace("Deliver", "Updated path", StringComparison.Ordinal));
+            Assert.AreEqual(0, ImportWorkflowsCommand.Run(new[] { migrated, "--ledger", ledger, "--out", refreshed }));
+            StringAssert.Contains(File.ReadAllText(refreshed), "futureViewField");
+            Assert.AreEqual("Updated path", EngineService.ReadModel(File.ReadAllBytes(refreshed), "tm7").WorkflowGuide?.Paths[0].Name);
+            byte[] existing = File.ReadAllBytes(generated);
+            File.WriteAllText(ledger, Ledger.Replace("\"sourceId\":\"a\"", "\"sourceId\":\"b\"", StringComparison.Ordinal));
+            Assert.Throws<InvalidDataException>(() => ApplyCommand.Run(new[] { manifest, "--out", generated, "--workflow-ledger", ledger }));
+            CollectionAssert.AreEqual(existing, File.ReadAllBytes(generated));
         }
 
         /// <summary>

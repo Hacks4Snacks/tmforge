@@ -427,6 +427,7 @@ namespace ThreatModelForge.Engine
                 Version = result.Version,
                 Metadata = result.Metadata,
                 Notes = result.Notes,
+                WorkflowGuide = result.WorkflowGuide,
                 Elements = pages[0].Elements ?? Array.Empty<TmForgeElementDto>(),
                 Flows = pages[0].Flows ?? Array.Empty<TmForgeFlowDto>(),
                 Threats = result.Threats,

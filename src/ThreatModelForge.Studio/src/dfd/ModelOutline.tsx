@@ -1,5 +1,6 @@
-import { useEffect, useRef, type RefObject } from 'react';
-import type { ModelOutline, OutlineFlow, OutlineGroup, OutlineOrder } from './outline';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { compactWorkflowGuide, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, type ModelOutline, type OutlineFlow, type OutlineGroup, type OutlineOrder, type ReviewFlow, type WorkflowLedger } from './outline';
+import type { TmForgeModel } from './types';
 
 /** Short kind labels for the object rows. */
 const KIND_LABEL: Record<string, string> = {
@@ -13,6 +14,98 @@ const ORDER_OPTIONS: readonly { value: OutlineOrder; label: string; hint: string
   { value: 'model', label: 'Model order', hint: 'List flows and objects in the order the model stores them' },
   { value: 'name', label: 'Name order', hint: 'List flows and objects by name, with numbers compared as numbers' },
 ];
+
+type StepPosition = { path: number; step: number };
+type LedgerAttachment = { key: symbol; name: string; ledger?: WorkflowLedger; error?: string };
+
+export function WorkflowNavigator({ open, documentKey, flows, selectedFlowId, pageId, embedded, onCopy, onJump }: {
+  open: boolean; documentKey: symbol; flows: ReviewFlow[]; selectedFlowId: string | null; pageId: string; onJump: (flow: ReviewFlow) => void;
+  embedded?: TmForgeModel['workflowGuide']; onCopy?: (guide: NonNullable<TmForgeModel['workflowGuide']>) => Promise<void>;
+}) {
+  const [attachment, setAttachment] = useState<LedgerAttachment>();
+  const [cursor, setCursor] = useState<StepPosition>({ path: 0, step: 0 });
+  const [trail, setTrail] = useState<StepPosition[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
+  const request = useRef(0);
+  useEffect(() => { setCursor({ path: 0, step: 0 }); setTrail([]); return () => { request.current++; }; }, [documentKey]);
+  const current = attachment?.key === documentKey ? attachment : undefined;
+  const resolved = useMemo(() => {
+    try { return { paths: current ? (current.ledger ? resolveReviewPaths(current.ledger, flows) : []) : embedded ? resolveEmbeddedPaths(embedded, flows) : [], error: current?.error }; }
+    catch (error) { return { paths: [], error: String(error instanceof Error ? error.message : error) }; }
+  }, [current, embedded, flows]);
+  async function attach(file: File) {
+    const generation = ++request.current;
+    const pending = { key: documentKey, name: file.name };
+    setAttachment(pending);
+    setTrail([]);
+    setCursor({ path: 0, step: 0 });
+    try {
+      if (file.size > 8 * 1024 * 1024) throw new Error('Workflow ledger exceeds 8 MiB.');
+      const ledger = readWorkflowLedger(JSON.parse(await file.text()));
+      if (generation === request.current) setAttachment({ ...pending, ledger });
+    } catch (error) {
+      if (generation === request.current) setAttachment({ ...pending, error: error instanceof SyntaxError ? 'The workflow ledger is not valid JSON.' : String(error instanceof Error ? error.message : error) });
+    }
+  }
+  if (!open) return null;
+  const paths = resolved.paths;
+  const selected = (flow: ReviewFlow) => flow.pageId === pageId && flow.id === selectedFlowId;
+  const matchingPath = paths.findIndex(path => path.steps.some(selected));
+  const pathIndex = paths[cursor.path]?.steps.some(selected) || matchingPath < 0 ? (paths[cursor.path] ? cursor.path : 0) : matchingPath;
+  const path = paths[pathIndex];
+  const step = path?.steps[cursor.step] && selected(path.steps[cursor.step]) ? cursor.step : path?.steps.findIndex(selected) ?? -1;
+  function visit(position: StepPosition, remember = false) {
+    const flow = paths[position.path]?.steps[position.step];
+    if (!flow) return;
+    if (remember) setTrail(previous => [...previous.slice(-31), { path: pathIndex, step: Math.max(0, step) }]);
+    setCursor(position);
+    onJump(flow);
+  }
+  const next = path?.steps[step + 1];
+  const continuations = path?.links.filter(link => link.kind === 'continues-on') ?? [];
+  const continuation = !next && continuations.length === 1 ? paths.findIndex(entry => entry.name === continuations[0].path) : -1;
+  return <section className="outline workflow-navigator" aria-label="Workflow navigator">
+    <header className="workflow-heading"><strong>Workflow paths</strong><span className="outline-count">{paths.length}</span>
+      <button type="button" className="threat-action" onClick={() => picker.current?.click()}>{current ? 'Replace ledger' : embedded ? 'Use other ledger' : 'Open ledger'}</button>
+      <input hidden ref={picker} type="file" aria-label="Open workflow ledger" accept=".json,application/json" onChange={event => {
+        const file = event.target.files?.[0]; event.target.value = ''; if (file) void attach(file);
+      }} />
+    </header>
+    {embedded && !current && !resolved.error && <div className="workflow-position">Embedded in model</div>}
+    {current && embedded && <button type="button" className="threat-action" onClick={() => { request.current++; setAttachment(undefined); setCursor({ path: 0, step: 0 }); setTrail([]); }}>Use embedded workflows</button>}
+    {current?.ledger && paths.length > 0 && onCopy && <button type="button" className="threat-action" onClick={() => void onCopy(compactWorkflowGuide(paths))}>Download guided .tm7 copy</button>}
+    {resolved.error ? <p role="alert" className="outline-empty">{resolved.error}</p> : !path ? <p className="outline-empty" role="status">
+      {current && !current.ledger ? 'Reading ledger…' : embedded || current ? 'No workflow paths declared.' : 'No workflow ledger attached.'}</p> : <>
+      <select aria-label="Declared workflow" className="outline-order" value={pathIndex} onChange={event => {
+        const destination = Number(event.target.value);
+        visit({ path: destination, step: Math.max(0, paths[destination].steps.findIndex(selected)) }, true);
+      }}>{paths.map((entry, index) => <option key={index} value={index}>{entry.name} · {entry.steps[0].pageName}</option>)}</select>
+      <div className="workflow-position" aria-live="polite">{step < 0 ? `${path.steps.length} steps` : `Step ${step + 1} of ${path.steps.length}`} · {path.steps[Math.max(step, 0)].pageName}</div>
+      {selectedFlowId && matchingPath < 0 && <p className="outline-empty">Selected flow is not on a declared path.</p>}
+      <div className="workflow-directions">
+        <button type="button" className="threat-action" disabled={step < 1} aria-label="Previous workflow step" title="Previous workflow step" onClick={() => visit({ path: pathIndex, step: step - 1 })}>←</button>
+        <button type="button" className="threat-action workflow-next" disabled={!next && continuation < 0} onClick={() => {
+          if (next) visit({ path: pathIndex, step: step + 1 }); else if (continuation >= 0) visit({ path: continuation, step: 0 }, true);
+        }}>{next ? `${step < 0 ? 'Start' : 'Next'}: ${next.name} · ${next.pageName}` : continuation >= 0
+            ? `Continues on: ${paths[continuation].steps[0].pageName} · ${paths[continuation].name} · ${paths[continuation].steps[0].name}`
+            : continuations.length ? 'Choose a continuation' : 'End of path'}</button>
+      </div>
+      <ol className="outline-list workflow-steps">{path.steps.map((flow, index) => <li key={index}>
+        <button type="button" className={`outline-row${step === index ? ' selected' : ''}`} aria-current={step === index ? 'step' : undefined}
+          onClick={() => visit({ path: pathIndex, step: index })}><span className="outline-pos">{index + 1}</span><span className="outline-body">
+            <span className="outline-name">{flow.name}</span><span className="outline-meta">{flow.endpoints}</span>
+          </span></button></li>)}</ol>
+      {path.links.filter(link => link.kind === 'related-view' || (step === path.steps.length - 1 && continuation < 0)).map(link => {
+        const destination = paths.findIndex(entry => entry.name === link.path);
+        return <button type="button" key={`${link.kind}:${link.path}`} className="threat-action workflow-link" onClick={() => visit({ path: destination, step: 0 }, true)}>
+          {link.kind === 'continues-on' ? 'Continues on' : 'Related view'}: {paths[destination].steps[0].pageName} · {link.path}</button>;
+      })}
+      {trail.length > 0 && <button type="button" className="threat-action workflow-link" onClick={() => {
+        visit(trail[trail.length - 1]); setTrail(history => history.slice(0, -1));
+      }}>← Back to {paths[trail[trail.length - 1].path]?.steps[trail[trail.length - 1].step]?.name}</button>}
+    </>}
+  </section>;
+}
 
 /**
  * The review outline: every flow on the page as a numbered, ordered list, and every object grouped

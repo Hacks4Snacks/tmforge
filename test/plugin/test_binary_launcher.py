@@ -1746,6 +1746,10 @@ class WrapperIntegrationTests(unittest.TestCase):
         generator = [sys.executable, "/author scripts/build manifest.py"]
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
+            ledger_example = (
+                PLUGIN / "skills/threat-modeling/assets/analysis.example.json"
+            )
+            (package / "analysis.json").write_bytes(ledger_example.read_bytes())
             calls: list[list[str]] = []
             candidates: list[Path] = []
 
@@ -1804,6 +1808,7 @@ class WrapperIntegrationTests(unittest.TestCase):
             self.assertEqual(calls[0], [*wrapper, "--version"])
             self.assertEqual(calls[1], generator)
             self.assertEqual(calls[3][: len(wrapper)], wrapper)
+            self.assertEqual(calls[3][-2:], ["--workflow-ledger", "analysis.json"])
             self.assertEqual(
                 (package / "model.tm7").read_bytes(),
                 b"test fixture, not a real model",
@@ -1983,6 +1988,10 @@ class WrapperIntegrationTests(unittest.TestCase):
                 )
                 for name in files:
                     (package / name).write_bytes(f"original {name}".encode())
+                ledger_example = (
+                    PLUGIN / "skills/threat-modeling/assets/analysis.example.json"
+                )
+                (package / "analysis.json").write_bytes(ledger_example.read_bytes())
                 before = {name: (package / name).read_bytes() for name in files}
                 candidates: list[Path] = []
 

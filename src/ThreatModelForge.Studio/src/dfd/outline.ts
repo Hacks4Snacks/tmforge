@@ -1,5 +1,6 @@
 import { declaredBoundary, rectOf, resolveBoundary } from './autosize';
-import type { DfdEdge, DfdNode } from './types';
+import type { PageGraph } from './mapping';
+import type { DfdEdge, DfdNode, TmForgeModel } from './types';
 
 /**
  * Builds the review outline: a flat, ordered index of a page's flows and of its objects grouped by
@@ -95,6 +96,178 @@ function nodeName(node: DfdNode): string {
 /** The display name of a flow. */
 function edgeName(edge: DfdEdge): string {
   return (typeof edge.label === 'string' && edge.label.trim()) || UNNAMED_FLOW;
+}
+
+export interface SearchItem {
+  id: string;
+  name: string;
+  kind: string;
+  pageId: string;
+  pageName: string;
+  alias?: string;
+  endpoints?: string;
+}
+
+export interface ReviewFlow extends SearchItem {
+  kind: 'flow';
+  sourceRef: string;
+  targetRef: string;
+  endpoints: string;
+}
+
+export function buildReviewIndex(pages: PageGraph[]) {
+  const items: SearchItem[] = [];
+  const flows: ReviewFlow[] = [];
+  for (const page of pages) {
+    const sheet = { pageId: page.id, pageName: page.name };
+    const nodes = new Map(page.nodes.map(node => [node.id, node]));
+    for (const node of page.nodes) {
+      items.push({ ...sheet, id: node.id, name: nodeName(node), kind: node.type ?? 'process' });
+    }
+    for (const edge of page.edges) {
+      const source = nodes.get(edge.source), target = nodes.get(edge.target);
+      const alias = edge.data?.properties?.Alias || (/^F\d+$/i.test(edge.id) ? edge.id : undefined);
+      const flow: ReviewFlow = { ...sheet, id: edge.id, name: edgeName(edge), kind: 'flow', alias,
+        sourceRef: source?.data.properties?.Alias || edge.source, targetRef: target?.data.properties?.Alias || edge.target,
+        endpoints: `${source ? nodeName(source) : edge.source} → ${target ? nodeName(target) : edge.target}` };
+      items.push(flow);
+      flows.push(flow);
+    }
+  }
+  return { items, flows };
+}
+
+type WorkflowLink = { kind: 'continues-on' | 'related-view'; path: string };
+interface LedgerFlow { id: string; name: string; display: string; source: string; target: string; sheet?: string }
+export interface WorkflowLedger {
+  flows: LedgerFlow[];
+  paths: { name: string; ids: string[]; links: WorkflowLink[] }[];
+}
+export interface ReviewPath { name: string; steps: ReviewFlow[]; links: WorkflowLink[] }
+
+function rows(value: unknown, field: string): Record<string, unknown>[] {
+  if (!Array.isArray(value) || !value.every(entry => entry && typeof entry === 'object' && !Array.isArray(entry))) {
+    throw new Error(`Invalid workflow ledger: ${field} must be a list of records.`);
+  }
+  return value;
+}
+
+function requiredText(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`Invalid workflow ledger: missing ${field}.`);
+  return value;
+}
+
+export function readWorkflowLedger(value: unknown): WorkflowLedger {
+  if (!value || typeof value !== 'object' || !('schemaVersion' in value) || value.schemaVersion !== 1) {
+    throw new Error('Expected a version 1 Strider analysis ledger.');
+  }
+  const document = value as Record<string, unknown>;
+  const pageRows = rows(document.pages ?? [], 'pages'), elementRows = rows(document.elements, 'elements');
+  const pages = new Map(pageRows.map(page => [requiredText(page.id, 'page ID'), requiredText(page.name, 'sheet name')]));
+  const elements = new Map(elementRows.map(element => [requiredText(element.id, 'element ID'),
+    pages.size ? requiredText(element.pageId, 'element page') : undefined]));
+  if (pages.size !== pageRows.length || elements.size !== elementRows.length) throw new Error('Duplicate sheet or element ID in workflow ledger.');
+  const evidence = new Map(rows(document.evidence ?? [], 'evidence').map(entry => [requiredText(entry.id, 'evidence ID'), requiredText(entry.type, 'evidence type')]));
+  function checkEvidence(refs: unknown, owner: string) {
+    if (!Array.isArray(refs) || !refs.length || refs.some(ref => typeof ref !== 'string' || !evidence.has(ref))
+      || new Set(refs).size !== refs.length || refs.every(ref => evidence.get(ref) === 'assumption')) throw new Error(`Missing or unsupported workflow evidence for ${owner}.`);
+  }
+  const flows = rows(document.flows, 'flows').map(flow => {
+    const id = requiredText(flow.id, 'flow ID'), source = requiredText(flow.sourceId, 'source'), target = requiredText(flow.targetId, 'target');
+    const page = elements.get(source);
+    if (!elements.has(source) || !elements.has(target) || page !== elements.get(target) || (page && !pages.has(page))) {
+      throw new Error(`Invalid endpoints or sheet for ${id}.`);
+    }
+    const display = requiredText(flow.displayId ?? id, 'display ID');
+    return { id, source, target, name: requiredText(flow.name, 'flow name'), display, sheet: page && pages.get(page) };
+  });
+  return { flows, paths: readPaths(document.workflowPaths ?? [], checkEvidence) };
+}
+
+function readPaths(value: unknown, checkEvidence?: (refs: unknown, name: string) => void): WorkflowLedger['paths'] {
+  return rows(value, 'workflowPaths').map(path => {
+    const name = requiredText(path.name, 'workflow name');
+    checkEvidence?.(path.evidenceIds, name);
+    if (!Array.isArray(path.flowIds) || !path.flowIds.length) throw new Error(`No declared steps for ${name}.`);
+    const links = rows(path.links ?? [], 'workflow links').map((link): WorkflowLink => {
+      if (link.kind !== 'continues-on' && link.kind !== 'related-view') throw new Error(`Unknown link kind in ${name}.`);
+      checkEvidence?.(link.evidenceIds, name);
+      return { kind: link.kind, path: requiredText(link.path, 'linked path') };
+    });
+    if (new Set(links.map(link => link.path)).size !== links.length) throw new Error(`Duplicate workflow destination in ${name}.`);
+    return { name, ids: path.flowIds.map(id => requiredText(id, 'step ID')), links };
+  });
+}
+
+export function resolveReviewPaths(ledger: WorkflowLedger, flows: ReviewFlow[]): ReviewPath[] {
+  const byAlias = new Map(flows.map(flow => [flow.alias || flow.id, flow]));
+  if (byAlias.size !== flows.length || ledger.flows.length !== flows.length || new Set(ledger.flows.map(flow => flow.id)).size !== flows.length) {
+    throw new Error('The ledger and model have different flow inventories or ambiguous aliases.');
+  }
+  if (new Set(flows.map(flow => flow.pageId)).size > 1 && ledger.flows.some(entry => !entry.sheet)) {
+    throw new Error('The ledger must identify the sheets of this multi-sheet model.');
+  }
+  for (const entry of ledger.flows) {
+    const flow = byAlias.get(entry.id);
+    if (!flow || flow.sourceRef !== entry.source || flow.targetRef !== entry.target || (entry.sheet && entry.sheet !== flow.pageName)
+      || (flow.name !== entry.name && flow.name !== `${entry.display}: ${entry.name}`)) {
+      throw new Error(`${entry.id} does not match the open model. Check the ledger revision, sheet, label and endpoints.`);
+    }
+  }
+  return resolveSteps(ledger.paths, byAlias);
+}
+
+export function compactWorkflowGuide(paths: ReviewPath[]): NonNullable<TmForgeModel['workflowGuide']> {
+  const bindings = new Map<string, { source: string; target: string; sheet: string }>();
+  const ordered = paths.map(path => ({ name: path.name, flowIds: path.steps.map(step => {
+    const id = step.alias || step.id;
+    bindings.set(id, { source: step.sourceRef, target: step.targetRef, sheet: step.pageName });
+    return id;
+  }), ...(path.links.length ? { links: path.links } : {}) }));
+  return { version: 1, paths: ordered, bindings: Object.fromEntries(bindings) };
+}
+
+export function resolveEmbeddedPaths(guide: NonNullable<TmForgeModel['workflowGuide']>, flows: ReviewFlow[]): ReviewPath[] {
+  if (guide.version !== 1) throw new Error('Unsupported embedded workflow guide version.');
+  if (guide.stale) throw new Error('Embedded workflows are stale: the native model changed outside Studio. Import a matching ledger to refresh them.');
+  if (!guide.bindings || typeof guide.bindings !== 'object' || Array.isArray(guide.bindings)) throw new Error('Invalid embedded workflow bindings.');
+  const paths = readPaths(guide.paths);
+  const referenced = new Set(paths.flatMap(path => path.ids));
+  const byAlias = new Map<string, ReviewFlow>();
+  for (const flow of flows) {
+    const id = flow.alias || flow.id;
+    if (!referenced.has(id)) continue;
+    if (byAlias.has(id)) throw new Error(`Ambiguous embedded workflow reference: ${id}.`);
+    byAlias.set(id, flow);
+  }
+  const multiSheet = new Set(flows.map(flow => flow.pageId)).size > 1;
+  for (const id of referenced) {
+    const binding = Object.hasOwn(guide.bindings, id) ? guide.bindings[id] : undefined, flow = byAlias.get(id);
+    if (!flow || !binding || binding.source !== flow.sourceRef || binding.target !== flow.targetRef
+      || ((multiSheet || binding.sheet != null) && binding.sheet !== flow.pageName)) throw new Error(`Embedded workflow step ${id} is stale or no longer on its declared sheet.`);
+  }
+  return resolveSteps(paths, byAlias);
+}
+
+function resolveSteps(paths: WorkflowLedger['paths'], byAlias: Map<string, ReviewFlow>): ReviewPath[] {
+  const nameCounts = new Map<string, number>();
+  for (const path of paths) nameCounts.set(path.name, (nameCounts.get(path.name) ?? 0) + 1);
+  return paths.map(path => {
+    const steps = path.ids.map(id => {
+      const flow = byAlias.get(id);
+      if (!flow) throw new Error(`${path.name} references missing flow ${id}.`);
+      return flow;
+    });
+    if (steps.some((step, index) => index > 0 && (steps[index - 1].targetRef !== step.sourceRef || steps[index - 1].pageId !== step.pageId))) {
+      throw new Error(`Disconnected steps in ${path.name}.`);
+    }
+    for (const link of path.links) {
+      if (link.path === path.name || nameCounts.get(link.path) !== 1) {
+        throw new Error(`Unknown, ambiguous or self-referencing workflow link: ${link.path}.`);
+      }
+    }
+    return { name: path.name, steps, links: path.links };
+  });
 }
 
 /**

@@ -38,8 +38,8 @@ import { FALLBACK_PACKS, FALLBACK_STENCILS } from './stencils';
 import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlineEngine, probeEngine, toBase64, WasmEngineClient, type AnalysisReportFormat, type Finding, type FormatInfo, type IEngineClient, type PackInfo, type PreflightResult, type PropertyDescriptorInfo, type RuleBundle, type RuleInfo, type RulePackInfo, type RuleSource, type StencilInfo, type Threat } from './engineClient';
 import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatEdit, type ThreatScopeOption } from './ThreatsPanel';
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
-import { ModelOutline } from './ModelOutline';
-import { buildOutline, type OutlineOrder } from './outline';
+import { ModelOutline, WorkflowNavigator } from './ModelOutline';
+import { buildOutline, buildReviewIndex, compactWorkflowGuide, resolveEmbeddedPaths, type OutlineOrder } from './outline';
 import { DEFAULT_NODE_SIZE, analysisModelJson, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
@@ -142,6 +142,7 @@ interface StoredWorkspace {
   threats?: ThreatTriage[];
   metadata?: TmForgeModel['metadata'];
   notes?: TmForgeModel['notes'];
+  workflowGuide?: TmForgeModel['workflowGuide'];
   nativeSource?: NativeSource;
   savedJson?: string;
   fileName?: string;
@@ -161,7 +162,7 @@ export function loadStoredWorkspace(): StoredWorkspace | null {
         if (parsed.nativeSource) fromBase64(parsed.nativeSource.contentBase64);
         const pages = pagesFromModel(parsed.model);
         const activePageId = pages.some((p) => p.id === parsed.activePageId) ? parsed.activePageId! : pages[0].id;
-        return { pages, activePageId, analysis: parsed.model.analysis, threats: parsed.model.threats, metadata: parsed.model.metadata, notes: parsed.model.notes,
+        return { pages, activePageId, analysis: parsed.model.analysis, threats: parsed.model.threats, metadata: parsed.model.metadata, notes: parsed.model.notes, workflowGuide: parsed.model.workflowGuide,
           nativeSource: parsed.nativeSource, savedJson: parsed.savedJson ?? (parsed.v === 2 && !parsed.fileName && !parsed.nativeSource ? EMPTY_MODEL_JSON : undefined),
           beforeClear: parsed.beforeClear?.model?.schema === 'tmforge-json' && JSON.stringify(parsed.model) === EMPTY_MODEL_JSON ? parsed.beforeClear : undefined,
           fileName: typeof parsed.fileName === 'string' ? parsed.fileName : undefined,
@@ -177,7 +178,7 @@ export function loadStoredWorkspace(): StoredWorkspace | null {
       const model = JSON.parse(raw) as TmForgeModel;
       if (model?.schema === 'tmforge-json') {
         const pages = pagesFromModel(model);
-        return { pages, activePageId: pages[0].id, analysis: model.analysis, threats: model.threats, metadata: model.metadata, notes: model.notes };
+        return { pages, activePageId: pages[0].id, analysis: model.analysis, threats: model.threats, metadata: model.metadata, notes: model.notes, workflowGuide: model.workflowGuide };
       }
     }
   } catch {
@@ -525,7 +526,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [initialWorkspace] = useState<StoredWorkspace>(() => {
     if (!host) return INITIAL_WORKSPACE;
     const initialPages = pagesFromModel(host.model);
-    return { pages: initialPages, activePageId: initialPages[0].id, analysis: host.model.analysis, threats: host.model.threats, metadata: host.model.metadata, notes: host.model.notes };
+    return { pages: initialPages, activePageId: initialPages[0].id, analysis: host.model.analysis, threats: host.model.threats, metadata: host.model.metadata, notes: host.model.notes, workflowGuide: host.model.workflowGuide };
   });
   const initialActive = initialWorkspace.pages.find(page => page.id === initialWorkspace.activePageId) ?? initialWorkspace.pages[0];
   const [pages, setPages] = useState<PageGraph[]>(initialWorkspace.pages);
@@ -538,6 +539,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [threatTriage, setThreatTriage] = useState<ThreatTriage[]>(initialWorkspace.threats ?? []);
   const [metadata, setMetadata] = useState<TmForgeModel['metadata']>(initialWorkspace.metadata);
   const [notes, setNotes] = useState<TmForgeModel['notes']>(initialWorkspace.notes);
+  const [workflowGuide, setWorkflowGuide] = useState<TmForgeModel['workflowGuide']>(initialWorkspace.workflowGuide);
   const [nativeSource, setNativeSource] = useState<NativeSource | undefined>(initialWorkspace.nativeSource);
   const nativeSourceRef = useRef(nativeSource);
   nativeSourceRef.current = nativeSource;
@@ -647,7 +649,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [replacement]);
   const preflightDecision = useRef<((proceed: boolean) => void) | undefined>(undefined);
   const preflightVersion = useRef(0);
-  const [showOutline, setShowOutline] = useState(false);
+  const [reviewPanel, setReviewPanel] = useState<'outline' | 'workflows' | null>(null);
+  const showOutline = reviewPanel === 'outline';
   const [outlineOrder, setOutlineOrder] = useState<OutlineOrder>(loadOutlineOrder);
   const [outlineCrossingOnly, setOutlineCrossingOnly] = useState(false);
   const analysisRequestRef = useRef(0);
@@ -676,8 +679,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     () => pages.map((p) => (p.id === activePageId ? { ...p, nodes, edges } : p)),
     [pages, activePageId, nodes, edges],
   );
-  const currentModel = useMemo(() => modelFromPages(allPages, buildAnalysis(disabledRulePacks, disabledRuleIds, expectedPacks), threatTriage, metadata, notes),
-    [allPages, disabledRulePacks, disabledRuleIds, expectedPacks, threatTriage, metadata, notes]);
+  const currentModel = useMemo(() => modelFromPages(allPages, buildAnalysis(disabledRulePacks, disabledRuleIds, expectedPacks), threatTriage, metadata, notes, workflowGuide),
+    [allPages, disabledRulePacks, disabledRuleIds, expectedPacks, threatTriage, metadata, notes, workflowGuide]);
   const currentJson = useMemo(() => JSON.stringify(currentModel), [currentModel]);
   const analysisJson = useMemo(() => analysisModelJson(currentModel, currentJson), [currentModel, currentJson]);
   const analysisInput = useMemo(() => ({ json: analysisJson, engine, rules: ruleCatalogToken }), [analysisJson, engine, ruleCatalogToken]);
@@ -692,7 +695,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const liveDraft = useRef(draftState);
   liveDraft.current = draftState;
   const historyState = { pages: allPages, activePageId, threatTriage, threats, findings, analysisBasis, flagged: flaggedIdsRef.current, notes, metadata, disabledRulePacks, disabledRuleIds, expectedPacks, nativeSource,
-    key: documentKey.current, fileName, format: fileFormatRef.current, handle: fileHandleRef.current, savedJson, clearRecovery };
+    key: documentKey.current, fileName, format: fileFormatRef.current, handle: fileHandleRef.current, savedJson, clearRecovery, workflowGuide };
   const history = useUndoRedo(nodes, edges, setNodes, setEdges, {
     value: historyState,
     initialUndo: () => {
@@ -702,7 +705,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         const restored = pagesFromModel(prior.model);
         const active = restored.find(page => page.id === prior.activePageId) ?? restored[0];
         return { nodes: active.nodes, edges: active.edges, document: { ...historyState, pages: restored, activePageId: active.id,
-          threatTriage: prior.model.threats ?? [], notes: prior.model.notes, metadata: prior.model.metadata, nativeSource: prior.nativeSource,
+          threatTriage: prior.model.threats ?? [], notes: prior.model.notes, metadata: prior.model.metadata, nativeSource: prior.nativeSource, workflowGuide: prior.model.workflowGuide,
           disabledRulePacks: prior.model.analysis?.disabledPacks ?? [], disabledRuleIds: prior.model.analysis?.disabledRuleIds ?? [], expectedPacks: prior.model.analysis?.expectedPacks ?? [],
           key: Symbol(), handle: null, fileName: prior.fileName, format: prior.saveFormat, savedJson: prior.savedJson, clearRecovery: undefined } };
       } catch { return; }
@@ -717,6 +720,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       }
       setThreatTriage(snapshot.threatTriage);
       setNotes(snapshot.notes);
+      setWorkflowGuide(snapshot.workflowGuide);
       setMetadata(snapshot.metadata);
       setDisabledRulePacks(snapshot.disabledRulePacks);
       setDisabledRuleIds(snapshot.disabledRuleIds);
@@ -1859,20 +1863,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   );
 
   // Every placed element and flow across all pages, for the canvas search box.
-  const searchItems = useMemo<SearchItem[]>(() => {
-    const items: SearchItem[] = [];
-    for (const page of allPages) {
-      for (const node of page.nodes) {
-        const label = typeof node.data.label === 'string' ? node.data.label : '';
-        items.push({ id: node.id, name: label || '(unnamed)', kind: (node.type as string) ?? 'process', pageId: page.id, pageName: page.name });
-      }
-      for (const edge of page.edges) {
-        const label = typeof edge.label === 'string' && edge.label ? edge.label : 'data flow';
-        items.push({ id: edge.id, name: label, kind: 'flow', pageId: page.id, pageName: page.name });
-      }
-    }
-    return items;
-  }, [allPages]);
+  const { items: searchItems, flows: reviewFlows } = useMemo(() => buildReviewIndex(allPages), [allPages]);
 
   // The elements and flows a manual threat can be scoped to (reuses the canvas search index).
   const scopeOptions = useMemo<ThreatScopeOption[]>(
@@ -2040,6 +2031,22 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   // the findings artifacts are the analysis evidence a pipeline gates on, and they run against the
   // same effective rules and disabled selections the Analyze button used. The offline client rejects
   // with a hint to start the engine, which surfaces as a toast — the seam Export/Analyze already use.
+  async function downloadWorkflowCopy(guide: NonNullable<TmForgeModel['workflowGuide']>) {
+    const key = documentKey.current, baseline = liveDraft.current.json;
+    try {
+      if (hasThreatDraft) throw new Error('Apply the pending threat edit before downloading a guided copy.');
+      const bytes = new Uint8Array(await (await serializeModel('tm7')).arrayBuffer());
+      const native = await engine.readFile(bytes, 'tm7');
+      const copy = await engine.saveTm7(bytes, { ...native, workflowGuide: guide });
+      const reopened = await engine.readFile(new Uint8Array(await copy.arrayBuffer()), 'tm7');
+      const actual = reopened.workflowGuide && compactWorkflowGuide(resolveEmbeddedPaths(reopened.workflowGuide, buildReviewIndex(pagesFromModel(reopened)).flows));
+      if (JSON.stringify(actual) !== JSON.stringify(guide)) throw new Error('The engine did not preserve the workflow guide. No copy was downloaded.');
+      if (documentKey.current !== key || liveDraft.current.json !== baseline) throw new Error('The model changed during export. Retry the guided copy.');
+      const name = `${(host?.fileName ?? fileName ?? 'model').replace(/(?:\.tm7|\.tmforge\.json|\.json)$/i, '')}.workflows.tm7`;
+      if (host) await host.download(copy, name); else downloadBlob(copy, name);
+    } catch (error) { if (!isAbortError(error)) toast(error instanceof Error ? error.message : String(error), 'error'); }
+  }
+
   const downloadReport = useCallback(
     async (reportId: string) => {
       try {
@@ -2101,12 +2108,13 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       setThreatTriage(model.threats ?? []);
       setMetadata(model.metadata);
       setNotes(model.notes);
+      setWorkflowGuide(model.workflowGuide);
       flaggedIdsRef.current = new Set();
       setSelection({ nodes: [], edges: [] });
       reset();
       // A freshly loaded model is the new saved baseline, so it does not read as dirty.
       setSavedJson(
-        JSON.stringify(modelFromPages(nextPages, buildAnalysis(nextPacks, nextRuleIds, nextExpected), model.threats, model.metadata, model.notes)),
+        JSON.stringify(modelFromPages(nextPages, buildAnalysis(nextPacks, nextRuleIds, nextExpected), model.threats, model.metadata, model.notes, model.workflowGuide)),
       );
       if (!host) window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 300 }), 0);
     },
@@ -2129,7 +2137,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     interruptEditorWork();
     setCompareSnapshot(null);
     setShowMerge(false);
-    publishedModel.current = modelFromPages(pagesFromModel(host.model), host.model.analysis, host.model.threats, host.model.metadata, host.model.notes);
+    publishedModel.current = modelFromPages(pagesFromModel(host.model), host.model.analysis, host.model.threats, host.model.metadata, host.model.notes, host.model.workflowGuide);
     loadModel(host.model, true, undefined, true);
   }, [host, loadModel, interruptEditorWork]);
 
@@ -2273,6 +2281,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setThreatTriage([]);
     setMetadata(undefined);
     setNotes(undefined);
+    setWorkflowGuide(undefined);
     setDisabledRulePacks([]);
     setDisabledRuleIds([]);
     setExpectedPacks([]);
@@ -2546,10 +2555,11 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             <Panel position="top-left" className="canvas-tools">
               <div className="outline-panel">
                 <CanvasSearch items={searchItems} onJump={jumpToSearchItem} />
+                <div className="outline-triggers">
                 <button
                   type="button"
                   className="val-panel-toggle"
-                  onClick={() => setShowOutline((v) => !v)}
+                  onClick={() => setReviewPanel(showOutline ? null : 'outline')}
                   aria-expanded={showOutline}
                   title="List this page's flows in order and its objects by trust boundary"
                 >
@@ -2559,6 +2569,13 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                   Outline
                   <span className="val-off-count">{outline.flows.length} flows</span>
                 </button>
+                <button type="button" className="val-panel-toggle" aria-expanded={reviewPanel === 'workflows'}
+                  onClick={() => setReviewPanel(reviewPanel === 'workflows' ? null : 'workflows')} title="Follow a declared workflow">
+                  <span className={`val-caret${reviewPanel === 'workflows' ? ' open' : ''}`} aria-hidden>▸</span> Workflows
+                </button></div>
+                <WorkflowNavigator open={reviewPanel === 'workflows'} documentKey={documentKey.current} flows={reviewFlows}
+                  selectedFlowId={selection.edges[0] ?? null} pageId={activePageId} onJump={jumpToSearchItem} embedded={workflowGuide}
+                  onCopy={downloadWorkflowCopy} />
                 {showOutline && (
                   <ModelOutline
                     outline={outline}

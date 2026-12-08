@@ -31,6 +31,12 @@ saves retain unrelated XML, templates, and unaffected threat decisions, but form
 Deleting objects removes their scoped threats. CLI edits and conversions may also prepare templates,
 coordinates, and labels; do not rely on byte equality after those operations.
 
+A guided `.tm7` stores a versioned `workflowGuide` in TMForge's native Studio state. It contains ordered
+stable flow IDs, their endpoint/sheet bindings, path names, and explicit continuation or related-view links.
+It does not embed the Strider analysis ledger or its findings. Studio checks the state and references before
+offering navigation. A writer that drops TMForge-specific state also drops the guide; retain the original or
+regenerate the guide from the matching ledger. See [reviewing a large model](studio-guide.md#reviewing-a-large-model).
+
 ### `tm7` and the Microsoft Threat Modeling Tool
 
 MTMT needs an embedded **knowledge base**. When one is missing, tmforge supplies **Threat Model

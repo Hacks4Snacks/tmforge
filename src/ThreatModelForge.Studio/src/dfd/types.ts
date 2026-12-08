@@ -1,4 +1,5 @@
 import type { Node, Edge } from '@xyflow/react';
+import type { components } from './engine/schema';
 
 /** The DFD element kinds this spike supports. Maps to `node.type` in React Flow. */
 export type DfdKind = 'process' | 'datastore' | 'external' | 'boundary';
@@ -123,6 +124,7 @@ export interface TmForgeModel {
   version: '0.1';
   metadata?: Record<string, string | null | undefined>;
   notes?: TmForgeNote[];
+  workflowGuide?: components['schemas']['WorkflowGuideDto'];
   elements: TmForgeElement[];
   flows: TmForgeFlow[];
   /**
