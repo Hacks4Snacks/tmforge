@@ -2099,7 +2099,45 @@ describe('Editor — the outline highlights what it picks', () => {
   });
 });
 
+describe('Flow endpoint selection', () => {
+  it('only enables reconnecting the sole selected flow at a shared port', async () => {
+    const model = chain() as TmForgeModel;
+    Object.assign(model.flows[0], { targetHandle: 'l' });
+    Object.assign(model.flows[1], { source: 'c', target: 'b', targetHandle: 'l' });
+    await mountEditor(model);
+    const reconnectable = () => flow!.getEdges().filter(edge => edge.reconnectable).map(edge => edge.id);
+    const select = (...ids: string[]) => act(() => flow!.setEdges(current => current.map(edge => ({ ...edge, selected: ids.includes(edge.id) }))));
+    expect(reconnectable()).toEqual([]);
+    for (const ids of [['ab'], ['bc'], ['ab', 'bc'], ['ab'], []]) {
+      select(...ids);
+      await waitFor(() => expect(reconnectable()).toEqual(ids.length === 1 ? ids : []));
+    }
+    expect(undoButton()).toBeDisabled();
+  });
+});
+
 describe('Flow label attachment', () => {
+  it('adds waypoints to one flow, straightens or resets the route, and restores each edit with Undo', async () => {
+    const model = chain() as TmForgeModel;
+    Object.assign(model.flows[0], { sourceHandle: 'r', targetHandle: 'l', labelAnchor: 0.25, bendOffset: { x: 12, y: 30 } });
+    await mountEditor(model);
+    act(() => flow!.setEdges(current => current.map(edge => ({ ...edge, selected: edge.id === 'ab' }))));
+    const read = () => modelFromPages([{ id: 'one', name: 'One', nodes: [], edges: flow!.getEdges() }]).flows;
+    const original = read();
+    const add = await screen.findByRole('button', { name: 'Add waypoint' });
+    fireEvent.click(add); const once = read();
+    expect(once[0]).toMatchObject({ id: 'ab', source: 'a', target: 'b', labelAnchor: 0.25, waypoints: [{ x: 172, y: 60 }] });
+    expect(once[0]).not.toHaveProperty('bendOffset');
+    fireEvent.click(add); const twice = read();
+    expect(twice[0].waypoints).toHaveLength(2); expect(twice[1]).toEqual(original[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Straighten' }));
+    expect(read()[0].bendOffset).toEqual({ x: 0, y: 0 }); expect(read()[0].waypoints).toBeUndefined();
+    fireEvent.click(undoButton()); expect(read()).toEqual(twice);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset route' })); expect(read()[0].waypoints).toBeUndefined();
+    for (const previous of [twice, once, original]) { fireEvent.click(undoButton()); expect(read()).toEqual(previous); }
+    expect(undoButton()).toBeDisabled();
+  });
+
   it('straightens or resets only the selected route, each as one undoable edit', async () => {
     const model = chain() as TmForgeModel;
     const settings = { labelAnchor: 0, labelOffset: { x: 18, y: -42 }, sourceHandle: 'r', targetHandle: 'l' };

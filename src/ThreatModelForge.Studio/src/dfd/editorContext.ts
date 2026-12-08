@@ -34,6 +34,7 @@ export interface DfdActions {
   setEdgeLabelOffset: (id: string, offset: { x: number; y: number }) => void;
   setEdgeLabelAnchor: (id: string, fraction: number | undefined) => void;
   setEdgeBend: (id: string, offset: { x: number; y: number } | undefined) => void;
+  setEdgeWaypoints: (id: string, points: { x: number; y: number }[]) => void;
 }
 
 export const DfdActionsContext = createContext<DfdActions>({
@@ -43,6 +44,7 @@ export const DfdActionsContext = createContext<DfdActions>({
   setEdgeLabelOffset: () => {},
   setEdgeLabelAnchor: () => {},
   setEdgeBend: () => {},
+  setEdgeWaypoints: () => {},
 });
 
 export function useInlineLabelEdit(label: string, rename: (value: string) => void, emptyLabel = label) {

@@ -17,7 +17,7 @@ vi.mock('@xyflow/react', async importOriginal => ({ ...await importOriginal<type
 }));
 
 const commit = vi.fn();
-const actions = { beginEdit: vi.fn(), renameNode: vi.fn(), renameEdge: vi.fn(), setEdgeLabelOffset: vi.fn(), setEdgeLabelAnchor: commit, setEdgeBend: vi.fn() };
+const actions = { beginEdit: vi.fn(), renameNode: vi.fn(), renameEdge: vi.fn(), setEdgeLabelOffset: vi.fn(), setEdgeLabelAnchor: commit, setEdgeBend: vi.fn(), setEdgeWaypoints: vi.fn() };
 
 function Fixture({ width = 100, value, editable = true }: { width?: number; value?: number; editable?: boolean }) {
   const pathGroup = useRef<SVGGElement>(null);
@@ -99,6 +99,46 @@ describe('Flow text box', () => {
     expect(path.getAttribute('d')).toBe('M 20,40 Q 168,104 220,40');
     expect(path.getAttribute('marker-end')).toBe('url(#arrow)');
     expect(screen.getByText('Submit').parentElement!.style.transform).toContain('144px, 60px');
+  });
+
+  it('draws ordered waypoints as one directed flow and anchors the label halfway along the route', () => {
+    const view = render(<svg><FlowEdge id="flow1" source="a" target="b" label="Submit" markerEnd="url(#arrow)"
+      sourceX={20} sourceY={40} targetX={220} targetY={40} sourcePosition={Position.Right} targetPosition={Position.Left}
+      data={{ waypoints: [{ x: 20, y: 100 }, { x: 220, y: 100 }], labelOffset: { x: 0, y: -12 } }} /></svg>);
+    const path = view.container.querySelector('.react-flow__edge-path')!;
+    expect(path.getAttribute('d')).toBe('M 20,40 L 20,100 L 220,100 L 220,40');
+    expect(path.getAttribute('marker-end')).toBe('url(#arrow)');
+    expect(screen.getByText('Submit').parentElement!.style.transform).toContain('120px, 88px');
+  });
+
+  it('inserts in segment order, previews and cancels corner drags, and removes only the focused point', () => {
+    const points = [{ x: 20, y: 100 }, { x: 220, y: 100 }];
+    const svg = (readOnly: boolean) => <DfdReadOnlyContext.Provider value={readOnly}><DfdActionsContext.Provider value={actions}><svg>
+      <FlowEdge id="flow1" source="a" target="b" label="Submit" selected sourceX={20} sourceY={40} targetX={220} targetY={40}
+        sourcePosition={Position.Right} targetPosition={Position.Left} data={{ waypoints: points }} /></svg></DfdActionsContext.Provider></DfdReadOnlyContext.Provider>;
+    const view = render(svg(false));
+    const path = view.container.querySelector('.react-flow__edge-path')!;
+    fireEvent.doubleClick(path, { clientX: 40, clientY: 80 });
+    expect(actions.setEdgeWaypoints).not.toHaveBeenCalled();
+    fireEvent.doubleClick(path, { clientX: 240, clientY: 200 });
+    expect(actions.setEdgeWaypoints).toHaveBeenLastCalledWith('flow1', [points[0], { x: 120, y: 100 }, points[1]]);
+    const corner = screen.getByRole('button', { name: 'Waypoint 2 for Submit' });
+    Object.assign(corner, { setPointerCapture: vi.fn() });
+    const finish = { ...start, clientX: 140, clientY: 60 };
+    fireEvent.pointerDown(corner, start); fireEvent.pointerMove(corner, finish);
+    expect(path.getAttribute('d')).toContain('L 240,130');
+    fireEvent.keyDown(corner, { key: 'Escape' }); fireEvent.pointerUp(corner, finish);
+    expect(path.getAttribute('d')).toContain('L 220,100');
+    expect(actions.setEdgeWaypoints).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(corner, start); fireEvent.pointerMove(corner, finish); fireEvent.pointerUp(corner, finish);
+    expect(actions.setEdgeWaypoints).toHaveBeenLastCalledWith('flow1', [points[0], { x: 240, y: 130 }]);
+    fireEvent.keyDown(corner, { key: 'ArrowDown', shiftKey: true });
+    expect(actions.setEdgeWaypoints).toHaveBeenLastCalledWith('flow1', [points[0], { x: 220, y: 110 }]);
+    fireEvent.keyDown(corner, { key: 'Delete' });
+    expect(actions.setEdgeWaypoints).toHaveBeenLastCalledWith('flow1', [points[0]]);
+    view.rerender(svg(true));
+    expect(screen.queryByRole('button', { name: /Waypoint/ })).toBeNull();
+    fireEvent.doubleClick(path); expect(actions.setEdgeWaypoints).toHaveBeenCalledTimes(4);
   });
 
   it.each([false, true])('draws each transfer on its own directed path (read-only: %s)', readOnly => {

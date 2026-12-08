@@ -139,6 +139,14 @@ describe('engine model normalization', () => {
     expect(model.flows[0]).toMatchObject({ labelOffset: { x: 32, y: -20 }, labelAnchor, sourceHandle: 'r', targetHandle: 'l' });
   });
 
+  it('restores ordered native route corners on each page without replacing an omitted route', () => {
+    const flow = { id: 'flow', source: 'a', target: 'b', waypoints: [{ x: 0, y: -28 }, { x: 100, y: 52 }] };
+    const model = toModel({ flows: [flow], diagrams: [{ id: 'page', flows: [flow, { id: 'automatic' }] }] });
+    expect(model.flows[0].waypoints).toEqual(flow.waypoints);
+    expect(model.diagrams![0].flows[0].waypoints).toEqual(flow.waypoints);
+    expect(model.diagrams![0].flows[1]).not.toHaveProperty('waypoints');
+  });
+
   it.each([{ x: 0, y: 0 }, { x: -23, y: 48 }])('restores a manual route from the engine on each page', bendOffset => {
     const flow = { id: 'flow', source: 'a', target: 'b', bendOffset, labelAnchor: 0.5 };
     const model = toModel({ flows: [flow], diagrams: [{ id: 'page', flows: [flow] }] });

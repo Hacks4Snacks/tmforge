@@ -49,6 +49,14 @@ describe('cloneGraph', () => {
     expect(edges).toHaveLength(0);
   });
 
+  it('translates copied route corners with their nodes without changing the source', () => {
+    const source = edge('route', 'a', 'b');
+    source.data!.waypoints = [{ x: 10, y: -7 }, { x: 20, y: 30 }];
+    const { edges } = cloneGraph([node('a'), node('b')], [source], { x: 5, y: 9 }, sequentialIds());
+    expect(edges[0].data?.waypoints).toEqual([{ x: 15, y: 2 }, { x: 25, y: 39 }]);
+    expect(source.data!.waypoints).toEqual([{ x: 10, y: -7 }, { x: 20, y: 30 }]);
+  });
+
   it('deep-copies mutable payloads so editing a clone never mutates the source', () => {
     const source = node('a', 0, 0, { DataType: 'PHI' });
     const { nodes } = cloneGraph([source], [], { x: 0, y: 0 }, sequentialIds());

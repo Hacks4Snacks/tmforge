@@ -109,7 +109,8 @@ describe('mapping — property round-trip (inspector edits reach the engine)', (
     const model = modelFromPages([{ id: 'overview', name: 'Overview', nodes: [], edges: [] }, { id: 'detail', name: 'Detail', nodes, edges }]);
     const baseline = JSON.stringify(model);
     const flow = model.diagrams![1].flows[0];
-    Object.assign(flow, { labelAnchor: 0, labelOffset: { x: 14, y: -38 }, sourceHandle: 'r' });
+    Object.assign(flow, { labelAnchor: 0, labelOffset: { x: 14, y: -38 }, sourceHandle: 'r', waypoints: [{ x: 17, y: -12 }, { x: 80, y: 45 }] });
+    expect(modelFromPages(pagesFromModel(model)).diagrams![1].flows[0].waypoints).toEqual(flow.waypoints);
     expect(analysisModelJson(model, JSON.stringify(model))).toBe(baseline);
     flow.properties!.labelAnchor = 'custom evidence';
     expect(analysisModelJson(model, JSON.stringify(model))).not.toBe(baseline);

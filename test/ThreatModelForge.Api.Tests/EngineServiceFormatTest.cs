@@ -710,6 +710,40 @@ namespace ThreatModelForge.Api.Tests
             }
         }
 
+        /// <summary>Waypoints preserve one logical flow through canonical and native export, edit, reopen, and reset.</summary>
+        [TestMethod]
+        public void WaypointsRoundTripWithoutSplittingNativeFlows()
+        {
+            TmForgeModelDto seed = ConnectedModel();
+            TmForgeFlowDto flow = seed.Flows!.Single();
+            TmForgeModelDto At(params TmForgePointDto[] points) => new TmForgeModelDto
+            {
+                Elements = seed.Elements,
+                Flows = new[] { new TmForgeFlowDto { Id = flow.Id, Source = flow.Source, Target = flow.Target, Name = flow.Name, Properties = flow.Properties, Waypoints = points.Length == 0 ? null : points } },
+            };
+
+            TmForgeModelDto routed = At(new TmForgePointDto { X = 24, Y = -30 }, new TmForgePointDto { X = 270, Y = 40 });
+            foreach (string format in new[] { "tmforge-json", "tm7" })
+            {
+                byte[] bytes = EngineService.Convert(routed, format);
+                TmForgeFlowDto restored = EngineService.ReadModel(bytes, format).Flows!.Single();
+                CollectionAssert.AreEqual(new[] { (24, -30), (270, 40) }, restored.Waypoints!.Select(point => (point.X, point.Y)).ToArray());
+                Assert.AreEqual(flow.Name, restored.Name);
+                Assert.AreEqual(flow.Properties["Protocol"], restored.Properties["Protocol"]);
+                if (format == "tm7")
+                {
+                    using MemoryStream input = new MemoryStream(bytes);
+                    Assert.AreEqual(1, ThreatModel.Load(input).DrawingSurfaceList.Single().Lines.Values.OfType<Connector>().Count());
+                    Assert.AreEqual((flow.Id, flow.Source, flow.Target), (restored.Id, restored.Source, restored.Target));
+                    byte[] moved = EngineService.SaveTm7(bytes, At(new TmForgePointDto { X = 90, Y = -18 }));
+                    TmForgeModelDto reopened = EngineService.ReadModel(moved, format);
+                    Assert.AreEqual(90, reopened.Flows!.Single().Waypoints!.Single().X);
+                    CollectionAssert.AreEqual(moved, EngineService.SaveTm7(moved, reopened));
+                    Assert.IsNull(EngineService.ReadModel(EngineService.SaveTm7(moved, At()), format).Flows!.Single().Waypoints);
+                }
+            }
+        }
+
         /// <summary>A drag changes the native handle, while no-op saves preserve geometry and explicit straightness.</summary>
         [TestMethod]
         public void ManualBendUpdatesNativeHandleAndResets()

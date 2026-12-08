@@ -1381,8 +1381,28 @@
 
 /* edges */
 .react-flow__edge.flagged .react-flow__edge-path {
-  stroke: #f59e0b;
+  --flow-warning-stroke: #f59e0b;
+  stroke: var(--flow-warning-stroke);
   stroke-width: 2.5;
+}
+
+.canvas-flow .react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--flow-warning-stroke, var(--accent));
+  stroke-width: 3.5;
+  filter: drop-shadow(0 0 2px var(--accent));
+}
+
+.canvas-flow .react-flow__edge.selected .react-flow__edgeupdater {
+  fill: var(--accent);
+  fill-opacity: 0.14;
+  stroke: var(--action-bg);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  cursor: grab;
+}
+
+.canvas-flow .react-flow__edge.selected .react-flow__edgeupdater:hover {
+  fill-opacity: 0.32;
 }
 
 .react-flow__edge-text {
@@ -2072,6 +2092,8 @@ a.threat-ref:hover {
   border-color: var(--border);
 }
 
+.edge-label-foreground, .edge-label-wrap:has(.edge-label-input) { z-index: 1001; }
+
 .edge-label.dragging {
   cursor: grabbing;
   border-color: var(--accent);
@@ -2087,7 +2109,7 @@ a.threat-ref:hover {
 }
 
 .edge-anchor-grip, .edge-bend-grip {
-  position: absolute; z-index: 2; width: 24px; height: 24px;
+  position: absolute; z-index: 1002; width: 24px; height: 24px;
   display: grid; place-items: center; padding: 0; border: 0; background: transparent;
   pointer-events: auto; touch-action: none; cursor: grab;
 }
@@ -2096,6 +2118,7 @@ a.threat-ref:hover {
   background: var(--surface); border: 3px solid var(--action-bg); box-shadow: 0 0 0 1px var(--surface);
 }
 .edge-bend-grip::before { border-radius: 1px; transform: rotate(45deg); background: var(--action-bg); }
+.edge-waypoint-grip::before { transform: none; background: var(--surface); }
 .edge-anchor-grip:active, .edge-bend-grip:active { cursor: grabbing; }
 .edge-anchor-grip:focus-visible, .edge-bend-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .edge-anchor-grip:focus-visible { border-radius: 50%; }
