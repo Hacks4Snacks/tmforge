@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.3](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.2...v0.15.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* add favicon ([#177](https://github.com/Hacks4Snacks/tmforge/issues/177)) ([5caea11](https://github.com/Hacks4Snacks/tmforge/commit/5caea11f1df8263d442ff04e1f493dc8b305ff5c))
+* Provide guidance for reducing flow overlap ([#179](https://github.com/Hacks4Snacks/tmforge/issues/179)) ([a0dd461](https://github.com/Hacks4Snacks/tmforge/commit/a0dd461e3608578d2c3fca66195a7c7dee1ba92e))
+
 ## [0.15.2](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.1...v0.15.2) (2026-12-08)
 
 
