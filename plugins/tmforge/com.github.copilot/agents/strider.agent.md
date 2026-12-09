@@ -149,7 +149,9 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    layout generator for manifest geometry. Use named sequences for connected branches and separate pages for
    independent workflows when no material connector or boundary membership would be cut.
    At normal reading size, follow the arrows without the ledger: who started the work, what moved, where did trust
-   change, and what was the outcome? Fix ambiguous labels or routes, not the facts of the model.
+   change, and what was the outcome? If an arrow disappears behind a third resource, the drawing implies a handoff
+   the model does not make. Leave a clear lane by moving objects within their evidenced boundaries or routing the
+   connector around them. Preserve the actual endpoints and check the rendered result, not just the labels.
 7. **Validate**: Run the core skill's unified package verifier for retained packages, including explicit
    candidate/final paths when promotion occurs. When tmforge is involved, also follow the tmforge skill's candidate
    workflow, including its diagram-legibility check. Run discovered stricter local gates when compatible with the
