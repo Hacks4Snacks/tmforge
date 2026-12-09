@@ -138,10 +138,12 @@ exception to explicit user approval and local security policy. Never clear attri
    material finding in the canonical STRIDE ledger.
 6. **Validate**: open, list, show material properties, render, analyze, list generated threats, and list persisted
    threats. Compare the candidate with the original by resource, page, endpoint, properties, and boundary membership,
-   applying the core skill's removal and consolidation rules. Walk each declared path at normal reading size on the
-   rendered page: each label must identify one arrow, its receiving endpoint, and any visible trust crossing without
-   guessing. If routes are ambiguous, adjust geometry or label placement and render again. Check the serialized
-   source and target of each hop; a clean layout or matching counts do not prove a connection.
+   applying the core skill's removal and consolidation rules. On each rendered page, walk the declared paths, then
+   trace any remaining connectors from source to arrowhead at normal reading size. Check the whole line, not just
+   its midpoint: no segment should go through or disappear behind a non-endpoint resource. Make each label, arrowhead
+   and intended trust crossing identifiable without guessing. Fix placement or routing and render again; a passing
+   label check does not prove a clear route. Check the serialized source and target of each hop. If the intended
+   viewer could not be inspected, report that limitation instead of claiming visual verification.
    Then compare final IDs and counts with the candidate and canonical ledger. Passing ledger parity alone does not
    establish a faithful update.
 7. **Promote**: replace the owned sibling `.tm7` only after all required checks pass. Preserve the authoritative

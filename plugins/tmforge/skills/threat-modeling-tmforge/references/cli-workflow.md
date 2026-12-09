@@ -170,6 +170,20 @@ the manifest:
 
 Consequences for authoring:
 
+- **Leave a clear path between the actual endpoints.** Place the primary handoffs in reading order within their
+  evidenced trust boundaries. Put branches beside the step they serve; leave an empty row or column for long
+  returns and space around a hub for distinct incoming and outgoing arrows. For example, if `API -> Worker`
+  passes through an unrelated store, move the store to a free slot in its own boundary and check its incident
+  flows too. Do not redraw the transfer as `API -> Store -> Worker`. A visible line crossing in empty space is
+  preferable to a route that makes a third resource look like a participant.
+- **Use the fewest bends that clear the obstacle.** Keep a clear direct route straight. In Studio, when placement
+  alone is insufficient, select the flow and double-click a segment to add a waypoint. For a detour around a row
+  of resources, put a corner before and after the row in the same empty lane. Keep each segment, label and
+  arrowhead clear of unrelated shapes and boundary titles. A waypoint is a turn, not an element or a handoff.
+  Studio saves the corners in its embedded `.tm7` layout; Microsoft Threat Modeling Tool draws the native
+  connector instead. Manifest flows have no `waypoints` field: adjust the boxes in the authoritative manifest
+  (or the inputs that generate them) and reapply. Do not rely on editing the generated sibling or on Studio-only
+  corners to fix a native-view obstruction.
 - **One material transfer, one arrow.** `Submit order` and `Cancel order` change state differently: keep both even
   on the same channel. Three identical submission attempts use the same connector. An empty acknowledgement that
   only confirms receipt needs none of its own; a reply disclosing order details has its own reverse connector.
@@ -194,6 +208,12 @@ Consequences for authoring:
   Confirm the result with `tmforge layout --check <model> --json`; it exits non-zero while any label is still
   covered. When the installed version has no `--check`, use
   the layout checker provided by the loaded `threat-modeling` skill instead.
+- **Check the line as well as the label.** Neither a clear label nor a low connector-crossing count rules out a
+  line through a resource. For headless review, use `read_geometry` from the core skill's `check_layout.py` on
+  the candidate. On each page, compare the native curve (source, curve handle, target) with non-endpoint shapes,
+  excluding its source and target by GUID. Boundary interiors are not obstacles: allow the intended crossing,
+  but keep the line off the boundary title. After moving a shape or bending a line, recheck all affected routes
+  in the saved candidate; inspect Studio separately when relying on waypoints.
 - **Use explicit page-local views when wrapping is insufficient.** Declare ordered `pages` with stable `PG1`, `PG2`
   IDs and unique names in the ledger, then assign every boundary and element a `pageId`. Flows inherit the shared
   endpoint page; cross-page connectors are rejected, not dropped. Split only where no material flow crosses the
