@@ -60,6 +60,24 @@ describe('shared layout integration', () => {
     expect(cleaned.edges[0].data?.properties).toEqual(edges[0].data?.properties);
   });
 
+  it('previews measured collisions without routing or displacing an authored label', () => {
+    const input = nodes();
+    input.push({ ...input[1], id: 'other', position: { x: 600, y: 400 } });
+    const edges: DfdEdge[] = [
+      { id: 'order', source: 'p', target: 'other', label: 'Place order' },
+      { id: 'audit', source: 'other', target: 'p', label: 'Write audit events', sourceHandle: 'l',
+        data: { labelOffset: { x: 20, y: -10 }, labelAnchor: 0.25, waypoints: [{ x: 250, y: 180 }] } },
+    ];
+    const preview = deconflictEdgeLabels(input, edges, 'preview', new Map([
+      ['order', { x: 200, y: 180, w: 90, h: 20 }],
+      ['audit', { x: 165, y: 190, w: 130, h: 20 }],
+    ]));
+    expect(preview[0].data?.labelOffsetOrigin).toBe('preview');
+    expect(preview[0].sourceHandle).toBeUndefined();
+    expect(preview[1]).toEqual(edges[1]);
+    expect(edges[0].data).toBeUndefined();
+  });
+
   it('refuses cyclic declared boundaries without recursing or changing the input', () => {
     const input = [
       { ...nodes()[0], id: 'a', data: { label: 'A', properties: { Boundary: 'b' } } },

@@ -5,6 +5,7 @@ on:
     branches: [ main ]
     paths:
       - 'src/ThreatModelForge.Studio/**'
+      - 'examples/webshop.manifest.json'
       - 'src/ThreatModelForge.Vscode/media/icon.png'
       - 'src/ThreatModelForge.Wasm/**'
       - 'src/ThreatModelForge.Engine/**'

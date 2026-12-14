@@ -76,6 +76,27 @@ function renderPanel(overrides: Partial<ThreatsPanelProps> = {}): ThreatsPanelPr
 }
 
 describe('ThreatsPanel', () => {
+  it('searches the rule, visible condition, raw evidence and subject without replacing an authored title', () => {
+    const raw = 'The Web App (Generic Process) ID=12345678-aaaa-bbbb-cccc-123456789012 has no audit destination.';
+    renderPanel({ rules: [{ id: 'TM1029', pack: 'core', description: '', helpText: '', severity: 'warning' }],
+      threats: [threat({ id: 'first', ruleId: 'TM1029', title: raw, elementIds: ['client'] }),
+        threat({ id: 'second', ruleId: 'TM1029', title: 'Custom audit review' })], authoredTitleIds: new Set(['second']),
+      findings: [{ id: 'third', message: 'Unnamed database', severity: 'info', elementIds: [] }] });
+    expect(screen.getByText('Custom audit review')).toBeVisible();
+    const search = screen.getByRole('searchbox', { name: 'Search results' });
+    for (const query of ['tm1029', '12345678', 'audit destination', 'Trace the audit path', 'external']) {
+      fireEvent.change(search, { target: { value: query } });
+      expect(screen.getByRole('button', { name: /Audit destination not recorded/ })).not.toHaveTextContent('ID=');
+    }
+    fireEvent.click(screen.getByText('Details'));
+    expect(screen.getByText(raw)).toBeVisible();
+    fireEvent.change(search, { target: { value: 'third' } });
+    expect(screen.getByText('Unnamed database')).toBeVisible();
+    expect(screen.getByText('1 of 3 results')).toBeVisible();
+    fireEvent.click(screen.getByText('Reset filters'));
+    expect(search).toHaveValue('');
+  });
+
   it('keeps raw engine evidence behind Details without changing the displayed flow or the model', () => {
     const raw = 'Edge [Login (Generic Data Flow) ID=12345678-aaaa-bbbb-cccc-123456789012] has no protocol.';
     const item = threat({ title: raw, elementIds: ['client', 'edge1'], references: ['CWE-319'] });

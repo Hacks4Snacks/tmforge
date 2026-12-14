@@ -66,6 +66,29 @@ test('bundled worker supports Studio catalogs, analysis and native export', asyn
   } finally { worker.dispose(); }
 });
 
+test('bundled worker keeps a rationale-only edit separate from a reclassified finding', async () => {
+  const worker = new EngineWorker(runtime, 30000, sourceWorker);
+  try {
+    const bytes = await readFile(resolve(__dirname, '../../../../examples/webshop.tm7'));
+    const original = await worker.invoke('ReadFile', [bytes.toString('base64'), 'tm7']);
+    const model = JSON.parse(original);
+    const analysis = JSON.parse(await worker.invoke('Analysis', [original]));
+    const { id } = analysis.threats.find((item: { ruleId: string }) => item.ruleId === 'TM1021');
+    const reviewed = (justification: string) => ({ ...model, threats: [{ id, state: 'Accepted', justification }] });
+    const compare = async (baseline: unknown, proposed: unknown) => JSON.parse(await worker.invoke('Compare', [
+      JSON.stringify({ baseline, proposed, includeDecisions: true }),
+    ]));
+    const accepted = await compare(model, reviewed('First'));
+    assert.equal(accepted.decisionsAvailable, true);
+    assert.deepEqual(accepted.changes.map((change: { section: string; threatId: string }) => [change.section, change.threatId]),
+      [['decisions', id], ['findings', id]]);
+    const revision = await compare(reviewed('First'), reviewed('Revised'));
+    assert.equal(revision.changes.length, 1);
+    assert.deepEqual(revision.changes[0].properties, [{ key: 'justification', from: 'First', to: 'Revised' }]);
+    assert.equal(await worker.invoke('SaveTm7', [bytes.toString('base64'), original]), bytes.toString('base64'));
+  } finally { worker.dispose(); }
+});
+
 test('expanded authoring packs preserve stencil identities and unevidenced controls through TM7', async () => {
   const worker = new EngineWorker(runtime, 30000, sourceWorker);
   const roles = [

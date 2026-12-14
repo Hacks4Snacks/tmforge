@@ -410,6 +410,7 @@ interface LabelBox {
   cy: number;
   w: number;
   h: number;
+  region?: Rect;
 }
 
 interface LabelObstacle extends Rect {
@@ -487,10 +488,10 @@ function rectsOverlap(a: Rect, b: Rect, gap = 0): boolean {
 }
 
 /** Candidate offsets around a preferred label centre, ordered nearest-first with vertical bias. */
-function labelCandidates(label: LabelBox): { x: number; y: number }[] {
+function* labelCandidates(label: LabelBox) {
   const stepX = 32;
   const stepY = Math.max(24, Math.ceil(label.h + LABEL_GAP));
-  const candidates = [{ x: 0, y: 0 }];
+  yield { x: 0, y: 0 };
   for (let ring = 1; ring <= 32; ring += 1) {
     const current: { x: number; y: number }[] = [];
     for (let gx = -ring; gx <= ring; gx += 1) {
@@ -506,9 +507,8 @@ function labelCandidates(label: LabelBox): { x: number; y: number }[] {
       const bc = Math.hypot(b.x * 1.2, b.y);
       return ac - bc || Math.abs(a.x) - Math.abs(b.x) || a.y - b.y || a.x - b.x;
     });
-    candidates.push(...current);
+    yield* current;
   }
-  return candidates;
 }
 
 /**
@@ -521,7 +521,7 @@ function labelCandidates(label: LabelBox): { x: number; y: number }[] {
  * prefer vertical movement but can move horizontally out of dense object corridors. Repeated runs
  * are stable.
  */
-export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin: 'tidy' | 'preview' = 'tidy'): DfdEdge[] {
+export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin: 'tidy' | 'preview' = 'tidy', measured?: ReadonlyMap<string, Rect>): DfdEdge[] {
   const rects = new Map<string, Rect>();
   for (const n of nodes) {
     rects.set(n.id, rectOf(n));
@@ -529,12 +529,21 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin:
 
   // Components are fixed obstacles. A boundary's interior legitimately contains labels, but its
   // title strip does not, so reserve only the title rather than the whole region.
-  const obstacles = labelObstacles(nodes);
+  const obstacles: Rect[] = labelObstacles(nodes);
+  const regions = measured ? nodes.filter(node => node.type === 'boundary').map(rectOf)
+    .sort((first, second) => first.w * first.h - second.w * second.h) : [];
+  for (const region of regions) {
+    obstacles.push({ ...region, h: 2 }, { ...region, y: region.y + region.h - 2, h: 2 },
+      { ...region, w: 2 }, { ...region, x: region.x + region.w - 2, w: 2 });
+  }
+  const within = (region: Rect, box: Rect) => box.x >= region.x && box.x + box.w <= region.x + region.w
+    && box.y >= region.y && box.y + box.h <= region.y + region.h;
   const movable: LabelBox[] = [];
   const lanes = flowLaneOffsets(edges);
   const fixedOffset = (edge: DfdEdge) => {
     const offset = edge.data?.labelOffset, source = edge.data?.labelOffsetOrigin;
-    return offset && (offset.x !== 0 || offset.y !== 0) && (!source || (origin === 'preview' && source === 'tidy')) ? offset : undefined;
+    if (origin === 'preview' && source !== 'preview' && (offset || edge.data?.labelAnchor != null)) return offset ?? { x: 0, y: 0 };
+    return offset && (offset.x !== 0 || offset.y !== 0) && !source ? offset : undefined;
   };
 
   for (const e of edges) {
@@ -543,13 +552,13 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin:
     if (!s || !t) {
       continue;
     }
-    const anchor = labelAnchor(e, s, t, lanes.get(e.id));
+    const bounds = measured?.get(e.id);
+    const anchor = bounds ? { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 } : labelAnchor(e, s, t, lanes.get(e.id));
     const text = typeof e.label === 'string' && e.label ? e.label : 'data flow';
-    const box = edgeLabelBox(text);
+    const box = bounds ?? edgeLabelBox(text);
     const off = fixedOffset(e);
     if (off) {
       obstacles.push({
-        id: `manual:${e.id}`,
         x: anchor.x + off.x - box.w / 2,
         y: anchor.y + off.y - box.h / 2,
         w: box.w,
@@ -559,6 +568,7 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin:
     }
     movable.push({
       id: e.id,
+      region: regions.find(region => within(region, s) && within(region, t)),
       anchorX: anchor.x,
       anchorY: anchor.y,
       cx: anchor.x,
@@ -606,7 +616,9 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin:
     const preferredX = label.cx;
     const preferredY = label.cy;
     let chosen = { x: preferredX, y: preferredY };
+    let fallback: typeof chosen | undefined;
     for (const offset of labelCandidates(label)) {
+      if (fallback && Math.max(Math.abs(offset.x), Math.abs(offset.y)) > 160) break;
       const x = preferredX + offset.x;
       const y = preferredY + offset.y;
       const candidate = labelRect(label, x, y);
@@ -614,12 +626,17 @@ export function deconflictEdgeLabels(nodes: DfdNode[], edges: DfdEdge[], origin:
         obstacles.every((obstacle) => !rectsOverlap(candidate, obstacle, LABEL_GAP))
         && placed.every((other) => !rectsOverlap(candidate, other, LABEL_GAP))
       ) {
+        if (label.region && !within(label.region, candidate)) {
+          fallback ??= { x, y };
+          continue;
+        }
         chosen = { x, y };
+        fallback = undefined;
         break;
       }
     }
-    label.cx = chosen.x;
-    label.cy = chosen.y;
+    label.cx = (fallback ?? chosen).x;
+    label.cy = (fallback ?? chosen).y;
     placed.push(labelRect(label));
   }
 

@@ -17,7 +17,7 @@ vi.mock('@xyflow/react', async importOriginal => ({ ...await importOriginal<type
 }));
 
 const commit = vi.fn();
-const actions = { beginEdit: vi.fn(), renameNode: vi.fn(), renameEdge: vi.fn(), setEdgeLabelOffset: vi.fn(), setEdgeLabelAnchor: commit, setEdgeBend: vi.fn(), setEdgeWaypoints: vi.fn() };
+const actions = { beginEdit: vi.fn(), renameNode: vi.fn(), renameEdge: vi.fn(), selectFlow: vi.fn(), setEdgeLabelOffset: vi.fn(), setEdgeLabelAnchor: commit, setEdgeBend: vi.fn(), setEdgeWaypoints: vi.fn() };
 
 function Fixture({ width = 100, value, editable = true }: { width?: number; value?: number; editable?: boolean }) {
   const pathGroup = useRef<SVGGElement>(null);
@@ -62,6 +62,17 @@ function renderLabel() {
 }
 
 describe('Flow text box', () => {
+  it('selects on activation but not on the click following a drag', () => {
+    const label = renderLabel();
+    fireEvent.click(label, { detail: 1, metaKey: true });
+    expect(actions.beginEdit).not.toHaveBeenCalled();
+    fireEvent.pointerDown(label, start);
+    fireEvent.pointerUp(label, end);
+    fireEvent.click(label, { detail: 1 });
+    fireEvent.click(label, { detail: 0 });
+    expect(actions.selectFlow.mock.calls).toEqual([['flow1', true], ['flow1', false]]);
+  });
+
   it('previews a bend at zoom, cancels without editing, and commits only the releasing pointer', () => {
     const edge = (selected: boolean) => <DfdActionsContext.Provider value={actions}><svg><FlowEdge id="flow1" source="a" target="b"
       label="Submit" sourceX={20} sourceY={40} targetX={220} targetY={40} sourcePosition={Position.Right} targetPosition={Position.Left}

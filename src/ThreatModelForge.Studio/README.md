@@ -27,6 +27,15 @@ npm run dev
 Open `http://localhost:5199` for hot reload. For static WASM builds, see [Deployment](../../docs/deployment.md#studio-static-demo-in-browser-engine-no-backend).
 For the extension build, see [contributor instructions](../README.md#vs-code-extension-development).
 
+### Browser review regression
+
+With the above servers running and an existing Chrome and Playwright Core installation, run
+`node test/studio/review.mjs` from the repository root. Set `NODE_PATH` to the `node_modules`
+directory containing `playwright-core` if it is installed separately. Pass a local static Studio URL
+as the first argument to test a staged WASM build instead. The script opens fresh browser contexts
+and uses only synthetic models. It complements `npm test` with real flow hit targets, authored label
+placement, keyboard return, and decision links in light and dark layouts.
+
 ## Regenerate the API client
 
 After changing the `/v1` contract, refresh the typed client from the engine's OpenAPI doc:

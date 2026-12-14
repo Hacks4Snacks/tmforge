@@ -44,7 +44,7 @@ curl -fsS http://localhost:8080/v1/model/analysis \
 | `POST /v1/model/preflight?to=<format>` | Model | Check source bytes and optionally preview conversion losses without writing or analyzing. |
 | `POST /v1/model/recover/tm7` | Model | Explicitly create a canonical recovery copy without unresolved flows and their scoped threats. |
 | `POST /v1/model/manifest` | Model | Materialize a declarative authoring manifest into a model (the `tmforge apply` build). |
-| `POST /v1/model/compare` | Model | Read-only structural, boundary-crossing, and findings comparison of two canonical model snapshots. |
+| `POST /v1/model/compare` | Model | Read-only structure, boundary crossings, findings and optionally author-owned decision changes. |
 | `POST /v1/model/layout` | Model | Return geometry-only updates after preserving every boundary membership and actual flow crossing; unsafe candidates are refused atomically. |
 | `POST /v1/model/convert?to=<format>` | Model | Convert a model to another format. |
 | `POST /v1/model/export/tm7` | Model | Export a model as a `.tm7` file. |
@@ -204,9 +204,19 @@ representations of a shared object/page, such as aliases versus exported GUIDs, 
 comparison instead of manufacturing resolutions. Different effective rule selections warn because
 the resulting delta can reflect rule configuration rather than a changed security condition.
 
-This is not a complete document/register diff. Metadata, model notes, and author-owned threat-record differences
-produce warnings; manual threat content, priority, justification, and orphaned triage are not reviewed
-field by field. Preflight foreign source bytes with `to=tmforge-json` before reading them, and retain
+Add `"includeDecisions": true` beside `baseline` and `proposed` to request the `decisions` section.
+The default request keeps the original three sections and warns when notes or threat records differ.
+Check `decisionsAvailable` before interpreting zero rows: only `true` confirms coverage. Older engines
+can omit it. Decision comparison is independent of `findingsAvailable`; duplicate or missing record
+identities fail comparison rather than guessing at a pairing.
+
+Each `decision:note:<id>` or `decision:threat:<id>` row is `added`, `removed` or `modified`. `properties`
+contains only changed values: note message, author and date, or threat state, justification, priority,
+mitigation, title, description, category and scope. `from` or `to` can be null for an absent value.
+Use `threatId` to join a decision with its corresponding finding change. An acceptance is not a second
+risk. Unedited generated prose is not compared as an author decision. Model metadata is warning-only.
+
+Preflight foreign source bytes with `to=tmforge-json` before reading them, and retain
 those import-loss diagnostics with the review. The endpoint receives canonical snapshots, so it cannot
 recover or diagnose information already omitted by an earlier conversion.
 

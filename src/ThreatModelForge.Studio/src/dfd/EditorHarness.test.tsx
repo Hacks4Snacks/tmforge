@@ -1418,6 +1418,28 @@ describe('Editor comparison review', () => {
     expect(within(dialog).getByText('Findings unavailable')).toBeInTheDocument();
   });
 
+  it('links decisions to the right finding by ID and exposes both values after a text search', async () => {
+    const change = { ...renamed.changes[0], section: 'decisions' as const, id: 'decision:threat:one', threatId: 'one',
+      title: 'Review', properties: [{ key: 'justification', from: 'Old reason', to: 'New reason' }] };
+    const changes = [change, { ...change, id: 'decision:threat:two', threatId: 'two', properties: [] },
+      { ...change, section: 'findings' as const, kind: 'reclassified' as const, id: 'finding:one', title: 'Audit status', properties: [] }];
+    const { dialog } = await openReview(vi.fn(async () => ({ ...renamed, decisionsAvailable: true, changes })));
+    const review = within(dialog);
+    upload('baseline', 'prior.json');
+    await review.findByText('prior.json');
+    fireEvent.click(review.getByRole('button', { name: 'Compare' }));
+    fireEvent.click(await review.findByRole('tab', { name: 'Decisions 2' }));
+    fireEvent.change(review.getByRole('searchbox'), { target: { value: 'new reason' } });
+    await review.findByText('1 / 1');
+    expect(review.getByText('Old reason')).toBeVisible();
+    expect(review.getByText('New reason')).toBeVisible();
+    fireEvent.click(review.getByRole('button', { name: 'View finding' }));
+    expect(review.getByRole('heading', { name: 'Audit status' })).toBeInTheDocument();
+    fireEvent.click(review.getByRole('button', { name: 'View decision' }));
+    expect(review.getByText('Old reason')).toBeVisible();
+    expect(review.getByRole('tab', { name: 'Decisions 2' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('filters and steps through changes and resets results when the proposed source changes', async () => {
     const changes = [...renamed.changes, { ...renamed.changes[0], id: 'crossings:ab', section: 'crossings' as const,
       title: 'Crossing request', elementKind: 'flow', properties: [{ key: 'Service zone', from: 'Crosses', to: 'Does not cross' }] }];

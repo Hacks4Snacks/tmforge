@@ -75,6 +75,7 @@ export function FlowEdge({
   const committed = data?.labelOffset ?? { x: 0, y: 0 };
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{ pointer: number; startX: number; startY: number } | null>(null);
+  const movedLabel = useRef(false);
   const offsetX = committed.x + (drag?.x ?? 0);
   const offsetY = committed.y + (drag?.y ?? 0);
   const moved = offsetX !== 0 || offsetY !== 0;
@@ -85,6 +86,7 @@ export function FlowEdge({
     }
     event.stopPropagation();
     event.currentTarget.focus({ preventScroll: true });
+    movedLabel.current = false;
     dragRef.current = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -108,6 +110,7 @@ export function FlowEdge({
   const onLabelPointerUp = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (dragRef.current?.pointer !== event.pointerId) return;
     const delta = labelDelta(event);
+    movedLabel.current = !!delta;
     cancelDrag(event.currentTarget);
     if (delta) {
       const offset = { x: Math.round(committed.x + delta.x), y: Math.round(committed.y + delta.y) };
@@ -135,6 +138,7 @@ export function FlowEdge({
         <div
           ref={labelBox}
           className="edge-label-wrap nodrag nopan"
+          data-flow-id={id} data-label-x={labelX} data-label-y={labelY}
           style={{ transform: `translate(-50%, -50%) translate(${labelX + offsetX}px, ${labelY + offsetY}px)` }}
         >
           {readOnly ? (
@@ -144,6 +148,10 @@ export function FlowEdge({
           ) : (
             <button
               className={`edge-label${drag ? ' dragging' : ''}`}
+              aria-pressed={Boolean(selected)}
+              onClick={event => {
+                if (!event.detail || !movedLabel.current) actions.selectFlow?.(id, event.ctrlKey || event.metaKey);
+              }}
               onDoubleClick={rename.start}
               onPointerDown={onLabelPointerDown}
               onPointerMove={event => { if (dragRef.current?.pointer === event.pointerId) setDrag(labelDelta(event)); }}

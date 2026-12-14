@@ -165,6 +165,9 @@ interface ToolbarProps {
   analyzing?: boolean;
   /** Tidies the existing layout with engine validation, or only its visual labels. */
   onTidy: (mode: 'tidy' | 'labels') => void;
+  previewLabels?: boolean;
+  onTogglePreview?: () => void;
+  onKeepLabels?: () => void;
   tidying?: boolean;
   onUndo: () => void;
   onRedo: () => void;
@@ -279,8 +282,10 @@ export function Toolbar(props: ToolbarProps) {
           disabled={props.tidying}
           options={[
             { id: 'labels', label: 'Labels only' },
+            ...(props.onTogglePreview ? [{ id: 'preview', label: props.previewLabels ? 'Show original labels' : 'Preview clear labels' }] : []),
+            ...(props.onKeepLabels ? [{ id: 'keep', label: 'Keep preview positions' }] : []),
           ]}
-          onSelect={() => runCommand(() => props.onTidy('labels'))}
+          onSelect={id => runCommand(id === 'preview' ? props.onTogglePreview : id === 'keep' ? props.onKeepLabels : () => props.onTidy('labels'))}
         />
       </div>
       </div>
