@@ -342,6 +342,31 @@ jobs:
           script = action.fetch('runs').fetch('steps').find { |step| step['id'] == 'review' }.fetch('run')
           comment = action.fetch('runs').fetch('steps').find { |step| step['name'] == 'Comment the review on the pull request' }.fetch('run')
           mocks = "curl() { printf '%s' \"$TEST_FILES\"; }\ndocker() { return 99; }\n"
+          decision_mocks = <<~'BASH'
+            curl() { printf '%s' '[{"status":"modified","filename":"shop.tm7"}]'; }
+            docker() {
+              if [[ "$*" == *' --review '* && "$LEGACY" == false ]]; then
+                printf '%s' '{"data":{"success":true,"decisionsAvailable":true,"changes":[{"section":"decisions","title":"Private rationale"},{"section":"findings"}]}}'
+              else
+                printf '%s' '{"data":{"summary":{"added":0,"removed":0,"modified":0},"added":[],"removed":[],"modified":[]}}'
+              fi
+            }
+          BASH
+          %w[off enabled legacy].each do |mode|
+            Dir.mktmpdir('tmforge-decisions-') do |root|
+              env = %w[REVIEW_TOKEN REVIEW_API REVIEW_REPO REVIEW_PR REVIEW_BASE REVIEW_IMAGE].to_h { |key| [key, 'mock'] }
+              env.merge!('REVIEW_MODELS' => '**/*.tm7', 'REVIEW_DIR' => 'reports', 'GITHUB_OUTPUT' => 'output',
+                         'REVIEW_DECISIONS' => (mode != 'off').to_s, 'LEGACY' => (mode == 'legacy').to_s)
+              stdout, stderr, status = Open3.capture3(env, 'bash', stdin_data: decision_mocks + script, chdir: root)
+              raise "#{mode}: #{stdout}\n#{stderr}" unless status.success?
+              body = File.read(File.join(root, 'reports/review.md'))
+              data = JSON.parse(File.read(File.join(root, 'reports/review.json'))).first
+              raise 'decision content leaked into comment' if body.include?('Private rationale')
+              raise 'unexpected opt-in' if mode == 'off' && data.key?('decisions')
+              raise 'missing decisions' if mode == 'enabled' && (data.fetch('decisions').map { |row| row['title'] } != ['Private rationale'] || !body.include?('1 decision change'))
+              raise 'missing capability treated as zero' if mode == 'legacy' && (!data.fetch('decisions').nil? || !body.include?('decisions unavailable'))
+            end
+          end
           comment_mocks = <<~BASH
             curl() {
               local verb='' payload=''

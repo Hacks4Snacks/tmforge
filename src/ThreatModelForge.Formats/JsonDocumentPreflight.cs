@@ -131,8 +131,11 @@ namespace ThreatModelForge.Formats
             JsonTypeInfo? contract = type == null ? null : Options.GetTypeInfo(type);
             if (value.ValueKind == JsonValueKind.Array)
             {
-                Type? itemType = type?.IsArray == true ? type.GetElementType()
-                    : contract?.Kind == JsonTypeInfoKind.Enumerable ? type?.GenericTypeArguments.FirstOrDefault() : null;
+                Type? itemType = type?.IsArray == true
+                    ? type.GetElementType()
+                    : contract?.Kind == JsonTypeInfoKind.Enumerable
+                        ? type?.GenericTypeArguments.FirstOrDefault()
+                        : null;
                 int index = 0;
                 foreach (JsonElement item in value.EnumerateArray())
                 {

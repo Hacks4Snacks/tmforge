@@ -83,7 +83,9 @@ export function ReviewDiagram({ side, pages, selection, theme }: ReviewDiagramPr
   }, [pages, selection, side]);
   const page = pages.find((candidate) => candidate.id === pageId) ?? pages[0];
   const label = side === 'baseline' ? 'Baseline' : 'Proposed';
-  const absent = selection && !targetPageId && ids.length === 0;
+  const absent = selection?.section === 'decisions'
+    ? selection.kind === (side === 'baseline' ? 'added' : 'removed')
+    : selection && !targetPageId && ids.length === 0;
   return (
     <section className={`review-diagram review-${selection?.kind ?? 'modified'}`} aria-label={`${label} diagram`}>
       <header className="review-diagram-head">
@@ -95,7 +97,7 @@ export function ReviewDiagram({ side, pages, selection, theme }: ReviewDiagramPr
       <div className="review-canvas">
         {page && <ReactFlowProvider key={page.id}><ReviewCanvas canvasId={`tmforge-review-${side}`} page={page} ids={ids} theme={theme} /></ReactFlowProvider>}
         {page?.nodes.length === 0 && <span className="review-canvas-note">Empty page</span>}
-        {absent && <span className="review-side-note">{selection.section === 'findings' ? 'Finding not present' : 'Not present'} in {side}</span>}
+        {absent && <span className="review-side-note">{selection?.section === 'findings' ? 'Finding not present' : selection?.section === 'decisions' ? 'Record not present' : 'Not present'} in {side}</span>}
       </div>
     </section>
   );

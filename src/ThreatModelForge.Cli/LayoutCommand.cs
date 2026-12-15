@@ -169,9 +169,9 @@ namespace ThreatModelForge.Cli
                 Console.Error.WriteLine(!persistLabels
                     ? "Canonical JSON does not store engine label positions. Use Studio's Labels only action; no file was changed."
                     : (labelsOnly
-                    ? "Placed " + labelled + " flow label(s)"
-                    : "Laid out " + components + " component(s)") +
-                    " across " + targets.Count + " page(s) in " + input + ".");
+                        ? "Placed " + labelled + " flow label(s)"
+                        : "Laid out " + components + " component(s)") +
+                        " across " + targets.Count + " page(s) in " + input + ".");
                 WarnAboutOverlaps(overlaps);
             }
 

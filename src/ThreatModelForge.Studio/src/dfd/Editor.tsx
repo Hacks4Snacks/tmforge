@@ -44,10 +44,12 @@ import { DEFAULT_NODE_SIZE, analysisModelJson, flowLaneOffsets, implicitPage, mo
 import { applyLayoutGeometry, nextRouteWaypoints, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
 import { useUndoRedo } from './useUndoRedo';
+import { useLabelPreview } from './useLabelPreview';
 import { FlowEdge, FlowLanesContext } from './edges/FlowEdge';
 import { PageTabs } from './PageTabs';
 import { MergeResolveModal } from './MergeResolveModal';
 import { CompareReview } from './CompareReview';
+import { webshopReview, type WebshopReview } from './webshop';
 import { PreflightDialog } from './PreflightDialog';
 import { ShareDialog, type ShareRequest } from './ShareDialog';
 import { SHARE_PREFIX } from './shareLink';
@@ -70,6 +72,9 @@ const defaultEdgeOptions: DefaultEdgeOptions = {
   type: 'flow',
   markerEnd: { type: MarkerType.ArrowClosed },
 };
+
+type AnalysisPanel = 'rules' | 'results';
+type AnalysisVisit = { from: AnalysisPanel; key: string; ruleId: string; scrollTop: number };
 
 const KIND_COLOR: Record<DfdKind, string> = {
   process: '#6366f1',
@@ -438,6 +443,9 @@ export function applyCanvasEdgeChanges(changes: EdgeChange<DfdEdge>[], current: 
     const existing = byId.get(change.id);
     if (!existing) return change;
     const replacement = { ...change.item, markerEnd: existing.markerEnd, reconnectable: existing.reconnectable };
+    if (replacement.data?.labelOffsetOrigin === 'preview') {
+      replacement.data = { ...replacement.data, labelOffset: existing.data?.labelOffset, labelOffsetOrigin: existing.data?.labelOffsetOrigin };
+    }
     if (existing.source !== replacement.source || existing.target !== replacement.target) {
       return { ...change, item: replacement };
     }
@@ -568,18 +576,91 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const ruleWrites = useRef(Promise.resolve());
   const acceptedRuleSources = useRef(new WeakMap<IEngineClient, RuleSource[]>());
   useEffect(() => () => { ruleRequest.current++; }, [engine]);
-  const [analysisPanel, setAnalysisPanel] = useState<'rules' | 'results' | null>(null);
+  const [analysisPanel, setAnalysisPanel] = useState<AnalysisPanel | null>(null);
+  const [analysisTrail, setAnalysisTrail] = useState<AnalysisVisit[]>([]);
+  const previousVisit = analysisTrail.at(-1);
+  const linkedRuleId = previousVisit?.ruleId;
+  const restoringVisit = useRef<AnalysisVisit | null>(null);
+  const analysisScroll = useRef({ rules: 0, results: 0 });
+  const [reviewView, setReviewView] = useState<'list' | 'diagram' | 'properties'>('list');
   const [rulesVisited, setRulesVisited] = useState(false);
   const analysisPanelChoice = useRef(0);
-  const toggleAnalysisPanel = (panel: 'rules' | 'results') => {
-    analysisPanelChoice.current++;
-    if (panel === 'rules') setRulesVisited(true);
-    setAnalysisPanel(current => current === panel ? null : panel);
-  };
   const analysisId = useId();
   const rulesId = `${analysisId}-rules`, resultsId = `${analysisId}-results`;
   const showRules = analysisPanel === 'rules';
   const resultsExpanded = analysisPanel === 'results';
+  const ruleQueue = useRef<HTMLDivElement>(null);
+  const resultQueue = useRef<HTMLDivElement>(null);
+  const reviewInspect = useRef<HTMLButtonElement>(null);
+  const rememberAnalysisScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const list = event.target;
+    if (analysisPanel && !linkedRuleId && !event.currentTarget.hidden && list instanceof HTMLElement && list.matches('.val-settings, .threats')) {
+      analysisScroll.current[analysisPanel] = list.scrollTop;
+    }
+  };
+  useLayoutEffect(() => {
+    if (!analysisPanel) return;
+    const rail = showRules ? ruleQueue.current : resultQueue.current;
+    const list = rail?.querySelector<HTMLElement>('.val-settings, .threats');
+    const visit = restoringVisit.current;
+    restoringVisit.current = null;
+    if (list) list.scrollTop = visit?.scrollTop ?? (linkedRuleId ? 0 : analysisScroll.current[analysisPanel]);
+    if (visit && list) {
+      const row = [...list.querySelectorAll<HTMLElement>('[data-analysis-key]')].find(item => item.dataset.analysisKey === visit.key);
+      const target = row?.querySelector<HTMLElement>('.register-rule-link, .val-rule-actions .threat-action')
+        ?? row?.querySelector<HTMLElement>('.threat-head, .val-rule input:enabled, .val-rule-help')
+        ?? list.querySelector<HTMLElement>('.queue-search:enabled, .threat-head')
+        ?? rail?.querySelector<HTMLElement>('.analysis-linked button');
+      target?.focus({ preventScroll: true });
+      if (!row) target?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    if (!linkedRuleId) return;
+    const target = list?.querySelector<HTMLElement>(showRules ? '.val-rule-item' : '.threat-head')
+      ?? rail?.querySelector<HTMLElement>('.analysis-linked button');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'nearest' });
+  }, [analysisPanel, linkedRuleId, showRules]);
+  const returnToQueue = () => {
+    setReviewView('list');
+    requestAnimationFrame(() => {
+      if (showRules) {
+        ruleQueue.current?.focus({ preventScroll: true });
+        return;
+      }
+      const list = resultQueue.current;
+      const target = list?.querySelector<HTMLElement>('.threat-head[aria-current="true"]') ?? list?.querySelector<HTMLElement>('.queue-search, .analysis-linked button');
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ block: 'nearest' });
+    });
+  };
+  const openAnalysisPanel = useCallback((panel: AnalysisPanel | null) => {
+    analysisPanelChoice.current++;
+    if (panel === 'rules') setRulesVisited(true);
+    setReviewView('list');
+    setAnalysisPanel(panel);
+  }, []);
+  const selectAnalysisPanel = (panel: AnalysisPanel | null) => {
+    setAnalysisTrail([]);
+    openAnalysisPanel(panel);
+    if (panel) requestAnimationFrame(() => document.getElementById(`${analysisId}-${panel}-tab`)?.focus());
+  };
+  const followAnalysisLink = useCallback((from: AnalysisPanel, ruleId: string, key: string) => {
+    const rail = from === 'rules' ? ruleQueue.current : resultQueue.current;
+    const scrollTop = rail?.querySelector('.val-settings, .threats')?.scrollTop ?? 0;
+    setAnalysisTrail(trail => [...trail.slice(-31), { from, ruleId, key, scrollTop }]);
+    openAnalysisPanel(from === 'rules' ? 'results' : 'rules');
+  }, [openAnalysisPanel]);
+  const backToOrigin = () => {
+    if (!previousVisit) return;
+    restoringVisit.current = previousVisit;
+    setAnalysisTrail(trail => trail.slice(0, -1));
+    openAnalysisPanel(previousVisit.from);
+  };
+  const chooseAnalysisTab = (panel: AnalysisPanel) => {
+    if (panel === analysisPanel && reviewView !== 'list') returnToQueue();
+    else selectAnalysisPanel(panel);
+  };
   const [compactPanel, setCompactPanel] = useState<'canvas' | 'stencils' | 'inspector'>('canvas');
   const [railPinned, setRailPinned] = useState(() => {
     try { return window.localStorage.getItem(RAIL_PIN_KEY) === 'true'; } catch { return false; }
@@ -597,9 +678,16 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const notesView = railOverride?.key === railKey && railOverride.notes;
   const openRail = (showNotes = false) => {
     focusOpenedRail.current = true;
+    if (analysisPanel) setReviewView('properties');
     setRailOverride({ key: railKey, open: true, notes: showNotes }); setCompactPanel('inspector');
   };
   const collapseRail = () => {
+    if (analysisPanel) {
+      setRailOverride({ key: railKey, open: false });
+      setCompactPanel('canvas');
+      returnToQueue();
+      return;
+    }
     restoreRailFocus.current = true;
     setRailOverride({ key: railKey, open: false }); setCompactPanel('canvas');
   };
@@ -611,8 +699,10 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     (canvasTab.current?.getClientRects().length ? canvasTab : railTrigger).current?.focus();
   }, [railKey, railOverride, railVisible]);
   const canvasPane = useRef<HTMLDivElement>(null);
+  const labelPreview = useLabelPreview(canvasPane, nodes, edges);
   const stencilSearch = useRef<HTMLInputElement>(null);
   const openStencils = () => {
+    if (analysisPanel) selectAnalysisPanel(null);
     setCompactPanel('stencils');
     stencilSearch.current?.focus();
   };
@@ -627,7 +717,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const replacementOpener = useRef<HTMLElement | null>(null);
   const [clearRecovery, setClearRecovery] = useState(initialWorkspace.beforeClear);
   const documentKey = useRef(Symbol());
-  const [compareSnapshot, setCompareSnapshot] = useState<{ model: TmForgeModel; name: string | null } | null>(null);
+  const [compareSnapshot, setCompareSnapshot] = useState<{ model: TmForgeModel; name: string | null; example?: WebshopReview } | null>(null);
+  const [loadingExample, setLoadingExample] = useState(false);
   const [shareRequest, setShareRequest] = useState<ShareRequest | null>(null);
   const [pendingShare, setPendingShare] = useState<string | null>(null);
   const shareBaselineRef = useRef('');
@@ -695,7 +786,17 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   latestAnalysisInput.current = analysisInput;
   const [analysisBasis, setAnalysisBasis] = useState<typeof analysisInput>();
   const hasAnalysisResults = Boolean(analysisBasis || threats.length || findings.length);
+  const reviewing = showRules || (hasAnalysisResults && resultsExpanded);
   const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== analysisJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
+  const findingCounts = useMemo(() => {
+    if (!analysisBasis || analysisStale) return undefined;
+    const counts = new Map<string, number>();
+    for (const entry of [...threats, ...findings]) {
+      if (!entry.ruleId || ('manual' in entry && entry.manual)) continue;
+      counts.set(entry.ruleId, (counts.get(entry.ruleId) ?? 0) + 1);
+    }
+    return counts;
+  }, [analysisBasis, analysisStale, threats, findings]);
   const [savedJson, setSavedJson] = useState(initialWorkspace.savedJson ?? currentJson);
   const dirty = hasThreatDraft || (host?.dirty ?? (currentJson !== savedJson));
   const draftState = { model: currentModel, json: currentJson, dirty };
@@ -1298,6 +1399,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     const issue = flushSync(apply);
     if (issue) {
       setCompactPanel('canvas');
+      setReviewView('list');
+      setAnalysisTrail([]);
       setAnalysisPanel('results');
       toast(issue.message, 'error');
       requestAnimationFrame(() => issue.target?.focus());
@@ -1362,7 +1465,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       }
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+      const ruleHistory = (event.metaKey || event.ctrlKey) && /^[zy]$/i.test(event.key)
+        && target instanceof HTMLInputElement && target.matches('.val-settings input[type="checkbox"]');
+      if (!ruleHistory && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable)) {
         return;
       }
       // Alt+Arrow steps through the flows in the outline's order, for reviewing one flow at a time.
@@ -1449,17 +1554,19 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   // Enable/disable a whole rule pack for this model. The selection travels with the model (saved in
   // the file and sent on analyze), so it is model state, not a persisted UI preference.
   const toggleRulePack = useCallback((packId: string) => {
+    takeSnapshot();
     setDisabledRulePacks((prev) =>
       prev.includes(packId) ? prev.filter((x) => x !== packId) : [...prev, packId],
     );
-  }, []);
+  }, [takeSnapshot]);
 
   // Enable/disable a single rule for this model.
   const toggleRule = useCallback((ruleId: string) => {
+    takeSnapshot();
     setDisabledRuleIds((prev) =>
       prev.includes(ruleId) ? prev.filter((x) => x !== ruleId) : [...prev, ruleId],
     );
-  }, []);
+  }, [takeSnapshot]);
 
   // Load a custom rule pack (.tmrules.json) into the engine. The pack content never becomes model
   // data; what the model records is the pack's identity and content fingerprint, so a later analysis
@@ -1786,7 +1893,11 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setFindings(analysis.otherFindings);
     setRuleBundle(analysis.ruleBundle);
     setAnalysisBasis({ ...analysisInput });
-    if (revealResults && panelChoice === analysisPanelChoice.current) setAnalysisPanel('results');
+    if (revealResults && panelChoice === analysisPanelChoice.current) {
+      setReviewView('list');
+      setAnalysisTrail([]);
+      setAnalysisPanel('results');
+    }
     const threatCount = analysis.threats.length;
     const findingCount = analysis.otherFindings.length;
     setAnalysisAnnouncement(`Analysis complete: ${threatCount} ${threatCount === 1 ? 'threat' : 'threats'}, ${findingCount} other ${findingCount === 1 ? 'finding' : 'findings'}.`);
@@ -1991,7 +2102,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const jumpToElements = useCallback((ids: string[]) => {
     const subjects = ids.flatMap(id => scopeOptions.find(option => option.id === id) ?? []);
     const subject = subjects.find(option => option.kind === 'flow') ?? subjects[0];
-    if (subject) { focusOnCanvas(subject.id, subject.pageId, ids); return; }
+    if (subject) {
+      setReviewView('diagram');
+      focusOnCanvas(subject.id, subject.pageId, ids);
+      requestAnimationFrame(() => reviewInspect.current?.focus({ preventScroll: true }));
+      return;
+    }
     const highlight = new Set<string>();
     flaggedIdsRef.current = highlight;
     const page = allPages.find(candidate => ids.includes(candidate.id));
@@ -2096,7 +2212,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   );
 
   const loadModel = useCallback(
-    (model: TmForgeModel, preserveView = false, source?: NativeSource, retainResults = false) => {
+    (model: TmForgeModel, source?: NativeSource, retainResults = false) => {
       setCompactPanel('canvas');
       setRailOverride(null);
       documentKey.current = Symbol();
@@ -2105,13 +2221,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       setNativeSource(source);
       fileHandleRef.current = null;
       fileFormatRef.current = source ? 'tm7' : 'tmforge-json';
-      // Import never changes trust claims. Routing and label offsets are presentation-only; shape
-      // sizing and arrangement require an explicit Tidy action and the engine's preservation guard.
-      const nextPages = pagesFromModel(model).map((p) => {
-        if (preserveView) return p;
-        const tidied = tidyLabels(p.nodes, p.edges, 'preview');
-        return { ...p, nodes: tidied.nodes, edges: tidied.edges };
-      });
+      const nextPages = pagesFromModel(model);
       const nextPacks = model.analysis?.disabledPacks ?? [];
       const nextRuleIds = model.analysis?.disabledRuleIds ?? [];
       const nextExpected = model.analysis?.expectedPacks ?? [];
@@ -2130,6 +2240,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         setThreats([]);
         setAnalysisBasis(undefined);
         setAnalysisPanel(null);
+        setAnalysisTrail([]);
+        analysisScroll.current = { rules: 0, results: 0 };
         setRulesVisited(false);
       }
       setThreatTriage(model.threats ?? []);
@@ -2158,6 +2270,22 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [finishPreflight]);
 
   const receivedModel = useRef(host?.model);
+  const exploreWebshop = async () => {
+    const version = reviewVersionRef.current;
+    const key = documentKey.current;
+    setLoadingExample(true);
+    try {
+      const example = await webshopReview(engine);
+      if (version !== reviewVersionRef.current || key !== documentKey.current || reviewActiveRef.current) return;
+      interruptEditorWork();
+      setCompareSnapshot({ model: example.proposed, name: 'Webshop proposal', example });
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not open the webshop review.', 'error');
+    } finally {
+      setLoadingExample(false);
+    }
+  };
+
   useEffect(() => {
     if (!host || receivedModel.current === host.model) return;
     receivedModel.current = host.model;
@@ -2165,7 +2293,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setCompareSnapshot(null);
     setShowMerge(false);
     publishedModel.current = modelFromPages(pagesFromModel(host.model), host.model.analysis, host.model.threats, host.model.metadata, host.model.notes, host.model.workflowGuide);
-    loadModel(host.model, true, undefined, true);
+    loadModel(host.model, undefined, true);
   }, [host, loadModel, interruptEditorWork]);
 
   const beginShare = useCallback((request: ShareRequest) => {
@@ -2318,6 +2446,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setPendingAnalysis(undefined);
     setAnalysisBasis(undefined);
     setAnalysisPanel(null);
+    setAnalysisTrail([]);
+    analysisScroll.current = { rules: 0, results: 0 };
     setRulesVisited(false);
     setSelection({ nodes: [], edges: [] });
   }, [currentJson, currentModel, activePageId, fileName, savedJson, nativeSource, dirty, host, takeSnapshot, setNodes, setEdges]);
@@ -2326,7 +2456,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setReplacement(null);
     if (action.kind === 'clear') { clearAll(); return; }
     const { opened, handle } = action;
-    loadModel(opened.model, Boolean(opened.nativeSource) || opened.recovered, opened.nativeSource);
+    loadModel(opened.model, opened.nativeSource);
     fileHandleRef.current = opened.bindable ? handle ?? null : null;
     fileFormatRef.current = opened.saveFormat;
     setFileName(opened.fileName);
@@ -2450,16 +2580,32 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     }
   }, [engine, nodes, edges, allPages, activePageId, setNodes, setEdges, takeSnapshot, fitView]);
 
+  const selectFlow = useCallback((id: string, extend: boolean) => {
+    if (!extend) setNodes(current => current.map(node => node.selected ? { ...node, selected: false } : node));
+    setEdges(current => current.map(edge => {
+      const selected = edge.id === id ? !extend || !edge.selected : extend && edge.selected;
+      return Boolean(edge.selected) === Boolean(selected) ? edge : { ...edge, selected };
+    }));
+  }, [setNodes, setEdges]);
+
   const actions = useMemo<DfdActions>(
-    () => ({ beginEdit: takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend, setEdgeWaypoints }),
-    [takeSnapshot, renameNode, renameEdge, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend, setEdgeWaypoints],
+    () => ({ beginEdit: takeSnapshot, renameNode, renameEdge, selectFlow, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend, setEdgeWaypoints }),
+    [takeSnapshot, renameNode, renameEdge, selectFlow, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend, setEdgeWaypoints],
   );
 
+  const linkedSettings = showRules ? linkedRuleId : undefined;
   const rulesContent = useMemo(() => rulesVisited && <AnalysisSettings
     rules={rules} packs={rulePacks} disabledPacks={disabledRulePacks} disabledRuleIds={disabledRuleIds}
+    linkedRuleId={linkedSettings} findingCounts={findingCounts} updating={pendingAnalysis !== undefined}
+    onViewFindings={id => followAnalysisLink('rules', id, id)}
     ruleBundle={ruleBundle} expectedPacks={expectedPacks} onTogglePack={toggleRulePack} onToggleRule={toggleRule}
     onLoadRuleFile={file => void changeRuleFile(file)} onClearRuleFile={() => void changeRuleFile()} />,
-  [rulesVisited, rules, rulePacks, disabledRulePacks, disabledRuleIds, ruleBundle, expectedPacks, toggleRulePack, toggleRule, changeRuleFile]);
+  [rulesVisited, rules, rulePacks, disabledRulePacks, disabledRuleIds, ruleBundle, expectedPacks, toggleRulePack, toggleRule, changeRuleFile,
+    linkedSettings, findingCounts, pendingAnalysis, followAnalysisLink]);
+  const linkedHeader = previousVisit && <div className="analysis-linked">
+    <button type="button" className="threat-action" onClick={backToOrigin}>&larr; Back to {previousVisit.from}</button>
+    <code>{linkedRuleId}</code>
+  </div>;
 
   const selectedNodes = useMemo(() => {
     const ids = new Set(selection.nodes);
@@ -2469,17 +2615,28 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     const ids = new Set(selection.edges);
     return edges.filter((e) => ids.has(e.id));
   }, [edges, selection.edges]);
+  const reviewedNode = selectedNodes[0];
+  const reviewedFlow = selectedEdges[0] ?? (reviewing && reviewedNode
+    ? edges.find(edge => edge.target === reviewedNode.id) ?? edges.find(edge => edge.source === reviewedNode.id) : undefined);
+  const connection = reviewedFlow && [nodes.find(node => node.id === reviewedFlow.source)?.data.label,
+    nodes.find(node => node.id === reviewedFlow.target)?.data.label].join(' \u2192 ');
+  const reviewContext = reviewedFlow ? `${reviewedFlow.label} \u00b7 ${connection}` : reviewedNode?.data.label;
+  const exitReview = () => {
+    selectAnalysisPanel(null);
+    setCompactPanel('canvas');
+    requestAnimationFrame(() => document.getElementById(`${showRules ? rulesId : resultsId}-toggle`)?.focus());
+  };
   const reconnectId = selectedEdges.length === 1 ? selectedEdges[0].id : undefined;
   const reconnectZoom = useStore(state => reconnectId ? state.transform[2] : 1);
-  const canvasEdges = useMemo(() => edges.map(edge => edge.selected ? {
+  const canvasEdges = useMemo(() => edges.map(edge => labelPreview.apply(edge, 'preview')).map(edge => edge.selected ? {
     ...edge,
     reconnectable: edge.id === reconnectId,
     markerEnd: typeof edge.markerEnd === 'string' ? edge.markerEnd : { type: MarkerType.ArrowClosed, ...edge.markerEnd, color: 'context-stroke' },
-  } : edge), [edges, reconnectId]);
+  } : edge), [edges, reconnectId, labelPreview.enabled, labelPreview.offsets]);
 
   return (
     <DfdActionsContext.Provider value={actions}>
-    <div className="app" inert={editorBlocked}>
+    <div className="app" inert={editorBlocked} data-review={reviewing ? reviewView : undefined}>
       <Toolbar
         engineLabel={engine.label}
         engineOnline={engineOnline}
@@ -2511,6 +2668,15 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         onClear={() => requestReplacement({ kind: 'clear' })}
         analyzing={pendingAnalysis !== undefined}
         onTidy={tidyActivePage}
+        previewLabels={labelPreview.enabled}
+        onTogglePreview={() => labelPreview.setEnabled(!labelPreview.enabled)}
+        onKeepLabels={labelPreview.enabled && labelPreview.offsets.size ? () => {
+          const placed = edges.map(edge => labelPreview.apply(edge, 'tidy'));
+          if (placed.some((edge, index) => edge !== edges[index])) {
+            takeSnapshot();
+            setEdges(placed);
+          }
+        } : undefined}
         tidying={tidying}
         onUndo={undo}
         onRedo={redo}
@@ -2520,6 +2686,27 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         onToggleTheme={toggleTheme}
       />
       <span className="studio-sr-only" role="status" aria-live="polite" aria-atomic="true">{analysisBasis && analysisAnnouncement}</span>
+      {reviewing && <div className="queue-nav" role="group" aria-label="Review navigation">
+        <div className="analysis-tabs" role="tablist" aria-label="Analysis" onKeyDown={event => {
+          if (!hasAnalysisResults || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const next = event.key === 'Home' ? 'rules' : event.key === 'End' || showRules ? 'results' : 'rules';
+          chooseAnalysisTab(next);
+          document.getElementById(`${analysisId}-${next}-tab`)?.focus();
+        }}>
+          <button type="button" role="tab" id={`${rulesId}-tab`} aria-controls={rulesId} aria-selected={showRules}
+            tabIndex={showRules ? 0 : -1} onClick={() => chooseAnalysisTab('rules')}>Rules</button>
+          <button type="button" role="tab" id={`${resultsId}-tab`} aria-controls={resultsId} aria-selected={resultsExpanded}
+            tabIndex={resultsExpanded ? 0 : -1} disabled={!hasAnalysisResults} data-stale={analysisStale || undefined}
+            aria-describedby={analysisStale ? `${resultsId}-status` : undefined} onClick={() => chooseAnalysisTab('results')}>Results</button>
+        </div>
+        <button type="button" aria-pressed={reviewView === 'diagram'} onClick={() => setReviewView('diagram')}>Diagram</button>
+        <button type="button" ref={reviewInspect} aria-label="Inspect properties" aria-pressed={reviewView === 'properties'}
+          disabled={!reviewedNode && !selectedEdges.length} onClick={() => openRail()}>Properties</button>
+        <span className="queue-context" title={reviewContext}>{reviewContext}</span>
+        <button type="button" aria-label="Exit review" title="Exit review" onClick={exitReview}>&times;</button>
+      </div>}
       <div className="workspace-views" role="group" aria-label="Workspace panels" onKeyDown={event => {
         if (event.key === 'Escape') closeCompactPanel();
       }}>
@@ -2528,11 +2715,34 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         <button type="button" aria-pressed={compactPanel === 'inspector'} onClick={() => openRail()}>Inspector</button>
       </div>
       <div className="body" data-panel={compactPanel} onKeyDown={event => {
+        if (reviewing && event.key === 'Escape' && !event.defaultPrevented && (event.target as Element).closest('.inspector')) {
+          event.stopPropagation();
+          returnToQueue();
+          return;
+        }
         if (event.key === 'Escape' && compactPanel !== 'canvas' && (event.target as Element).closest('.palette, .inspector')) {
           event.stopPropagation();
           closeCompactPanel();
         }
       }}>
+        <div ref={ruleQueue} id={rulesId} role="tabpanel" aria-labelledby={`${rulesId}-tab`} tabIndex={-1} className="results-rail" hidden={!showRules} onScrollCapture={rememberAnalysisScroll}>
+          {showRules && linkedHeader}
+          {rulesContent}
+        </div>
+        <div ref={resultQueue} id={resultsId} role="tabpanel" aria-labelledby={`${resultsId}-tab`} className="results-rail" hidden={!resultsExpanded || !hasAnalysisResults} onScrollCapture={rememberAnalysisScroll}>
+          {resultsExpanded && linkedHeader}
+          {analysisStale && <div className="analysis-stale">
+            <span id={`${resultsId}-status`} role="status">Results out of date</span>
+            <button type="button" className="threat-action" disabled={pendingAnalysis !== undefined} onClick={() => void runAnalyze()}>
+              {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing...'}
+            </button>
+          </div>}
+          {hasAnalysisResults && <ThreatsPanel pages={pages} rules={rules} authoredTitleIds={new Set(threatTriage.filter(item => item.title).map(item => item.id))}
+            linkedRuleId={resultsExpanded ? linkedRuleId : undefined} onViewRule={rulePacks.length ? (id, key) => followAnalysisLink('results', id, key) : undefined}
+            onPendingDraft={registerThreatDraft} threats={threats} findings={findings} onSelect={jumpToElements}
+            offPageLabel={offPageLabel} onEditThreat={editThreat} onAddThreat={addThreat} onDeleteThreat={deleteThreat}
+            scopeOptions={scopeOptions} />}
+        </div>
         <Palette
           stencils={stencils}
           packs={packs}
@@ -2577,7 +2787,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             fitViewOptions={{ padding: 0.25, maxZoom: 1.15 }}
           >
             <Background variant={BackgroundVariant.Dots} gap={GRID_SIZE} size={1} color={theme === 'dark' ? '#26344c' : '#cbd5e1'} />
-            {nodes.length > 0 && showMinimap && <MiniMap
+            {nodes.length > 0 && showMinimap && !reviewing && <MiniMap
               pannable
               zoomable
               nodeStrokeWidth={2}
@@ -2588,7 +2798,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
               maskColor={theme === 'dark' ? 'rgba(0, 0, 0, 0.4)' : 'rgba(15, 23, 42, 0.06)'}
               bgColor={theme === 'dark' ? '#0f1728' : '#f8fafc'}
             />}
-            <Controls>{nodes.length > 0 && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
+            <Controls>{nodes.length > 0 && !reviewing && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
               onClick={() => setShowMinimap(value => !value)}><MapIcon /></ControlButton>}</Controls>
             <Panel position="top-left" className="canvas-tools">
               <div className="outline-panel">
@@ -2632,46 +2842,23 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                   />
                 )}
               </div>
-              <div className="val-panel">
+              {!reviewing && <div className="val-panel">
                 <div className="analysis-triggers" role="group" aria-label="Analysis panels">
                   <button type="button" id={`${rulesId}-toggle`} className="val-panel-toggle" aria-controls={rulesId}
-                    aria-expanded={showRules} onClick={() => toggleAnalysisPanel('rules')}>
-                    <span className={`val-caret${showRules ? ' open' : ''}`} aria-hidden>▸</span> Analysis Rules
+                    onClick={() => selectAnalysisPanel('rules')}>
+                    <span className="val-caret" aria-hidden>▸</span> Analysis Rules
                     {disabledRulePacks.length + disabledRuleIds.length > 0 && (
                       <span className="val-off-count">{disabledRulePacks.length + disabledRuleIds.length} off</span>
                     )}
                   </button>
                   {hasAnalysisResults && <button type="button" id={`${resultsId}-toggle`} className="val-panel-toggle" aria-controls={resultsId}
-                    aria-expanded={resultsExpanded} onClick={() => toggleAnalysisPanel('results')}
+                    onClick={() => selectAnalysisPanel('results')}
                     data-stale={analysisStale || undefined} aria-describedby={analysisStale ? `${resultsId}-status` : undefined}
                     title={analysisStale ? 'Results out of date' : undefined}>
-                    <span className={`val-caret${resultsExpanded ? ' open' : ''}`} aria-hidden>▸</span> Analysis Results
+                    <span className="val-caret" aria-hidden>▸</span> Analysis Results
                   </button>}
                 </div>
-                <div id={rulesId} role="region" aria-labelledby={`${rulesId}-toggle`} className="analysis-panel-content" hidden={!showRules}>
-                  {rulesContent}
-                </div>
-                {hasAnalysisResults && <div id={resultsId} role="region" aria-labelledby={`${resultsId}-toggle`} className="analysis-panel-content" hidden={!resultsExpanded}>
-                  {analysisStale && <div className="analysis-stale">
-                    <span id={`${resultsId}-status`} role="status">Results out of date</span>
-                    <button type="button" className="threat-action" disabled={pendingAnalysis !== undefined} onClick={() => void runAnalyze()}>
-                      {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing...'}
-                    </button>
-                  </div>}
-                  <ThreatsPanel
-                    pages={pages}
-                    onPendingDraft={registerThreatDraft}
-                    threats={threats}
-                    findings={findings}
-                    onSelect={jumpToElements}
-                    offPageLabel={offPageLabel}
-                    onEditThreat={editThreat}
-                    onAddThreat={addThreat}
-                    onDeleteThreat={deleteThreat}
-                    scopeOptions={scopeOptions}
-                  />
-                </div>}
-              </div>
+              </div>}
             </Panel>
           </ReactFlow>
           </FlowLanesContext.Provider>
@@ -2714,6 +2901,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                   <button className="btn" onClick={openFile}>
                     Open a file
                   </button>
+                  {engineOnline && <button className="btn webshop-example" disabled={loadingExample} onClick={exploreWebshop}>
+                    {loadingExample ? 'Opening webshop...' : 'Explore webshop'}
+                  </button>}
                 </div>
               </div>
             </div>
@@ -2792,6 +2982,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         </div></div>
     </div>}
     {compareSnapshot && <CompareReview key={`${engine.label}:${ruleCatalogToken}`} engine={engine}
+      example={compareSnapshot.example}
       current={compareSnapshot.model} currentName={compareSnapshot.name} accept={buildFileAccept(formats)} theme={theme}
       onClose={() => setCompareSnapshot(null)} />}
     {showMerge ? <div hidden={replacement !== null}>
@@ -2819,7 +3010,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           toast('The workspace changed while the shared model was checked. Reopen the link to try again.', 'error');
           return;
         }
-        loadModel(model, true);
+        loadModel(model);
         fileHandleRef.current = null;
         fileFormatRef.current = 'tmforge-json';
         setFileName('shared-model.tmforge.json');

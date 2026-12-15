@@ -14,6 +14,10 @@ Choose **Open File** for an existing model or start on the empty canvas. On a na
 **Stencils**, **Inspector**, and **Canvas** to switch views. **More commands** contains secondary
 toolbar actions such as **Document**, **Review**, and **Report**.
 
+With an engine connected, **Explore webshop** opens a read-only example. Follow the checkout audit
+path and compare the sample acceptance with its reclassified finding. Close the review to return to
+your workspace. The example neither replaces your document nor adds an undo step.
+
 Toolbar labels vary by release. If you see **Compare**, **Merge**, or **Notes** as separate buttons,
 use those where this guide says **Review > Compare**, **Review > Merge**, or **Document > Model notes**.
 
@@ -37,7 +41,7 @@ Use **Packs** to hide or restore groups; hidden packs are excluded from search b
 ### Drawing data flows
 
 1. Hover over the source to reveal its ports. Drag from a port to a port on the destination.
-2. Double-click the flow label to name it. Select the flow to set properties such as **Protocol** and **Port**.
+2. Click a flow label or focus it and press `Enter` to select the flow. Double-click it to rename it. Set properties such as **Protocol** and **Port** in the inspector.
 3. Select the flow and drag its **diamond** to bend the line in either direction. Arrow keys nudge the focused diamond by one diagram unit, or ten with `Shift`. `Escape` cancels a drag; releasing it records one undo step.
 4. Use **Inspector > Line routing > Straighten** to pin a straight line, or **Reset route** to restore automatic routing (including parallel lanes). Double-clicking the diamond or pressing `Home` on it also resets the route.
 5. Drag the text box to move the label. To change where its dotted leader meets the connector without moving the text, drag the **round** handle along the line.
@@ -69,6 +73,11 @@ original port stay attached. **Undo** restores the previous connection.
 | Resize a boundary | Select it and drag a resize handle. |
 | Pan, zoom, or see the whole page | Drag the canvas or use its zoom and **Fit view** controls. **Minimap** toggles the map. |
 | Undo or redo | Use the toolbar buttons or `Cmd/Ctrl+Z` and `Cmd/Ctrl+Shift+Z`. |
+
+Studio previews clear positions for overlapping flow labels on the active page (up to 512 shapes
+and 1,024 flows). This does not change authored positions, anchors, ports, routes or the saved file.
+Under **Tidy options**, use **Show original labels** to compare, **Preview clear labels** to restore
+the preview, or **Keep preview positions** to apply the adjustments as one undoable edit.
 
 **Tidy** fits text, separates overlaps, and routes flows on the active page in one undoable edit.
 It preserves trust-boundary membership and crossings. If it refuses a change, check the named
@@ -142,11 +151,43 @@ links, and HTML model reports. They do not change findings or record risk accept
 
 ## Validating against the engine
 
-Choose **Analyze** to check all pages. Open **Analysis Results** and select a threat or finding.
-Studio switches to its page and frames the affected object or both ends of a flow clear of the open
-register. Your filters stay in place. Model-wide and unresolved findings don't move the viewport.
+Open **Analysis Rules** to choose checks before the first run, or choose **Analyze** to check all
+pages and open **Results**. Both tabs share the space normally used by the stencil palette. Switch
+between **Rules** and **Results** with the tabs or the left and right arrow keys while a tab has
+focus. Each list keeps its search, filters and scroll position. Switching tabs also keeps open rule
+help and unfinished threat edits.
 
-**Analysis Rules** and **Analysis Results** open one at a time; closing either preserves its state.
+In **Rules**, the summary counts all enabled and disabled rules, including rules disabled by a
+pack. Search by rule ID, description or pack and combine **Status** and **Severity** to narrow the
+list. The match count reflects the filters, while the summary and pack counts cover the full
+catalog. Search temporarily opens matching packs. Clear the search to restore their previous
+expansion state, or choose **Reset filters** to clear the search and both filters.
+
+Select a pack name to expand or collapse it. Use its checkbox to turn the pack on or off without
+losing individual rule choices. Each rule or pack toggle has its own **Undo** and **Redo** step.
+If a toggle removes the focused row from a filtered list, focus moves to the next available
+checkbox, the previous one at the end of the list, or search if none remain.
+
+Choose **?** for the full check and available remediation. **Disabled** means the check is off.
+**Not evaluated** means there is no current analysis for the model. After the first run, changing
+rules refreshes the results in the background. Enabled checks show **Updating** during a run.
+Only a current analysis of an enabled check can show **No findings**.
+
+In **Results**, search by subject, rule, ID or evidence. Select a row to frame its subject and use
+**Properties** to inspect it. For a flow, both endpoints are highlighted. **Details** retains the
+full statement and IDs even when the row shows a shorter condition and next action.
+
+Select a result's rule ID to open its settings. Select a rule's finding count to see just the
+results from that rule, including generated threats. These views temporarily bypass list filters.
+**Back to rules** or **Back to results** retraces one link at a time, restoring the originating
+row, filters and scroll position. Manual threats have no rule link.
+
+On tablets, the queue and inspector take turns beside the diagram. On phones, switch between
+**Rules**, **Results**, **Diagram** and **Properties**. Choose **Results** or press `Escape` in the inspector to
+return to the selected row with the same filters. **Exit review** brings back the palette and your
+minimap preference. Model-wide and unresolved findings do not invent a selection.
+
+Open **Analysis Results** from the canvas to revisit the last run without analyzing again.
 If the model has changed since the last run, choose **Re-run analysis**. The previous results stay
 available until a new run succeeds. When the engine is unavailable, you can still draw and save the
 current JSON workspace, but offline authoring does not check the model for security findings.
@@ -224,11 +265,14 @@ as a new `.tmforge.json` file. Studio does not write Mermaid or DOT. [Supported 
 
 Choose **Review > Compare**, select a **baseline** file, and compare it with the current canvas or a
 **proposed** file. Select a change to see its objects on both diagrams. Filter by structure, boundary
-crossings, or findings. Closing the review leaves both documents unchanged.
+crossings, findings or decisions. Closing the review leaves both documents unchanged.
 
-Both revisions are analyzed now, with the current rules and each model's selections. **Findings
-unavailable** is not the same as no changes. The comparison does not review manual threat wording,
-notes, metadata, or purely visual edits field by field. See [comparison coverage and limits](api-reference.md#model-comparison).
+**Decisions** shows before and after values for authored threat fields and model notes, matched by
+ID, not title. Revising only a justification is a decision change. Accepting a generated threat can
+also reclassify its finding; **View finding** and **View decision** link those two views of one risk.
+Both revisions use the current rules and each model's selections. **N/A** means the comparison is
+unavailable, not that nothing changed. Metadata differences are warnings. See
+[comparison coverage and limits](api-reference.md#model-comparison).
 
 ## Sharing a model as a URL
 

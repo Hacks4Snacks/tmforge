@@ -308,17 +308,20 @@ describe('comparison transports', () => {
   it('uses the same request and result over HTTP and WASM', async () => {
     const baseline = emptyModel();
     const proposed = emptyModel();
-    const compare = vi.fn(() => JSON.stringify(result));
+    const review = { ...result, decisionsAvailable: true, changes: [{ id: 'decision:threat:manual:first', section: 'decisions',
+      kind: 'modified', threatId: 'manual:first', title: 'Review', baselineElementIds: [], proposedElementIds: [],
+      properties: [{ key: 'justification', from: 'Prior', to: 'Revised' }] }] };
+    const compare = vi.fn(() => JSON.stringify(review));
     vi.stubGlobal('fetch', vi.fn(async (request: Request) => {
       expect(request.url).toBe('http://localhost/v1/model/compare');
-      expect(await request.json()).toEqual({ baseline, proposed });
-      return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+      expect(await request.json()).toEqual({ baseline, proposed, includeDecisions: true });
+      return new Response(JSON.stringify(review), { headers: { 'Content-Type': 'application/json' } });
     }));
     const wasm = new WasmEngineClient({ Compare: compare } as unknown as ConstructorParameters<typeof WasmEngineClient>[0]);
 
-    expect(await createHttpEngine('http://localhost').compare(baseline, proposed)).toEqual(result);
-    expect(await wasm.compare(baseline, proposed)).toEqual(result);
-    expect(compare).toHaveBeenCalledWith(JSON.stringify({ baseline, proposed }));
+    expect(await createHttpEngine('http://localhost').compare(baseline, proposed)).toEqual(review);
+    expect(await wasm.compare(baseline, proposed)).toEqual(review);
+    expect(compare).toHaveBeenCalledWith(JSON.stringify({ baseline, proposed, includeDecisions: true }));
   });
 
   it('does not treat missing or failed analysis as an empty successful review', async () => {
@@ -341,6 +344,10 @@ describe('comparison transports', () => {
     const change = { id: 'change', section: 'structure', kind: 'added', title: 'Store', elementKind: 'store', baselineElementIds: [], proposedElementIds: ['store'], properties: [] };
     const payloads = [
       { ...result, changes: [change, change] },
+      { ...result, changes: [{ ...change, section: 'decisions' }] },
+      { ...result, decisionsAvailable: false, changes: [{ ...change, section: 'decisions' }] },
+      { ...result, decisionsAvailable: true, changes: [{ ...change, section: 'decisions', kind: 'resolved' }] },
+      { ...result, changes: [{ ...change, threatId: 123 }] },
       { ...result, changes: [{ ...change, proposedElementIds: [null] }] },
       { ...result, changes: [{ ...change, properties: [{ to: 'value' }] }] },
       { ...result, findingsAvailable: false, unchangedFindings: 0, changes: [{ ...change, section: 'findings', kind: 'resolved' }] },

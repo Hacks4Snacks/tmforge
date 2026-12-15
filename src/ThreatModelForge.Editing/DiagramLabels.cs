@@ -287,8 +287,10 @@ namespace ThreatModelForge.Editing
             }
         }
 
-        private static (Guid, Guid) EndpointPair(Connector connector) => connector.SourceGuid.CompareTo(connector.TargetGuid) <= 0
-            ? (connector.SourceGuid, connector.TargetGuid) : (connector.TargetGuid, connector.SourceGuid);
+        private static (Guid First, Guid Second) EndpointPair(Connector connector) =>
+            connector.SourceGuid.CompareTo(connector.TargetGuid) <= 0
+                ? (connector.SourceGuid, connector.TargetGuid)
+                : (connector.TargetGuid, connector.SourceGuid);
 
         private static (double X, double Y) Normal(Connector connector)
         {

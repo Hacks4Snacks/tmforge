@@ -1466,6 +1466,9 @@
       "ModelCompareRequestDto": {
         "type": "object",
         "properties": {
+          "includeDecisions": {
+            "type": "boolean"
+          },
           "baseline": {
             "oneOf": [
               {
@@ -1493,6 +1496,12 @@
         "properties": {
           "success": {
             "type": "boolean"
+          },
+          "decisionsAvailable": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           },
           "changes": {
             "type": "array",
@@ -1533,6 +1542,12 @@
           },
           "section": {
             "type": "string"
+          },
+          "threatId": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "kind": {
             "type": "string"

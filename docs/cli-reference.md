@@ -249,6 +249,7 @@ modifications. Geometry (position and size) is ignored.
 
 ```text
 tmforge diff [--json] <base> <revised>
+tmforge diff --review [--json] <base> <revised>
 tmforge diff --textconv <model>
 ```
 
@@ -260,6 +261,13 @@ tmforge diff payments.v1.tm7 payments.v2.tm7 --json
 Identity is preserved in `.tm7` and canonical `tmforge-json`, including deterministic mappings for
 non-GUID author ids. Compare revisions from the same identity lineage; foreign-format conversions
 can introduce different identities and appear as additions/removals.
+
+For TM7 and canonical JSON snapshots, `tmforge diff --review before.tm7 after.tm7` prints a Markdown
+review including architecture, findings and saved decisions. `--review --json` returns the shared
+[comparison result](api-reference.md#model-comparison) in `data` instead of the structural diff payload.
+This mode uses built-in rules and each snapshot's analysis settings. If a required pack is missing,
+findings are unavailable, not resolved. Decisions and notes can contain sensitive text; check the
+output before sharing it. Ordinary `diff` and `--textconv` are unchanged.
 
 #### Trust boundary crossings
 

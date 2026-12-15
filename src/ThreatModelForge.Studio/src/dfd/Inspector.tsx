@@ -187,7 +187,7 @@ function PropertyFields(props: {
       )}
       {schemaFor.map((descriptor) => (
         <label className="inspector-field" key={descriptor.name}>
-          <span>{descriptor.name}</span>
+          <span title={descriptor.name}>{descriptor.name === 'StoresLogData' ? 'Stores audit logs' : descriptor.name}</span>
           {typedControl(descriptor)}
         </label>
       ))}

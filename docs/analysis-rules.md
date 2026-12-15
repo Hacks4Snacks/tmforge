@@ -813,6 +813,7 @@ the individual element and property changes.
 | --- | --- | --- |
 | `review` | `off` | `off` or `on`. Review is informational and never gates the build. |
 | `review-format` | `summary` | `summary` keeps the change summary; `md` also includes current findings Markdown for changed models. |
+| `review-decisions` | `false` | With review on, include decision changes for modified models in `review.json` and only their counts in the summary. Requires a CLI image supporting `diff --review`. |
 | `review-comment` | `false` | Keep one pull-request comment up to date with the summary. |
 
 Outputs are `review` (`reviewed` or `skipped`) and `review-changed-models`.
@@ -836,6 +837,11 @@ PR comment is limited to 60,000 bytes; a report that does not fit remains in the
 `unavailable` means that comparison could not be made, not that nothing changed. Missing Markdown
 or a read-only fork token does not fail the review.
 
+With `review-decisions: "true"`, a modified model's `decisions` array contains the before/after
+threat fields and notes, including potentially sensitive rationale. `null` means unavailable and
+`[]` means no decision changes. Verify artifact permissions before opting in. These rows are separate
+from the existing findings delta, which still uses the configured policy and suppressions.
+
 ### Without the action
 
 Any runner that can execute the CLI works the same way: `analyze` returns `2` for findings at the
@@ -858,7 +864,7 @@ spaces and analyzes every model before returning the worst result:
           exit "$status"
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v4.39.4
+        uses: github/codeql-action/upload-sarif@v4.39.6
         with:
           sarif_file: reports
 ```

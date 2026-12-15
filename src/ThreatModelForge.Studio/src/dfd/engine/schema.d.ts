@@ -646,11 +646,13 @@ export interface components {
             threatModelName?: null | string;
         };
         ModelCompareRequestDto: {
+            includeDecisions?: boolean;
             baseline?: null | components["schemas"]["TmForgeModelDto"];
             proposed?: null | components["schemas"]["TmForgeModelDto"];
         };
         ModelCompareResultDto: {
             success?: boolean;
+            decisionsAvailable?: null | boolean;
             changes?: components["schemas"]["ModelReviewChangeDto"][];
             findingsAvailable?: boolean;
             /** Format: int32 */
@@ -661,6 +663,7 @@ export interface components {
         ModelReviewChangeDto: {
             id?: string;
             section?: string;
+            threatId?: null | string;
             kind?: string;
             title?: string;
             elementKind?: null | string;

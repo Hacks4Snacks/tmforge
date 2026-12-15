@@ -642,9 +642,9 @@ describe('Browser document replacement', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByPlaceholderText('Why is this risk accepted?'), { target: { value: 'Reviewed rationale' } });
     expect(document.querySelector('.save-status')).toHaveClass('dirty');
-    const toggle = screen.getByRole('button', { name: 'Analysis Results' });
-    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const toggle = screen.getByRole('tab', { name: 'Results' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Rules' }));
+    expect(toggle).toHaveAttribute('aria-selected', 'false');
     expect(screen.getByPlaceholderText('Why is this risk accepted?')).not.toBeVisible();
     fireEvent.click(toggle);
     expect(screen.getByPlaceholderText('Why is this risk accepted?')).toHaveValue('Reviewed rationale');
@@ -1033,6 +1033,54 @@ describe('Analysis result freshness', () => {
     return run;
   }
 
+  it('undoes rule and pack toggles separately from the preceding page edit', async () => {
+    const run = await setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Add page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    const rule = screen.getByRole('checkbox', { name: 'Rule CHECK' });
+    const pack = screen.getByRole('checkbox', { name: 'Model hygiene rule pack' });
+    const page = screen.getByRole('tab', { selected: true, name: /Page/ });
+    fireEvent.click(rule);
+    fireEvent.click(pack);
+    fireEvent.keyDown(pack, { key: 'z', metaKey: true });
+    expect(pack).toBeChecked();
+    expect(rule).toBeEnabled();
+    expect(rule).not.toBeChecked();
+    fireEvent.click(undoButton());
+    expect(rule).toBeChecked();
+    expect(page).toBeInTheDocument();
+    fireEvent.keyDown(rule, { key: 'z', metaKey: true, shiftKey: true });
+    expect(rule).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+    expect(pack).not.toBeChecked();
+    expect(rule).toBeDisabled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('only shows zero findings after a current evaluation of an enabled rule', async () => {
+    const run = await setup();
+    let finish!: (value: Result) => void;
+    run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    const rule = screen.getByRole('checkbox', { name: 'Rule CHECK' });
+    expect(rule).toHaveAccessibleDescription('Not evaluated');
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    expect(rule).toHaveAccessibleDescription('Updating');
+    await act(async () => finish(result('First finding')));
+    fireEvent.click(screen.getByRole('tab', { name: 'Rules' }));
+    expect(screen.getByRole('button', { name: 'View findings for CHECK (1)' })).toBeVisible();
+    run.mockResolvedValueOnce(result());
+    fireEvent.click(rule);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Analyze' })).toBeEnabled());
+    expect(rule).toHaveAccessibleDescription('Disabled');
+    expect(screen.queryByText('No findings')).toBeNull();
+    run.mockResolvedValueOnce(result());
+    fireEvent.click(rule);
+    await waitFor(() => expect(rule).toHaveAccessibleDescription('No findings'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add page' }));
+    expect(rule).toHaveAccessibleDescription('Not evaluated');
+  });
+
   it('keeps results through page navigation and deselection; only a successful current rerun replaces them', async () => {
     const run = await setup();
     let finish!: (value: Result) => void;
@@ -1080,37 +1128,69 @@ describe('Analysis result freshness', () => {
     expect(run).toHaveBeenCalledTimes(5);
   });
 
-  it('opens only the requested analysis panel and allows both panels to be collapsed', async () => {
+  it('opens Rules before analysis and retains both panels across keyboard switches and exit', async () => {
     const run = await setup();
     run.mockResolvedValue(result('Panel finding'));
-    const rules = screen.getByRole('button', { name: /^Analysis Rules$/i });
-    fireEvent.click(rules);
-    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    const rules = screen.getByRole('tab', { name: 'Rules', selected: true });
+    const results = screen.getByRole('tab', { name: 'Results' });
+    expect(results).toBeDisabled();
+    expect(screen.getByRole('tabpanel', { name: 'Rules' })).toHaveAttribute('id', rules.getAttribute('aria-controls'));
+    const search = screen.getByRole('searchbox', { name: 'Search rules' });
+    fireEvent.change(search, { target: { value: 'ledger' } });
     fireEvent.click(screen.getByTitle('What does this rule check?'));
     const help = screen.getByText('Review the model.');
     expect(help).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
-    const results = await screen.findByRole('button', { name: /^Analysis results$/i });
     const finding = await screen.findByText('Panel finding');
-    expect(results).toHaveAttribute('aria-expanded', 'true');
-    expect(rules).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByRole('region', { name: /^Analysis results$/i })).toHaveAttribute('id', results.getAttribute('aria-controls'));
-    expect(screen.queryByRole('region', { name: /^Analysis rules$/i })).toBeNull();
+    expect(results).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Results' })).toHaveAttribute('id', results.getAttribute('aria-controls'));
+    expect(screen.queryByRole('tabpanel', { name: 'Rules' })).toBeNull();
     expect(help).not.toBeVisible();
     expect(finding).toBeVisible();
-    fireEvent.click(rules);
-    expect(rules).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(results, { key: 'ArrowLeft' });
+    expect(rules).toHaveFocus();
+    expect(search).toHaveValue('ledger');
     expect(help).toBeVisible();
-    expect(results).toHaveAttribute('aria-expanded', 'false');
+    expect(results).toHaveAttribute('aria-selected', 'false');
     expect(finding).not.toBeVisible();
-    fireEvent.click(results);
-    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(rules, { key: 'End' });
+    expect(results).toHaveFocus();
+    expect(rules).toHaveAttribute('aria-selected', 'false');
     expect(finding).toBeVisible();
-    fireEvent.click(results);
-    expect(results).toHaveAttribute('aria-expanded', 'false');
-    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Exit review' }));
+    expect(screen.queryByRole('tablist', { name: 'Analysis' })).toBeNull();
     expect(finding).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    expect(help).toBeVisible();
+    expect(search).toHaveValue('ledger');
     expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('retraces linked visits to the exact selected result when two findings share a rule', async () => {
+    const run = await setup();
+    run.mockResolvedValue({ ...result(), findings: ['First', 'Second'].map(id => ({
+      id, ruleId: 'CHECK', message: `${id} item`, severity: 'warning', elementIds: [],
+    })) });
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
+    const results = within(await screen.findByRole('tabpanel', { name: 'Results' }));
+    fireEvent.change(results.getByLabelText('Search results'), { target: { value: 'item' } });
+    fireEvent.change(results.getByLabelText('Filter by severity'), { target: { value: 'warning' } });
+    fireEvent.click(results.getByRole('button', { name: /Second item/ }));
+    const list = document.querySelector('.threats')!;
+    list.scrollTop = 92;
+    fireEvent.click(results.getAllByRole('button', { name: 'View rule CHECK' })[1]);
+    expect(screen.getByRole('button', { name: /Back to results/ })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View findings for CHECK (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: /Back to rules/ }));
+    expect(screen.getByRole('button', { name: 'View findings for CHECK (2)' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: /Back to results/ }));
+    expect(results.getAllByRole('button', { name: 'View rule CHECK' })[1]).toHaveFocus();
+    expect(results.getByRole('button', { name: /Second item/ })).toHaveAttribute('aria-current', 'true');
+    expect(results.getByLabelText('Search results')).toHaveValue('item');
+    expect(results.getByLabelText('Filter by severity')).toHaveValue('warning');
+    expect(list.scrollTop).toBe(92);
+    expect(undoButton()).toBeDisabled();
   });
 
   it('reveals finding subjects across pages and keeps the filtered register in place', async () => {
@@ -1119,7 +1199,7 @@ describe('Analysis result freshness', () => {
     run.mockResolvedValue({ ...result(), findings: ids.map((elementIds, index) => ({ id: `result:${index}`, ruleId: 'CHECK',
       severity: 'warning', message: `Review ${index}`, elementIds })) });
     fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
-    const register = within(await screen.findByRole('region', { name: 'Analysis Results' }));
+    const register = within(await screen.findByRole('tabpanel', { name: 'Results' }));
     const severity = register.getByLabelText('Filter by severity');
     fireEvent.change(severity, { target: { value: 'warning' } });
     const choose = (index: number) => fireEvent.click(register.getByRole('button', { name: new RegExp(`Review ${index}`) }));
@@ -1142,37 +1222,36 @@ describe('Analysis result freshness', () => {
     expect(screen.queryByText('Results out of date')).toBeNull();
   });
 
-  it('keeps the chosen disclosure on a failed or superseded reveal and during a background rule refresh', async () => {
+  it('respects workspace navigation on a failed or superseded reveal and during a background rule refresh', async () => {
     const run = await setup();
     const analyze = screen.getByRole('button', { name: 'Analyze' });
-    const rules = screen.getByRole('button', { name: /^Analysis Rules/i });
-    fireEvent.click(rules);
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
     run.mockRejectedValueOnce(new Error('Cannot evaluate'));
     fireEvent.click(analyze);
     await screen.findByText('Cannot evaluate');
-    expect(rules).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.queryByRole('button', { name: /^Analysis Results$/i })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Rules' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Results' })).toBeDisabled();
 
     let finish!: (value: Result) => void;
     run.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     fireEvent.click(analyze);
-    fireEvent.click(rules);
+    fireEvent.click(screen.getByRole('button', { name: 'Exit review' }));
     await act(async () => finish(result('Finished in the background')));
-    const results = screen.getByRole('button', { name: /^Analysis Results$/i });
-    expect(results).toHaveAttribute('aria-expanded', 'false');
-    expect(rules).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: 'Analysis Results' })).toBeEnabled();
+    expect(screen.queryByRole('tabpanel')).toBeNull();
 
     run.mockResolvedValue(result('Latest result'));
     fireEvent.click(analyze);
     expect(await screen.findByText('Latest result')).toBeVisible();
+    const rules = screen.getByRole('tab', { name: 'Rules' });
     fireEvent.click(rules);
-    const pack = within(screen.getByRole('region', { name: /^Analysis Rules/i })).getByTitle(/^Disable the /);
+    const pack = within(screen.getByRole('tabpanel', { name: 'Rules' })).getByTitle(/^Disable the /);
     run.mockResolvedValueOnce(result('Refreshed without switching'));
     fireEvent.click(pack);
     expect(await screen.findByText('Refreshed without switching')).not.toBeVisible();
     expect(run).toHaveBeenCalledTimes(4);
-    expect(rules).toHaveAttribute('aria-expanded', 'true');
-    expect(results).toHaveAttribute('aria-expanded', 'false');
+    expect(rules).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Results' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('can collapse and reopen an empty result and rerun it after edits', async () => {
@@ -1180,9 +1259,8 @@ describe('Analysis result freshness', () => {
     run.mockResolvedValue(result());
     fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
     await screen.findByText('No findings to display.');
+    fireEvent.click(screen.getByRole('button', { name: 'Exit review' }));
     const toggle = screen.getByRole('button', { name: 'Analysis Results' });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByText('No findings to display.')).not.toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: /Storage/ }));
     rename('Updated ledger');
@@ -1206,7 +1284,7 @@ describe('Analysis result freshness', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Analyze' }));
       fireEvent.click(await screen.findByRole('button', { name: '+ Add threat' }));
       fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Incomplete review' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Rules' }));
       if (command === 'Save') fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       else if (command === 'Share') toolbarAction('Document', 'Share model');
       else reportAction(/^Threat model report/);
@@ -1416,6 +1494,28 @@ describe('Editor comparison review', () => {
     expect(within(dialog).queryByText(/unchanged findings/)).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('tab', { name: /Findings N\/A/ }));
     expect(within(dialog).getByText('Findings unavailable')).toBeInTheDocument();
+  });
+
+  it('links decisions to the right finding by ID and exposes both values after a text search', async () => {
+    const change = { ...renamed.changes[0], section: 'decisions' as const, id: 'decision:threat:one', threatId: 'one',
+      title: 'Review', properties: [{ key: 'justification', from: 'Old reason', to: 'New reason' }] };
+    const changes = [change, { ...change, id: 'decision:threat:two', threatId: 'two', properties: [] },
+      { ...change, section: 'findings' as const, kind: 'reclassified' as const, id: 'finding:one', title: 'Audit status', properties: [] }];
+    const { dialog } = await openReview(vi.fn(async () => ({ ...renamed, decisionsAvailable: true, changes })));
+    const review = within(dialog);
+    upload('baseline', 'prior.json');
+    await review.findByText('prior.json');
+    fireEvent.click(review.getByRole('button', { name: 'Compare' }));
+    fireEvent.click(await review.findByRole('tab', { name: 'Decisions 2' }));
+    fireEvent.change(review.getByRole('searchbox'), { target: { value: 'new reason' } });
+    await review.findByText('1 / 1');
+    expect(review.getByText('Old reason')).toBeVisible();
+    expect(review.getByText('New reason')).toBeVisible();
+    fireEvent.click(review.getByRole('button', { name: 'View finding' }));
+    expect(review.getByRole('heading', { name: 'Audit status' })).toBeInTheDocument();
+    fireEvent.click(review.getByRole('button', { name: 'View decision' }));
+    expect(review.getByText('Old reason')).toBeVisible();
+    expect(review.getByRole('tab', { name: 'Decisions 2' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('filters and steps through changes and resets results when the proposed source changes', async () => {

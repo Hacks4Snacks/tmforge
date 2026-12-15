@@ -65,7 +65,12 @@ export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy
   const [cursor, setCursor] = useState<StepPosition>({ path: 0, step: 0 });
   const [trail, setTrail] = useState<StepPosition[]>([]);
   const { paths, error, ledger, embedded } = review;
-  useEffect(() => { setCursor({ path: 0, step: 0 }); setTrail([]); }, [ledger, embedded]);
+  const [guide, setGuide] = useState({ ledger, embedded });
+  if (guide.ledger !== ledger || guide.embedded !== embedded) {
+    setGuide({ ledger, embedded });
+    setCursor({ path: 0, step: 0 });
+    setTrail([]);
+  }
   if (!open || !review.visible) return null;
   const selected = (flow: ReviewFlow) => flow.pageId === pageId && flow.id === selectedFlowId;
   const matchingPath = paths.findIndex(path => path.steps.some(selected));

@@ -308,8 +308,8 @@ namespace ThreatModelForge.Cli.Tests
                 "{\"alias\":\"reply\",\"from\":\"log\",\"to\":\"app\",\"name\":\"Event\",\"props\":{\"ReviewContext\":\"Signals receipt.\"}}]}");
             string native = Path.Join(this.WorkingDirectory, "context.tm7");
             string canonical = Path.Join(this.WorkingDirectory, "context.tmforge.json");
-            Assert.AreEqual(0, Capture(() => ApplyCommand.Run(new[] { manifest, "--out", native })).Item1);
-            Assert.AreEqual(0, Capture(() => ConvertCommand.Run(new[] { native, "--to", "tmforge-json", "--out", canonical })).Item1);
+            Assert.AreEqual(0, Capture(() => ApplyCommand.Run(new[] { manifest, "--out", native })).Exit);
+            Assert.AreEqual(0, Capture(() => ConvertCommand.Run(new[] { native, "--to", "tmforge-json", "--out", canonical })).Exit);
             foreach (string model in new[] { native, canonical })
             {
                 (int exit, string json) = Capture(() => ExportCommand.Run(new[] { model }));

@@ -17,7 +17,7 @@ namespace ThreatModelForge.Cli
             new CommandInfo("preflight", "Check model integrity and preview conversion losses without writing files.", "success, format, targetFormat, diagnostics[]{code,severity,path,message}", PreflightCommand.Run),
             new CommandInfo("list", "List components, flows, boundaries, threats, or diagrams.", "kind, count, items[]", ListCommand.Run),
             new CommandInfo("show", "Show an element/flow's name, type, and custom properties.", "id, kind, name, stencil, stencilLabel, properties{}", ShowCommand.Run),
-            new CommandInfo("diff", "Show a structural diff between two models (added/removed/modified).", "summary, added[], removed[], modified[]", DiffCommand.Run),
+            new CommandInfo("diff", "Show a structural diff, or use --review to include decisions and findings.", "summary, added[], removed[], modified[]; --review: success, changes[], decisionsAvailable, findingsAvailable, unchangedFindings, warnings[], diagnostics[]", DiffCommand.Run),
             new CommandInfo("merge", "Three-way merge two models against a common ancestor (git driver).", "status, summary, conflicts[]", MergeCommand.Run),
             new CommandInfo("stencils", "List the built-in authoring stencils (ids for 'add --stencil').", "packs[], stencils[]", StencilsCommand.Run),
             new CommandInfo("properties", "List the typed property schema (custom properties the analyzer reads).", "bases[], properties[]; with --explain: bases[], explain[]{appliesTo,property,value,rule,severity}", PropertiesCommand.Run),

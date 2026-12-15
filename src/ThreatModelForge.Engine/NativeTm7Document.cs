@@ -889,7 +889,8 @@ namespace ThreatModelForge.Engine
             }
 
             ThreatType? type = model.KnowledgeBase?.ThreatTypes.FirstOrDefault(item => string.Equals(item.Id, threat.TypeId, StringComparison.OrdinalIgnoreCase));
-            string? declared = key == "GeneratedDefaultTitle" ? type?.ShortTitle
+            string? declared = key == "GeneratedDefaultTitle"
+                ? type?.ShortTitle
                 : type?.PropertiesMetaData.FirstOrDefault(item => string.Equals(item.Name, "Priority", StringComparison.OrdinalIgnoreCase))?.Values.FirstOrDefault();
             return declared ?? throw new InvalidDataException("This threat has no recorded template default. Enter an explicit title or priority instead of clearing it.");
         }
@@ -1136,7 +1137,8 @@ namespace ThreatModelForge.Engine
                 XElement? key = child.Elements().FirstOrDefault(element => element.Name == child.Name.Namespace + "Key")
                     ?? child.Elements().FirstOrDefault(element => element.Name.LocalName == "Guid" && element.Name.NamespaceName == "http://schemas.datacontract.org/2004/07/ThreatModeling.Model.Abstracts")
                     ?? (child.Name == XNamespace.Get("http://schemas.datacontract.org/2004/07/ThreatModeling.Model") + "Note"
-                        ? child.Element(child.Name.Namespace + "Id") : null);
+                        ? child.Element(child.Name.Namespace + "Id")
+                        : null);
                 if (parent.Name == XNamespace.Get("http://schemas.datacontract.org/2004/07/ThreatModeling.Model") + "ThreatInstances")
                 {
                     XNamespace arrays = child.Name.Namespace;

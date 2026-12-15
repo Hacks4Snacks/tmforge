@@ -30,6 +30,7 @@ export interface DfdActions {
   beginEdit: () => void;
   renameNode: (id: string, label: string) => void;
   renameEdge: (id: string, label: string) => void;
+  selectFlow?: (id: string, extend: boolean) => void;
   /** Persist a label's drag offset (px, in flow coordinates) so parallel-flow labels can be separated. */
   setEdgeLabelOffset: (id: string, offset: { x: number; y: number }) => void;
   setEdgeLabelAnchor: (id: string, fraction: number | undefined) => void;

@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import type { Finding, Threat } from './engineClient';
+import type { Finding, RuleInfo, Threat } from './engineClient';
 import type { ThreatLifecycleState } from './types';
 
 /** STRIDE categories in canonical display order (matches the engine's `StrideCategory`). */
@@ -118,28 +118,67 @@ function severityClassForPriority(priority: string | undefined): string {
 
 type RegisterRecord = Pick<Finding, 'id' | 'ruleId' | 'severity' | 'elementIds'>;
 
-function RegisterEntry({ entry, statement, subject, page, threat, current, onChoose, children }: {
+type ReviewHint = [condition: string, next: string];
+const REVIEW_HINTS: Record<string, ReviewHint> = {
+  TM1000: ['Isolated component', 'Check its connections'],
+  TM1001: ['Incomplete connection', 'Check both endpoints'],
+  TM1002: ['Generic flow name', 'Name the transfer'],
+  TM1003: ['No trust boundary', 'Review trust zones'],
+  TM1004: ['No crossing recorded', 'Check boundary membership'],
+  TM1005: ['Few components modeled', 'Check design scope'],
+  TM1006: ['No external participant', 'Check external actors'],
+  TM1007: ['Outbound storage flow', 'Check transfer direction'],
+  TM1008: ['Missing protocol', 'Review the transport'],
+  TM1009: ['Protocol missing from description', 'Review flow details'],
+  TM1010: ['Missing port', 'Confirm the service port'],
+  TM1011: ['Generic component name', 'Name the component'],
+  TM1012: ['Default stencil name', 'Name the instance'],
+  TM1013: ['Missing data classification', 'Identify the data sent'],
+  TM1014: ['Secret storage encryption not established', 'Review encryption at rest'],
+  TM1015: ['Authentication not established', 'Check the caller boundary'],
+  TM1016: ['Cleartext boundary crossing', 'Review transport protection'],
+  TM1017: ['Input validation not established', 'Check incoming data'],
+  TM1018: ['Output sanitization not established', 'Check outgoing data'],
+  TM1019: ['Process isolation not established', 'Check isolation controls'],
+  TM1020: ['Credential store access not established', 'Review access controls'],
+  TM1021: ['Audit integrity not established', 'Verify log signing'],
+  TM1022: ['Credentials in log storage', 'Check recorded fields'],
+  TM1023: ['External identity not established', 'Check caller authentication'],
+  TM1024: ['Elevated process privileges', 'Review the execution identity'],
+  TM1025: ['Unapproved encryption algorithm', 'Review the cipher'],
+  TM1026: ['Identity shared by multiple callers', 'Review caller identities'],
+  TM1027: ['Credential caching needs review', 'Check rotation behavior'],
+  TM1028: ['Backup not established', 'Review recovery evidence'],
+  TM1029: ['Audit destination not recorded', 'Trace the audit path'],
+  TM1030: ['Sensitive data sent externally', 'Review recipient and purpose'],
+};
+
+function RegisterEntry({ entry, statement, hint, subject, page, threat, current, onChoose, onViewRule, children }: {
   entry: RegisterRecord; statement: string; subject: string; page: string; threat?: Threat;
+  hint?: ReviewHint;
+  onViewRule?: ThreatsPanelProps['onViewRule'];
   current: boolean; onChoose: () => void; children?: React.ReactNode;
 }) {
   const readable = threat?.manual ? statement : statement.replace(/\[([^\[\]\n]+?) \([^\[\]\n]*?\) ID=\{?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?\]/gi, '$1');
-  const summary = readable.length > 180 ? `${readable.slice(0, 177).replace(/\s+\S*$/, '')}...` : readable;
+  const summary = hint?.[0] ?? (readable.length > 180 ? `${readable.slice(0, 177).replace(/\s+\S*$/, '')}...` : readable);
   const severity = threat?.manual ? severityClassForPriority(threat.priority) : entry.severity;
-  return <div className="threat" data-current={current || undefined}>
+  const entryKey = `${threat ? 'threat' : 'finding'}:${entry.id}`;
+  return <div className="threat" data-analysis-key={entryKey} data-current={current || undefined}>
     <button type="button" className="threat-head" data-review-id={threat?.id} aria-current={current || undefined} onClick={onChoose}>
       <strong className="threat-subject">{subject}</strong>
       <span className="threat-title">{summary}</span>
       <span className="threat-meta"><span className={`sev sev-${severity}`} title={threat?.manual ? 'Priority' : 'Severity'}>{threat?.manual ? threat.priority ?? 'Medium' : entry.severity}</span>
         {threat?.manual && <span className="threat-badge threat-badge-manual">Manual</span>}
-        {threat && STATE_BADGE[threat.state] && <span className="threat-badge">{STATE_BADGE[threat.state]}</span>}
+        {threat && <span className={`threat-badge${threat.state === 'Open' ? ' threat-open' : ''}`}>{STATE_BADGE[threat.state] ?? threat.state}</span>}
         {page && <span className="register-page">{page}</span>}
       </span>
+      {hint && <span className="review-next">{hint[1]} <span aria-hidden="true">&rarr;</span></span>}
     </button>
     <div className="register-entry-tools">
       <details className="register-evidence"><summary>Details</summary>
         {summary !== statement && <p>{statement}</p>}
         <dl>
-          {entry.ruleId && <><dt>Rule</dt><dd><code>{entry.ruleId}</code></dd></>}
+          {entry.ruleId && !onViewRule && <><dt>Rule</dt><dd><code>{entry.ruleId}</code></dd></>}
           <dt>{threat ? 'Threat ID' : 'Finding ID'}</dt><dd><code>{entry.id}</code></dd>
           {entry.elementIds.length > 0 && <><dt>Scope IDs</dt><dd>{entry.elementIds.map(id => <code key={id}>{id}</code>)}</dd></>}
           {threat?.interaction && threat.interaction !== subject && <><dt>Interaction</dt><dd>{threat.interaction}</dd></>}
@@ -154,6 +193,10 @@ function RegisterEntry({ entry, statement, subject, page, threat, current, onCho
             : <span key={reference}>{reference}</span>;
         })}</div>}
       </details>
+      {entry.ruleId && onViewRule && <button type="button" className="threat-action register-rule-link"
+        aria-label={`View rule ${entry.ruleId}`} title="View rule settings" onClick={() => onViewRule(entry.ruleId!, entryKey)}>
+        <code>{entry.ruleId}</code>
+      </button>}
       {children && <div className="threat-actions">{children}</div>}
     </div>
   </div>;
@@ -392,6 +435,10 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel, register }: { scopeOptio
 }
 
 export interface ThreatsPanelProps {
+  rules?: RuleInfo[];
+  linkedRuleId?: string;
+  onViewRule?: (id: string, entryKey: string) => void;
+  authoredTitleIds?: ReadonlySet<string>;
   onPendingDraft?: RegisterDraft;
   pages: readonly { id: string; name: string }[];
   /** The generated threat register for the current model (rule-derived + manual). */
@@ -420,6 +467,10 @@ export interface ThreatsPanelProps {
  * — so they share one box rather than two near-identical ones.
  */
 export function ThreatsPanel({
+  rules = [],
+  linkedRuleId,
+  onViewRule,
+  authoredTitleIds,
   threats,
   findings,
   onSelect,
@@ -437,7 +488,19 @@ export function ThreatsPanel({
   const [pageFilter, setPageFilter] = useState('');
   const [stateFilter, setStateFilter] = useState('');
   const [severityFilter, setSeverityFilter] = useState('');
+  const [query, setQuery] = useState('');
+  const search = query.trim().toLowerCase();
   const byId = new Map(scopeOptions.map(option => [option.id, option]));
+  const knownRules = new Set(rules.map(rule => rule.id));
+  const ruleLink = (entry: Finding | Threat) => entry.ruleId && knownRules.has(entry.ruleId) && !('manual' in entry && entry.manual)
+    ? onViewRule : undefined;
+  const hintFor = (entry: Finding | Threat) => entry.ruleId && knownRules.has(entry.ruleId)
+    && !('manual' in entry && entry.manual) && !authoredTitleIds?.has(entry.id) && Object.hasOwn(REVIEW_HINTS, entry.ruleId)
+    ? REVIEW_HINTS[entry.ruleId] : undefined;
+  const matchesText = (entry: Finding | Threat) => !search || [entry.id, entry.ruleId, ...(hintFor(entry) ?? []),
+    ...entry.elementIds.flatMap(id => [id, byId.get(id)?.label]), ...('message' in entry ? [entry.message]
+      : [entry.title, entry.description, entry.categoryName, entry.category, entry.interaction, entry.mitigation, entry.justification, ...entry.references]),
+  ].some(value => value?.toLowerCase().includes(search));
   const pageNames = new Map(pages.map(page => [page.id, page.name]));
   const owningPages = (ids: string[]) => new Set(ids.flatMap(id => {
     const page = byId.get(id)?.pageId ?? (pageNames.has(id) ? id : undefined);
@@ -449,10 +512,12 @@ export function ThreatsPanel({
     const owners = owningPages(ids);
     return pageFilter === 'unresolved' ? ids.length > 0 && !owners.size : owners.has(pageFilter.slice(5));
   };
-  const filteredThreats = threats.filter(threat => matchesPage(threat.elementIds) && (!stateFilter || threat.state === stateFilter)
-    && (!severityFilter || severityFilter === (threat.manual ? 'unrated' : threat.severity)));
-  const filteredFindings = stateFilter ? [] : findings.filter(finding => matchesPage(finding.elementIds) && (!severityFilter || severityFilter === finding.severity));
-  const filtered = Boolean(pageFilter || stateFilter || severityFilter);
+  const filteredThreats = linkedRuleId ? threats.filter(threat => !threat.manual && threat.ruleId === linkedRuleId)
+    : threats.filter(threat => matchesText(threat) && matchesPage(threat.elementIds) && (!stateFilter || threat.state === stateFilter)
+      && (!severityFilter || severityFilter === (threat.manual ? 'unrated' : threat.severity)));
+  const filteredFindings = linkedRuleId ? findings.filter(finding => finding.ruleId === linkedRuleId)
+    : stateFilter ? [] : findings.filter(finding => matchesText(finding) && matchesPage(finding.elementIds) && (!severityFilter || severityFilter === finding.severity));
+  const filtered = !linkedRuleId && Boolean(search || pageFilter || stateFilter || severityFilter);
   const [current, setCurrent] = useState('');
   const panel = useRef<HTMLDivElement>(null);
   const bookmark = useRef<{ id: string; index: number; top: number; focus: boolean; restore: boolean } | null>(null);
@@ -494,7 +559,7 @@ export function ThreatsPanel({
     return { subject, page: offPageLabel(flow ? [flow.id, ...ids] : ids) ?? (owners === subject ? '' : owners) };
   };
   const choose = (key: string, ids: string[]) => { setCurrent(key); onSelect(ids); };
-  const resetFilters = () => { setPageFilter(''); setStateFilter(''); setSeverityFilter(''); };
+  const resetFilters = () => { setQuery(''); setPageFilter(''); setStateFilter(''); setSeverityFilter(''); };
   const register = useCallback<RegisterDraft>(apply => {
     setPending(Boolean(apply));
     onPendingDraft?.(apply);
@@ -546,6 +611,8 @@ export function ThreatsPanel({
           {adding ? 'Close' : '+ Add threat'}
         </button>
       </div>
+      {!linkedRuleId && <><input className="queue-search" type="search" aria-label="Search results" placeholder="Search subjects, rules or IDs"
+        value={query} disabled={pending} onChange={event => setQuery(event.target.value)} />
       <div className="register-filters" role="group" aria-label="Register filters">
         <label>Page<select aria-label="Filter by page" value={pageFilter} disabled={pending} onChange={event => setPageFilter(event.target.value)}>
           <option value="">All pages</option><option value="model">Model-wide</option>
@@ -559,7 +626,7 @@ export function ThreatsPanel({
         <label>Severity<select aria-label="Filter by severity" value={severityFilter} disabled={pending} onChange={event => setSeverityFilter(event.target.value)}>
           <option value="">All severities</option><option value="error">Error</option><option value="warning">Warning</option><option value="info">Info</option><option value="unrated">Unrated (manual)</option>
         </select></label>
-      </div>
+      </div></>}
       {filtered && <div className="register-matches"><span>{filteredThreats.length + filteredFindings.length} of {threats.length + findings.length} results</span>
         <button type="button" className="threat-action" disabled={pending} onClick={resetFilters}>Reset filters</button></div>}
       {adding ? (
@@ -584,7 +651,7 @@ export function ThreatsPanel({
               {categoryLabels.get(category) ?? category}
               <span className="threat-count">{items.length}</span>
             </div>
-            {items.map(threat => <RegisterEntry key={threat.id} entry={threat} threat={threat} statement={threat.title}
+            {items.map(threat => <RegisterEntry key={threat.id} entry={threat} threat={threat} statement={threat.title} hint={hintFor(threat)} onViewRule={ruleLink(threat)}
               {...scope(threat.elementIds, threat.interaction)} current={current === `threat:${threat.id}`} onChoose={() => choose(`threat:${threat.id}`, threat.elementIds)}>
               {editing?.id !== threat.id && <button type="button" className="threat-action" disabled={pending} onClick={() => startEdit(threat)}>Edit</button>}
               {threat.manual && <button type="button" className="threat-action" disabled={pending} onClick={() => { if (editing?.id === threat.id) finishEdit(); onDeleteThreat(threat); }}>Delete</button>}
@@ -598,7 +665,7 @@ export function ThreatsPanel({
             Other findings
             <span className="threat-count">{filteredFindings.length}</span>
           </div>
-          {filteredFindings.map(finding => <RegisterEntry key={finding.id} entry={finding} statement={finding.message}
+          {filteredFindings.map(finding => <RegisterEntry key={finding.id} entry={finding} statement={finding.message} hint={hintFor(finding)} onViewRule={ruleLink(finding)}
             {...scope(finding.elementIds)} current={current === `finding:${finding.id}`} onChoose={() => choose(`finding:${finding.id}`, finding.elementIds)} />)}
         </div>
       ) : null}
