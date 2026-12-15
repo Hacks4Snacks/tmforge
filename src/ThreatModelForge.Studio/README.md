@@ -34,7 +34,8 @@ With the above servers running and an existing Chrome and Playwright Core instal
 directory containing `playwright-core` if it is installed separately. Pass a local static Studio URL
 as the first argument to test a staged WASM build instead. The script opens fresh browser contexts
 and uses only synthetic models. It complements `npm test` with real flow hit targets, authored label
-placement, keyboard return, and decision links in light and dark layouts.
+placement, workflow sizing, Rules and Results tab state, linked findings, keyboard return, and
+decision links in light and dark layouts.
 
 ## Regenerate the API client
 

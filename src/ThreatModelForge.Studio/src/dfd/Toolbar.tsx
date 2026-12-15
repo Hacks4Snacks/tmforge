@@ -268,12 +268,14 @@ export function Toolbar(props: ToolbarProps) {
           {props.theme === 'dark' ? '☀' : '☾'}
         </button>
         <button
-          className="btn"
+          className="btn tidy-command"
           disabled={props.tidying || !props.engineOnline}
+          aria-busy={Boolean(props.tidying)}
+          aria-label={props.tidying ? 'Tidying...' : undefined}
           onClick={() => runCommand(() => props.onTidy('tidy'))}
           title={props.engineOnline ? 'Tidy the existing layout, preserving its arrangement and trust boundaries' : 'Tidy requires the engine; Labels only is available in Tidy options'}
         >
-          {props.tidying ? 'Tidying...' : 'Tidy'}
+          Tidy
         </button>
         <ToolbarMenu
           label=""

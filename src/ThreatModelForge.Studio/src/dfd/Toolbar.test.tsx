@@ -169,9 +169,12 @@ describe('Tidy menu', () => {
     expect(screen.getByRole('menuitem', { name: /Labels only/ })).toBeEnabled();
   });
 
-  it('disables repeated requests while tidying', () => {
+  it('locks both controls while tidying without changing the visible caption', () => {
     renderToolbar(vi.fn(), vi.fn(), true, true);
 
-    expect(screen.getByRole('button', { name: /Tidying/ })).toBeDisabled();
+    const tidy = screen.getByRole('button', { name: /Tidying/, busy: true });
+    expect(tidy).toHaveTextContent(/^Tidy$/);
+    expect(tidy).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Tidy options' })).toBeDisabled();
   });
 });

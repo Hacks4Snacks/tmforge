@@ -73,6 +73,9 @@ const defaultEdgeOptions: DefaultEdgeOptions = {
   markerEnd: { type: MarkerType.ArrowClosed },
 };
 
+type AnalysisPanel = 'rules' | 'results';
+type AnalysisVisit = { from: AnalysisPanel; key: string; ruleId: string; scrollTop: number };
+
 const KIND_COLOR: Record<DfdKind, string> = {
   process: '#6366f1',
   datastore: '#0d9488',
@@ -573,31 +576,91 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const ruleWrites = useRef(Promise.resolve());
   const acceptedRuleSources = useRef(new WeakMap<IEngineClient, RuleSource[]>());
   useEffect(() => () => { ruleRequest.current++; }, [engine]);
-  const [analysisPanel, setAnalysisPanel] = useState<'rules' | 'results' | null>(null);
+  const [analysisPanel, setAnalysisPanel] = useState<AnalysisPanel | null>(null);
+  const [analysisTrail, setAnalysisTrail] = useState<AnalysisVisit[]>([]);
+  const previousVisit = analysisTrail.at(-1);
+  const linkedRuleId = previousVisit?.ruleId;
+  const restoringVisit = useRef<AnalysisVisit | null>(null);
+  const analysisScroll = useRef({ rules: 0, results: 0 });
   const [reviewView, setReviewView] = useState<'list' | 'diagram' | 'properties'>('list');
-  const resultQueue = useRef<HTMLDivElement>(null);
-  const reviewInspect = useRef<HTMLButtonElement>(null);
-  const returnToQueue = () => {
-    setReviewView('list');
-    requestAnimationFrame(() => {
-      const list = resultQueue.current;
-      const target = list?.querySelector<HTMLElement>('.threat-head[aria-current="true"]') ?? list?.querySelector<HTMLInputElement>('.queue-search');
-      target?.focus({ preventScroll: true });
-      target?.scrollIntoView?.({ block: 'nearest' });
-    });
-  };
   const [rulesVisited, setRulesVisited] = useState(false);
   const analysisPanelChoice = useRef(0);
-  const toggleAnalysisPanel = (panel: 'rules' | 'results') => {
-    analysisPanelChoice.current++;
-    if (panel === 'rules') setRulesVisited(true);
-    setReviewView('list');
-    setAnalysisPanel(current => current === panel ? null : panel);
-  };
   const analysisId = useId();
   const rulesId = `${analysisId}-rules`, resultsId = `${analysisId}-results`;
   const showRules = analysisPanel === 'rules';
   const resultsExpanded = analysisPanel === 'results';
+  const ruleQueue = useRef<HTMLDivElement>(null);
+  const resultQueue = useRef<HTMLDivElement>(null);
+  const reviewInspect = useRef<HTMLButtonElement>(null);
+  const rememberAnalysisScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const list = event.target;
+    if (analysisPanel && !linkedRuleId && !event.currentTarget.hidden && list instanceof HTMLElement && list.matches('.val-settings, .threats')) {
+      analysisScroll.current[analysisPanel] = list.scrollTop;
+    }
+  };
+  useLayoutEffect(() => {
+    if (!analysisPanel) return;
+    const rail = showRules ? ruleQueue.current : resultQueue.current;
+    const list = rail?.querySelector<HTMLElement>('.val-settings, .threats');
+    const visit = restoringVisit.current;
+    restoringVisit.current = null;
+    if (list) list.scrollTop = visit?.scrollTop ?? (linkedRuleId ? 0 : analysisScroll.current[analysisPanel]);
+    if (visit && list) {
+      const row = [...list.querySelectorAll<HTMLElement>('[data-analysis-key]')].find(item => item.dataset.analysisKey === visit.key);
+      const target = row?.querySelector<HTMLElement>('.register-rule-link, .val-rule-actions .threat-action')
+        ?? row?.querySelector<HTMLElement>('.threat-head, .val-rule input:enabled, .val-rule-help')
+        ?? list.querySelector<HTMLElement>('.queue-search:enabled, .threat-head')
+        ?? rail?.querySelector<HTMLElement>('.analysis-linked button');
+      target?.focus({ preventScroll: true });
+      if (!row) target?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    if (!linkedRuleId) return;
+    const target = list?.querySelector<HTMLElement>(showRules ? '.val-rule-item' : '.threat-head')
+      ?? rail?.querySelector<HTMLElement>('.analysis-linked button');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'nearest' });
+  }, [analysisPanel, linkedRuleId, showRules]);
+  const returnToQueue = () => {
+    setReviewView('list');
+    requestAnimationFrame(() => {
+      if (showRules) {
+        ruleQueue.current?.focus({ preventScroll: true });
+        return;
+      }
+      const list = resultQueue.current;
+      const target = list?.querySelector<HTMLElement>('.threat-head[aria-current="true"]') ?? list?.querySelector<HTMLElement>('.queue-search, .analysis-linked button');
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView?.({ block: 'nearest' });
+    });
+  };
+  const openAnalysisPanel = useCallback((panel: AnalysisPanel | null) => {
+    analysisPanelChoice.current++;
+    if (panel === 'rules') setRulesVisited(true);
+    setReviewView('list');
+    setAnalysisPanel(panel);
+  }, []);
+  const selectAnalysisPanel = (panel: AnalysisPanel | null) => {
+    setAnalysisTrail([]);
+    openAnalysisPanel(panel);
+    if (panel) requestAnimationFrame(() => document.getElementById(`${analysisId}-${panel}-tab`)?.focus());
+  };
+  const followAnalysisLink = useCallback((from: AnalysisPanel, ruleId: string, key: string) => {
+    const rail = from === 'rules' ? ruleQueue.current : resultQueue.current;
+    const scrollTop = rail?.querySelector('.val-settings, .threats')?.scrollTop ?? 0;
+    setAnalysisTrail(trail => [...trail.slice(-31), { from, ruleId, key, scrollTop }]);
+    openAnalysisPanel(from === 'rules' ? 'results' : 'rules');
+  }, [openAnalysisPanel]);
+  const backToOrigin = () => {
+    if (!previousVisit) return;
+    restoringVisit.current = previousVisit;
+    setAnalysisTrail(trail => trail.slice(0, -1));
+    openAnalysisPanel(previousVisit.from);
+  };
+  const chooseAnalysisTab = (panel: AnalysisPanel) => {
+    if (panel === analysisPanel && reviewView !== 'list') returnToQueue();
+    else selectAnalysisPanel(panel);
+  };
   const [compactPanel, setCompactPanel] = useState<'canvas' | 'stencils' | 'inspector'>('canvas');
   const [railPinned, setRailPinned] = useState(() => {
     try { return window.localStorage.getItem(RAIL_PIN_KEY) === 'true'; } catch { return false; }
@@ -615,11 +678,11 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const notesView = railOverride?.key === railKey && railOverride.notes;
   const openRail = (showNotes = false) => {
     focusOpenedRail.current = true;
-    if (resultsExpanded) setReviewView('properties');
+    if (analysisPanel) setReviewView('properties');
     setRailOverride({ key: railKey, open: true, notes: showNotes }); setCompactPanel('inspector');
   };
   const collapseRail = () => {
-    if (resultsExpanded) {
+    if (analysisPanel) {
       setRailOverride({ key: railKey, open: false });
       setCompactPanel('canvas');
       returnToQueue();
@@ -639,7 +702,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const labelPreview = useLabelPreview(canvasPane, nodes, edges);
   const stencilSearch = useRef<HTMLInputElement>(null);
   const openStencils = () => {
-    if (resultsExpanded) toggleAnalysisPanel('results');
+    if (analysisPanel) selectAnalysisPanel(null);
     setCompactPanel('stencils');
     stencilSearch.current?.focus();
   };
@@ -723,8 +786,17 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   latestAnalysisInput.current = analysisInput;
   const [analysisBasis, setAnalysisBasis] = useState<typeof analysisInput>();
   const hasAnalysisResults = Boolean(analysisBasis || threats.length || findings.length);
-  const reviewing = hasAnalysisResults && resultsExpanded;
+  const reviewing = showRules || (hasAnalysisResults && resultsExpanded);
   const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== analysisJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
+  const findingCounts = useMemo(() => {
+    if (!analysisBasis || analysisStale) return undefined;
+    const counts = new Map<string, number>();
+    for (const entry of [...threats, ...findings]) {
+      if (!entry.ruleId || ('manual' in entry && entry.manual)) continue;
+      counts.set(entry.ruleId, (counts.get(entry.ruleId) ?? 0) + 1);
+    }
+    return counts;
+  }, [analysisBasis, analysisStale, threats, findings]);
   const [savedJson, setSavedJson] = useState(initialWorkspace.savedJson ?? currentJson);
   const dirty = hasThreatDraft || (host?.dirty ?? (currentJson !== savedJson));
   const draftState = { model: currentModel, json: currentJson, dirty };
@@ -1328,6 +1400,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     if (issue) {
       setCompactPanel('canvas');
       setReviewView('list');
+      setAnalysisTrail([]);
       setAnalysisPanel('results');
       toast(issue.message, 'error');
       requestAnimationFrame(() => issue.target?.focus());
@@ -1392,7 +1465,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       }
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+      const ruleHistory = (event.metaKey || event.ctrlKey) && /^[zy]$/i.test(event.key)
+        && target instanceof HTMLInputElement && target.matches('.val-settings input[type="checkbox"]');
+      if (!ruleHistory && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable)) {
         return;
       }
       // Alt+Arrow steps through the flows in the outline's order, for reviewing one flow at a time.
@@ -1479,17 +1554,19 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   // Enable/disable a whole rule pack for this model. The selection travels with the model (saved in
   // the file and sent on analyze), so it is model state, not a persisted UI preference.
   const toggleRulePack = useCallback((packId: string) => {
+    takeSnapshot();
     setDisabledRulePacks((prev) =>
       prev.includes(packId) ? prev.filter((x) => x !== packId) : [...prev, packId],
     );
-  }, []);
+  }, [takeSnapshot]);
 
   // Enable/disable a single rule for this model.
   const toggleRule = useCallback((ruleId: string) => {
+    takeSnapshot();
     setDisabledRuleIds((prev) =>
       prev.includes(ruleId) ? prev.filter((x) => x !== ruleId) : [...prev, ruleId],
     );
-  }, []);
+  }, [takeSnapshot]);
 
   // Load a custom rule pack (.tmrules.json) into the engine. The pack content never becomes model
   // data; what the model records is the pack's identity and content fingerprint, so a later analysis
@@ -1818,6 +1895,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setAnalysisBasis({ ...analysisInput });
     if (revealResults && panelChoice === analysisPanelChoice.current) {
       setReviewView('list');
+      setAnalysisTrail([]);
       setAnalysisPanel('results');
     }
     const threatCount = analysis.threats.length;
@@ -2162,6 +2240,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         setThreats([]);
         setAnalysisBasis(undefined);
         setAnalysisPanel(null);
+        setAnalysisTrail([]);
+        analysisScroll.current = { rules: 0, results: 0 };
         setRulesVisited(false);
       }
       setThreatTriage(model.threats ?? []);
@@ -2366,6 +2446,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setPendingAnalysis(undefined);
     setAnalysisBasis(undefined);
     setAnalysisPanel(null);
+    setAnalysisTrail([]);
+    analysisScroll.current = { rules: 0, results: 0 };
     setRulesVisited(false);
     setSelection({ nodes: [], edges: [] });
   }, [currentJson, currentModel, activePageId, fileName, savedJson, nativeSource, dirty, host, takeSnapshot, setNodes, setEdges]);
@@ -2511,11 +2593,19 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [takeSnapshot, renameNode, renameEdge, selectFlow, setEdgeLabelOffset, setEdgeLabelAnchor, setEdgeBend, setEdgeWaypoints],
   );
 
+  const linkedSettings = showRules ? linkedRuleId : undefined;
   const rulesContent = useMemo(() => rulesVisited && <AnalysisSettings
     rules={rules} packs={rulePacks} disabledPacks={disabledRulePacks} disabledRuleIds={disabledRuleIds}
+    linkedRuleId={linkedSettings} findingCounts={findingCounts} updating={pendingAnalysis !== undefined}
+    onViewFindings={id => followAnalysisLink('rules', id, id)}
     ruleBundle={ruleBundle} expectedPacks={expectedPacks} onTogglePack={toggleRulePack} onToggleRule={toggleRule}
     onLoadRuleFile={file => void changeRuleFile(file)} onClearRuleFile={() => void changeRuleFile()} />,
-  [rulesVisited, rules, rulePacks, disabledRulePacks, disabledRuleIds, ruleBundle, expectedPacks, toggleRulePack, toggleRule, changeRuleFile]);
+  [rulesVisited, rules, rulePacks, disabledRulePacks, disabledRuleIds, ruleBundle, expectedPacks, toggleRulePack, toggleRule, changeRuleFile,
+    linkedSettings, findingCounts, pendingAnalysis, followAnalysisLink]);
+  const linkedHeader = previousVisit && <div className="analysis-linked">
+    <button type="button" className="threat-action" onClick={backToOrigin}>&larr; Back to {previousVisit.from}</button>
+    <code>{linkedRuleId}</code>
+  </div>;
 
   const selectedNodes = useMemo(() => {
     const ids = new Set(selection.nodes);
@@ -2532,9 +2622,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     nodes.find(node => node.id === reviewedFlow.target)?.data.label].join(' \u2192 ');
   const reviewContext = reviewedFlow ? `${reviewedFlow.label} \u00b7 ${connection}` : reviewedNode?.data.label;
   const exitReview = () => {
-    toggleAnalysisPanel('results');
+    selectAnalysisPanel(null);
     setCompactPanel('canvas');
-    requestAnimationFrame(() => document.getElementById(`${resultsId}-toggle`)?.focus());
+    requestAnimationFrame(() => document.getElementById(`${showRules ? rulesId : resultsId}-toggle`)?.focus());
   };
   const reconnectId = selectedEdges.length === 1 ? selectedEdges[0].id : undefined;
   const reconnectZoom = useStore(state => reconnectId ? state.transform[2] : 1);
@@ -2597,9 +2687,20 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       />
       <span className="studio-sr-only" role="status" aria-live="polite" aria-atomic="true">{analysisBasis && analysisAnnouncement}</span>
       {reviewing && <div className="queue-nav" role="group" aria-label="Review navigation">
-        <button type="button" aria-label="Back to results" aria-pressed={reviewView === 'list'} onClick={returnToQueue}>
-          <span aria-hidden="true">&larr;</span> Results
-        </button>
+        <div className="analysis-tabs" role="tablist" aria-label="Analysis" onKeyDown={event => {
+          if (!hasAnalysisResults || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const next = event.key === 'Home' ? 'rules' : event.key === 'End' || showRules ? 'results' : 'rules';
+          chooseAnalysisTab(next);
+          document.getElementById(`${analysisId}-${next}-tab`)?.focus();
+        }}>
+          <button type="button" role="tab" id={`${rulesId}-tab`} aria-controls={rulesId} aria-selected={showRules}
+            tabIndex={showRules ? 0 : -1} onClick={() => chooseAnalysisTab('rules')}>Rules</button>
+          <button type="button" role="tab" id={`${resultsId}-tab`} aria-controls={resultsId} aria-selected={resultsExpanded}
+            tabIndex={resultsExpanded ? 0 : -1} disabled={!hasAnalysisResults} data-stale={analysisStale || undefined}
+            aria-describedby={analysisStale ? `${resultsId}-status` : undefined} onClick={() => chooseAnalysisTab('results')}>Results</button>
+        </div>
         <button type="button" aria-pressed={reviewView === 'diagram'} onClick={() => setReviewView('diagram')}>Diagram</button>
         <button type="button" ref={reviewInspect} aria-label="Inspect properties" aria-pressed={reviewView === 'properties'}
           disabled={!reviewedNode && !selectedEdges.length} onClick={() => openRail()}>Properties</button>
@@ -2624,18 +2725,24 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           closeCompactPanel();
         }
       }}>
-        {hasAnalysisResults && <div ref={resultQueue} id={resultsId} role="region" aria-labelledby={`${resultsId}-toggle`} className="results-rail" hidden={!reviewing}>
+        <div ref={ruleQueue} id={rulesId} role="tabpanel" aria-labelledby={`${rulesId}-tab`} tabIndex={-1} className="results-rail" hidden={!showRules} onScrollCapture={rememberAnalysisScroll}>
+          {showRules && linkedHeader}
+          {rulesContent}
+        </div>
+        <div ref={resultQueue} id={resultsId} role="tabpanel" aria-labelledby={`${resultsId}-tab`} className="results-rail" hidden={!resultsExpanded || !hasAnalysisResults} onScrollCapture={rememberAnalysisScroll}>
+          {resultsExpanded && linkedHeader}
           {analysisStale && <div className="analysis-stale">
             <span id={`${resultsId}-status`} role="status">Results out of date</span>
             <button type="button" className="threat-action" disabled={pendingAnalysis !== undefined} onClick={() => void runAnalyze()}>
               {pendingAnalysis === undefined ? 'Re-run analysis' : 'Analyzing...'}
             </button>
           </div>}
-          <ThreatsPanel pages={pages} rules={rules} authoredTitleIds={new Set(threatTriage.filter(item => item.title).map(item => item.id))}
+          {hasAnalysisResults && <ThreatsPanel pages={pages} rules={rules} authoredTitleIds={new Set(threatTriage.filter(item => item.title).map(item => item.id))}
+            linkedRuleId={resultsExpanded ? linkedRuleId : undefined} onViewRule={rulePacks.length ? (id, key) => followAnalysisLink('results', id, key) : undefined}
             onPendingDraft={registerThreatDraft} threats={threats} findings={findings} onSelect={jumpToElements}
             offPageLabel={offPageLabel} onEditThreat={editThreat} onAddThreat={addThreat} onDeleteThreat={deleteThreat}
-            scopeOptions={scopeOptions} />
-        </div>}
+            scopeOptions={scopeOptions} />}
+        </div>
         <Palette
           stencils={stencils}
           packs={packs}
@@ -2735,26 +2842,23 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
                   />
                 )}
               </div>
-              <div className="val-panel">
+              {!reviewing && <div className="val-panel">
                 <div className="analysis-triggers" role="group" aria-label="Analysis panels">
                   <button type="button" id={`${rulesId}-toggle`} className="val-panel-toggle" aria-controls={rulesId}
-                    aria-expanded={showRules} onClick={() => toggleAnalysisPanel('rules')}>
-                    <span className={`val-caret${showRules ? ' open' : ''}`} aria-hidden>▸</span> Analysis Rules
+                    onClick={() => selectAnalysisPanel('rules')}>
+                    <span className="val-caret" aria-hidden>▸</span> Analysis Rules
                     {disabledRulePacks.length + disabledRuleIds.length > 0 && (
                       <span className="val-off-count">{disabledRulePacks.length + disabledRuleIds.length} off</span>
                     )}
                   </button>
                   {hasAnalysisResults && <button type="button" id={`${resultsId}-toggle`} className="val-panel-toggle" aria-controls={resultsId}
-                    aria-expanded={resultsExpanded} onClick={() => toggleAnalysisPanel('results')}
+                    onClick={() => selectAnalysisPanel('results')}
                     data-stale={analysisStale || undefined} aria-describedby={analysisStale ? `${resultsId}-status` : undefined}
                     title={analysisStale ? 'Results out of date' : undefined}>
-                    <span className={`val-caret${resultsExpanded ? ' open' : ''}`} aria-hidden>▸</span> Analysis Results
+                    <span className="val-caret" aria-hidden>▸</span> Analysis Results
                   </button>}
                 </div>
-                <div id={rulesId} role="region" aria-labelledby={`${rulesId}-toggle`} className="analysis-panel-content" hidden={!showRules}>
-                  {rulesContent}
-                </div>
-              </div>
+              </div>}
             </Panel>
           </ReactFlow>
           </FlowLanesContext.Provider>

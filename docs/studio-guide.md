@@ -151,17 +151,43 @@ links, and HTML model reports. They do not change findings or record risk accept
 
 ## Validating against the engine
 
-Choose **Analyze** to check all pages. **Analysis Results** replaces the stencil palette with a
-searchable review queue. Search by subject, rule, ID or evidence. Select a row to frame its subject
-and use **Properties** to inspect it. For a flow, both endpoints are highlighted. **Details** retains
-the full statement and IDs even when the row shows a shorter condition and next action.
+Open **Analysis Rules** to choose checks before the first run, or choose **Analyze** to check all
+pages and open **Results**. Both tabs share the space normally used by the stencil palette. Switch
+between **Rules** and **Results** with the tabs or the left and right arrow keys while a tab has
+focus. Each list keeps its search, filters and scroll position. Switching tabs also keeps open rule
+help and unfinished threat edits.
+
+In **Rules**, the summary counts all enabled and disabled rules, including rules disabled by a
+pack. Search by rule ID, description or pack and combine **Status** and **Severity** to narrow the
+list. The match count reflects the filters, while the summary and pack counts cover the full
+catalog. Search temporarily opens matching packs. Clear the search to restore their previous
+expansion state, or choose **Reset filters** to clear the search and both filters.
+
+Select a pack name to expand or collapse it. Use its checkbox to turn the pack on or off without
+losing individual rule choices. Each rule or pack toggle has its own **Undo** and **Redo** step.
+If a toggle removes the focused row from a filtered list, focus moves to the next available
+checkbox, the previous one at the end of the list, or search if none remain.
+
+Choose **?** for the full check and available remediation. **Disabled** means the check is off.
+**Not evaluated** means there is no current analysis for the model. After the first run, changing
+rules refreshes the results in the background. Enabled checks show **Updating** during a run.
+Only a current analysis of an enabled check can show **No findings**.
+
+In **Results**, search by subject, rule, ID or evidence. Select a row to frame its subject and use
+**Properties** to inspect it. For a flow, both endpoints are highlighted. **Details** retains the
+full statement and IDs even when the row shows a shorter condition and next action.
+
+Select a result's rule ID to open its settings. Select a rule's finding count to see just the
+results from that rule, including generated threats. These views temporarily bypass list filters.
+**Back to rules** or **Back to results** retraces one link at a time, restoring the originating
+row, filters and scroll position. Manual threats have no rule link.
 
 On tablets, the queue and inspector take turns beside the diagram. On phones, switch between
-**Results**, **Diagram** and **Properties**. Choose **Results** or press `Escape` in the inspector to
+**Rules**, **Results**, **Diagram** and **Properties**. Choose **Results** or press `Escape` in the inspector to
 return to the selected row with the same filters. **Exit review** brings back the palette and your
 minimap preference. Model-wide and unresolved findings do not invent a selection.
 
-**Analysis Rules** and **Analysis Results** open one at a time; closing either preserves its state.
+Open **Analysis Results** from the canvas to revisit the last run without analyzing again.
 If the model has changed since the last run, choose **Re-run analysis**. The previous results stay
 available until a new run succeeds. When the engine is unavailable, you can still draw and save the
 current JSON workspace, but offline authoring does not check the model for security findings.
