@@ -214,7 +214,9 @@ namespace ThreatModelForge.Formats
                 Flows = diagrams.Count > 0 ? diagrams[0].Flows : Array.Empty<TmForgeJsonFlow>(),
                 Diagrams = diagrams.Count > 0 && (diagrams.Count > 1
                     || model.DrawingSurfaceList[0].Guid != DefaultSurfaceGuid
-                    || diagrams[0].Name != "Diagram 1") ? diagrams.ToArray() : null,
+                    || diagrams[0].Name != "Diagram 1")
+                        ? diagrams.ToArray()
+                        : null,
                 Analysis = analysis,
                 Threats = CollectTriage(model),
             };

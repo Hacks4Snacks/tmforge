@@ -169,8 +169,11 @@ namespace ThreatModelForge.Formats
                 return;
             }
 
-            Guid guid = Guid.TryParse(id, out Guid parsed) ? parsed
-                : page ? DeterministicGuid.FromPageId(id) : DeterministicGuid.FromElementId(id);
+            Guid guid = Guid.TryParse(id, out Guid parsed)
+                ? parsed
+                : page
+                    ? DeterministicGuid.FromPageId(id)
+                    : DeterministicGuid.FromElementId(id);
             if (guid == Guid.Empty)
             {
                 JsonDocumentPreflight.Add(diagnostics, "model.invalid-id", path + ".id", "An all-zero GUID is not a valid model identity.");

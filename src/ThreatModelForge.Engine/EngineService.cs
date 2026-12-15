@@ -927,10 +927,12 @@ namespace ThreatModelForge.Engine
             {
                 Elements = paged ? null : Elements(model.Elements),
                 Flows = paged ? null : Flows(model.Flows),
-                Diagrams = paged ? model.Diagrams!.Select(page => new TmForgeDiagramDto
-                {
-                    Id = page.Id, Name = page.Name, Elements = Elements(page.Elements), Flows = Flows(page.Flows),
-                }).ToArray() : null,
+                Diagrams = paged
+                    ? model.Diagrams!.Select(page => new TmForgeDiagramDto
+                    {
+                        Id = page.Id, Name = page.Name, Elements = Elements(page.Elements), Flows = Flows(page.Flows),
+                    }).ToArray()
+                    : null,
             };
         }
 
