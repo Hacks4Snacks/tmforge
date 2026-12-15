@@ -43,7 +43,11 @@ namespace ThreatModelForge.Model.Abstracts
         [IgnoreDataMember]
         public (int X, int Y)? BendOffset
         {
-            get => this.bendOffset;
+            get
+            {
+                return this.bendOffset;
+            }
+
             set
             {
                 this.handleX = checked(((this.SourceX + this.TargetX) / 2) + (2 * (value?.X ?? 0)));
