@@ -864,7 +864,7 @@ spaces and analyzes every model before returning the worst result:
           exit "$status"
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v4.39.4
+        uses: github/codeql-action/upload-sarif@v4.39.6
         with:
           sarif_file: reports
 ```
