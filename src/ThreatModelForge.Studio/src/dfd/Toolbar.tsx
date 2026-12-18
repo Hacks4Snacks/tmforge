@@ -205,11 +205,19 @@ export function Toolbar(props: ToolbarProps) {
     }} onKeyDown={event => {
       if (moreOpen && event.key === 'Escape') { event.preventDefault(); setMoreOpen(false); moreTrigger.current?.focus(); }
     }}>
-      <span className="toolbar-brand">
-        Threat Model Forge <small>· Studio</small>
+      <div className="toolbar-title">
+        <h1 className="toolbar-brand">Threat Model Forge <small>Studio</small></h1>
+        <div className="toolbar-identity">
+          {props.fileName && <span className="file-chip" title={`Editing ${props.fileName}`}>{props.fileName}</span>}
+          <span className={`save-status ${props.dirty ? 'dirty' : 'clean'}${untitled ? ' untitled' : ''}`} title={untitled ? 'Untitled model' : props.dirty ? 'You have unsaved changes' : 'All changes saved'}>
+            {untitled ? 'Untitled model' : props.dirty ? '● Unsaved' : '✓ Saved'}
+          </span>
+        </div>
+      </div>
+      <span className={`engine-pill ${props.engineOnline ? 'online' : 'offline'}`}
+        title={props.demo ? 'Runs entirely in your browser — no server. Your model never leaves this page.' : props.engineLabel}>
+        <span className="engine-dot" /><span className="engine-label">{props.engineLabel}</span>
       </span>
-
-      <span className="toolbar-div" />
 
       <div className="toolbar-group toolbar-primary">
         <button className="btn" onClick={props.onImport}>Open File</button>
@@ -218,8 +226,6 @@ export function Toolbar(props: ToolbarProps) {
         <button className="btn btn-primary analyze-command" onClick={props.onAnalyze} disabled={props.analyzing} aria-busy={Boolean(props.analyzing)}
           title="Analyze the model: generate the categorized threat register and check model hygiene"><span className="analyze-measure" aria-hidden="true">{busyLabel}</span><span>{props.analyzing ? busyLabel : 'Analyze'}</span></button>
       </div>
-      <button ref={moreTrigger} type="button" className="btn btn-icon toolbar-more" aria-label="More commands" title="More commands"
-        aria-expanded={moreOpen} aria-controls={moreId} onClick={() => setMoreOpen(!moreOpen)}>⋯</button>
       <div className="toolbar-group toolbar-history">
         <button className="btn btn-icon" onClick={() => runCommand(props.onUndo)} disabled={!props.canUndo} aria-label="Undo" title="Undo (⌘Z)">
           <UndoIcon />
@@ -229,10 +235,12 @@ export function Toolbar(props: ToolbarProps) {
         </button>
       </div>
 
+      <button ref={moreTrigger} type="button" className="btn btn-icon toolbar-more" aria-label="More commands" title="More commands"
+        aria-expanded={moreOpen} aria-controls={moreId} onClick={() => setMoreOpen(!moreOpen)}>⋯</button>
       <div ref={secondary} id={moreId} className="toolbar-secondary" data-open={moreOpen} role="group" aria-label="More Studio commands">
       <span className="toolbar-div" />
 
-      <div className="toolbar-group">
+      <div className="toolbar-group toolbar-menus">
         <ToolbarMenu label="Document" ariaLabel="Document" title="Document actions" options={[
           ...(props.onNotes ? [{ id: 'notes', label: 'Model notes' }] : []),
           ...(props.onShare ? [{ id: 'share', label: 'Share model' }] : []),
@@ -245,28 +253,15 @@ export function Toolbar(props: ToolbarProps) {
           { id: 'merge', label: 'Merge' },
           { id: 'workflows', label: 'Load workflow paths' },
         ]} onSelect={id => runCommand(id === 'compare' ? props.onCompare : id === 'merge' ? props.onMerge : props.onLoadWorkflowPaths)} />
+        <ToolbarMenu
+          label="Report"
+          title="Download a threat model report, the diagram, or the analysis findings"
+          options={REPORT_OPTIONS}
+          onSelect={format => runCommand(() => props.onReport(format))}
+        />
       </div>
 
-      <span className="toolbar-div" />
-
-      <ToolbarMenu
-        label="Report"
-        title="Download a threat model report, the diagram, or the analysis findings"
-        options={REPORT_OPTIONS}
-        onSelect={format => runCommand(() => props.onReport(format))}
-      />
-
-      <span className="toolbar-div" />
-
-      <div className="toolbar-group">
-        <button
-          className="btn btn-icon"
-          onClick={() => runCommand(props.onToggleTheme)}
-          aria-label="Toggle dark mode"
-          title={props.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-        >
-          {props.theme === 'dark' ? '☀' : '☾'}
-        </button>
+      <div className="toolbar-group toolbar-tidy">
         <button
           className="btn tidy-command"
           disabled={props.tidying || !props.engineOnline}
@@ -290,17 +285,14 @@ export function Toolbar(props: ToolbarProps) {
           onSelect={id => runCommand(id === 'preview' ? props.onTogglePreview : id === 'keep' ? props.onKeepLabels : () => props.onTidy('labels'))}
         />
       </div>
-      </div>
-      <span className="toolbar-spacer" />
-      <span className={`save-status ${props.dirty ? 'dirty' : 'clean'}${untitled ? ' untitled' : ''}`} title={untitled ? 'Untitled model' : props.dirty ? 'You have unsaved changes' : 'All changes saved'}>
-        {untitled ? 'Untitled model' : props.dirty ? '● Unsaved' : '✓ Saved'}
-      </span>
-      <div className="toolbar-identity">
-        {props.fileName && <span className="file-chip" title={`Editing ${props.fileName}`}>{props.fileName}</span>}
-        <span className={`engine-pill ${props.engineOnline ? 'online' : 'offline'}`}
-          title={props.demo ? 'Runs entirely in your browser — no server. Your model never leaves this page.' : props.engineLabel}>
-          <span className="engine-dot" /><span className="engine-label">{props.engineLabel}</span>
-        </span>
+      <button
+        className="btn btn-icon"
+        onClick={() => runCommand(props.onToggleTheme)}
+        aria-label="Toggle dark mode"
+        title={props.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+      >
+        {props.theme === 'dark' ? '☀' : '☾'}
+      </button>
       </div>
     </header>
   );

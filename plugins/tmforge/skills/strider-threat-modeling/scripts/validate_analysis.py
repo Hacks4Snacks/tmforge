@@ -100,6 +100,8 @@ EVIDENCE_TYPES = IMPLEMENTATION_EVIDENCE_TYPES | {
     "change-record",
     "assumption",
 }
+INTENT_EVIDENCE_TYPES = {"documentation", "change-record", "assumption"}
+SOURCE_LINE_SUFFIX_RE = re.compile(r"(?::|#L?)[0-9]+(?:-L?[0-9]+)?$")
 THREAT_ID_RE = re.compile(r"^([A-Z0-9]{1,12})-([STRIDE])-[0-9]{3,}$")
 SCOPE_INPUT_ID_RE = re.compile(r"^SI[0-9]{3,}$")
 SCOPE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -1406,6 +1408,21 @@ def validate_document(document: object) -> list[str]:
                     error(
                         f"{control_owner}: {implementation_status} control requires gap"
                     )
+                control_evidence_types = [
+                    evidence[evidence_id].get("type")
+                    for evidence_id in as_string_list(control.get("evidenceIds")) or []
+                    if evidence_id in evidence
+                ]
+                if (
+                    implementation_status == "implemented"
+                    and control_evidence_types
+                    and INTENT_EVIDENCE_TYPES.issuperset(control_evidence_types)
+                ):
+                    error(
+                        f"{control_owner}: implemented control cites only documentation, "
+                        "change records or assumptions; cite evidence that it operates, "
+                        "or mark it partial or unknown and state the gap"
+                    )
         for field in (
             "mitigation",
             "mitigationOwner",
@@ -1526,6 +1543,33 @@ def validate_document(document: object) -> list[str]:
             f"summary.riskCounts must equal canonical threat counts {expected_counts}"
         )
 
+    return errors
+
+
+def source_citation_errors(document: JsonObject, roots: list[Path]) -> list[str]:
+    """Report source evidence whose cited path exists under none of the roots.
+
+    Only ``source`` evidence is checked, because that type always names a file at the
+    recorded revision. A URL or absolute path cannot be resolved against a repository
+    root and is skipped. This proves the citation exists, not that it supports the claim.
+    """
+    resolved_roots = [root.resolve() for root in roots]
+    errors: list[str] = []
+    for item in as_object_list(document.get("evidence")) or []:
+        reference = item.get("reference")
+        if item.get("type") != "source" or not isinstance(reference, str):
+            continue
+        relative = SOURCE_LINE_SUFFIX_RE.sub("", reference.strip().replace("\\", "/"))
+        if "://" in relative or relative.startswith("/") or relative[1:3] == ":/":
+            continue
+        candidates = ((root, (root / relative).resolve()) for root in resolved_roots)
+        if not relative or not any(
+            path.is_relative_to(root) and path.exists() for root, path in candidates
+        ):
+            errors.append(
+                f"evidence.{item.get('id')}: source reference {reference!r} does not "
+                "exist under any supplied --root"
+            )
     return errors
 
 
@@ -1791,6 +1835,15 @@ def main() -> int:
             "reassigned any existing id"
         ),
     )
+    parser.add_argument(
+        "--root",
+        action="append",
+        type=Path,
+        help=(
+            "analyzed repository root; fails when source evidence cites a path that "
+            "exists under no supplied root (repeat for each reviewed repository)"
+        ),
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
@@ -1798,6 +1851,9 @@ def main() -> int:
         return run_self_test()
     if args.ledger is None:
         parser.error("ledger is required unless --self-test is used")
+    for root in args.root or []:
+        if not root.is_dir():
+            parser.error(f"--root is not a directory: {root}")
 
     try:
         document = load_document(args.ledger)
@@ -1813,6 +1869,8 @@ def main() -> int:
             print(f"INVALID: {args.baseline}: {exc}", file=sys.stderr)
             return 1
         check_id_stability(document, baseline, errors.append)
+    if args.root:
+        errors.extend(source_citation_errors(document, args.root))
     if errors:
         for message in errors:
             print(f"ERROR: {message}", file=sys.stderr)

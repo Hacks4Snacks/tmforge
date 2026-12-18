@@ -1,8 +1,10 @@
 import { useEffect, useId, useState, type Ref } from 'react';
-import { StencilIcon } from './icons';
+import { RailIcon, StencilIcon } from './icons';
 import type { PackInfo, StencilInfo } from './engineClient';
 
 interface PaletteProps {
+  minimized: boolean;
+  onToggleSize: () => void;
   stencils: StencilInfo[];
   packs: PackInfo[];
   /** Ids of recently placed stencils, most recent first. */
@@ -97,7 +99,7 @@ function StencilItem({
   return (
     <div className="stencil" id={result?.id} data-current={result?.current || undefined} onFocus={result?.activate}>
       <button type="button" className="stencil-place" draggable aria-label={`Place ${stencil.label}`} aria-current={result?.current || undefined}
-        title={result ? `${stencil.label} · ${result.pack}: ${stencil.blurb}` : `Place ${stencil.label}`}
+        title={result ? `${stencil.label} · ${result.pack}: ${stencil.blurb}` : `Place ${stencil.label}: ${stencil.blurb}`}
         onClick={() => onPlace(stencil)} onDragStart={event => {
           event.dataTransfer.setData('application/tmforge-stencil', stencil.id);
           event.dataTransfer.effectAllowed = 'move';
@@ -107,7 +109,7 @@ function StencilItem({
         </span>
         <span className="stencil-text">
           <span className="stencil-label">{stencil.label}</span>
-          <span className="stencil-blurb">{result?.pack ?? stencil.blurb}</span>
+          {result && <span className="stencil-blurb">{result.pack}</span>}
         </span>
       </button>
       <button
@@ -130,6 +132,8 @@ function StencilItem({
 
 /** Left sidebar: searchable, collapsible catalog with pack toggles, favorites, and recents. */
 export function Palette({
+  minimized,
+  onToggleSize,
   stencils,
   packs,
   recentIds,
@@ -179,9 +183,25 @@ export function Palette({
   const toggle = (packId: string) =>
     setCollapsed((prev) => ({ ...prev, [packId]: !(prev[packId] ?? true) }));
 
+  const toggleSize = <button type="button" className="rail-button palette-toggle" aria-expanded={!minimized}
+    aria-label={minimized ? 'Expand stencils' : 'Collapse stencils'} title={minimized ? 'Expand stencils' : 'Collapse stencils'}
+    onClick={onToggleSize}><RailIcon /></button>;
+
+  if (minimized) {
+    const shortcuts = new Set([...resolve(favoriteIds), ...enabled.filter(stencil => stencil.pack === 'generic')]);
+    return (
+      <aside className="palette palette-rail" aria-label="Stencils">
+        <div className="palette-heading">{toggleSize}</div>
+        {[...shortcuts].map(stencil => <StencilItem key={stencil.id} stencil={stencil} isFavorite={favorites.has(stencil.id)}
+          onPlace={onPlace} onToggleFavorite={onToggleFavorite} />)}
+      </aside>
+    );
+  }
+
   return (
-    <aside className="palette">
+    <aside className="palette" aria-label="Stencils">
       <div className="palette-heading">
+        {toggleSize}
         <h2 className="palette-title">Stencils</h2>
         {(packs.length > 1 || hiddenCount > 0) && <button type="button" className="btn packs-filter" aria-expanded={packsOpen} aria-controls={packsId}
           onClick={() => setPacksOpen(open => !open)}>Packs{hiddenCount > 0 ? ` (${packs.length - hiddenCount}/${packs.length})` : ''} <span aria-hidden>▾</span></button>}
@@ -305,10 +325,6 @@ export function Palette({
         })
       )}
 
-      <div className="palette-foot">
-        Drag a node's port to connect · double-click to rename · <kbd>Delete</kbd> removes
-        selection · move a boundary by its label, resize from its corner.
-      </div>
     </aside>
   );
 }

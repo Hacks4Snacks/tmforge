@@ -7,7 +7,6 @@ import {
   Controls,
   ControlButton,
   MiniMap,
-  Panel,
   getNodesBounds as boundsOfNodes,
   getViewportForBounds,
   applyEdgeChanges as applyEdgeChangesToGraph,
@@ -32,7 +31,7 @@ import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
 import { Palette } from './Palette';
 import { Toolbar } from './Toolbar';
 import { Inspector } from './Inspector';
-import { MapIcon, RailIcon } from './icons';
+import { MapIcon, RailIcon, StencilIcon } from './icons';
 import { AnalysisSettings } from './AnalysisSettings';
 import { FALLBACK_PACKS, FALLBACK_STENCILS } from './stencils';
 import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlineEngine, probeEngine, toBase64, WasmEngineClient, type AnalysisReportFormat, type Finding, type FormatInfo, type IEngineClient, type PackInfo, type PreflightResult, type PropertyDescriptorInfo, type RuleBundle, type RuleInfo, type RulePackInfo, type RuleSource, type StencilInfo, type Threat } from './engineClient';
@@ -77,11 +76,15 @@ type AnalysisPanel = 'rules' | 'results';
 type AnalysisVisit = { from: AnalysisPanel; key: string; ruleId: string; scrollTop: number };
 
 const KIND_COLOR: Record<DfdKind, string> = {
-  process: '#6366f1',
-  datastore: '#0d9488',
-  external: '#475569',
-  boundary: '#64748b',
+  process: 'var(--process)',
+  datastore: 'var(--datastore)',
+  external: 'var(--external)',
+  boundary: 'var(--boundary)',
 };
+
+function minimapColor(node: { type?: string }) {
+  return KIND_COLOR[node.type as DfdKind] ?? 'var(--external)';
+}
 
 export const STORAGE_KEY = 'tmforge.studio.workspace.v2';
 export const LEGACY_MODEL_KEY = 'tmforge.studio.model.v1';
@@ -98,6 +101,7 @@ const PACKS_DISABLED_KEY = 'tmforge.studio.disabledPacks.v1';
 const FAVORITES_KEY = 'tmforge.studio.favoriteStencils.v1';
 export const OUTLINE_ORDER_KEY = 'tmforge.studio.outlineOrder.v1';
 const RAIL_PIN_KEY = 'tmforge.studio.inspectorPinned.v1';
+const STENCILS_COLLAPSED_KEY = 'tmforge.studio.stencilsCollapsed.v1';
 
 /** The saved outline order, defaulting to the order the model stores. */
 export function loadOutlineOrder(): OutlineOrder {
@@ -662,6 +666,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     else selectAnalysisPanel(panel);
   };
   const [compactPanel, setCompactPanel] = useState<'canvas' | 'stencils' | 'inspector'>('canvas');
+  const [reviewPanel, setReviewPanel] = useState<'outline' | 'workflows' | null>(null);
+  const outlineTrigger = useRef<HTMLButtonElement>(null);
+  const [stencilsCollapsed, setStencilsCollapsed] = useState(() => {
+    try { return window.localStorage.getItem(STENCILS_COLLAPSED_KEY) === 'true'; } catch { return false; }
+  });
+  const stencilRail = stencilsCollapsed && compactPanel !== 'stencils';
   const [railPinned, setRailPinned] = useState(() => {
     try { return window.localStorage.getItem(RAIL_PIN_KEY) === 'true'; } catch { return false; }
   });
@@ -679,6 +689,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const openRail = (showNotes = false) => {
     focusOpenedRail.current = true;
     if (analysisPanel) setReviewView('properties');
+    if (canvasTab.current?.getClientRects().length) setReviewPanel(null);
     setRailOverride({ key: railKey, open: true, notes: showNotes }); setCompactPanel('inspector');
   };
   const collapseRail = () => {
@@ -703,11 +714,13 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const stencilSearch = useRef<HTMLInputElement>(null);
   const openStencils = () => {
     if (analysisPanel) selectAnalysisPanel(null);
+    setReviewPanel(null);
     setCompactPanel('stencils');
     stencilSearch.current?.focus();
   };
   useLayoutEffect(() => { if (compactPanel === 'stencils') stencilSearch.current?.focus(); }, [compactPanel]);
   const closeCompactPanel = () => {
+    setReviewPanel(null);
     setCompactPanel('canvas');
     canvasTab.current?.focus();
   };
@@ -741,7 +754,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [replacement]);
   const preflightDecision = useRef<((proceed: boolean) => void) | undefined>(undefined);
   const preflightVersion = useRef(0);
-  const [reviewPanel, setReviewPanel] = useState<'outline' | 'workflows' | null>(null);
   const reviewDocumentKey = documentKey.current;
   useLayoutEffect(() => { setReviewPanel(null); }, [reviewDocumentKey]);
   const hasOutline = nodes.length > 0 || edges.length > 0;
@@ -2066,7 +2078,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     if (!frame || frame.pageId !== activePageId || !canvas) return;
     const pane = canvas.getBoundingClientRect();
     if (!pane.width || !pane.height) return;
-    const overlays = [...canvas.querySelectorAll('.outline-panel, .val-panel, .react-flow__controls, .react-flow__minimap')]
+    const overlays = [...canvas.querySelectorAll('.react-flow__controls, .react-flow__minimap')]
       .map(element => element.getBoundingClientRect()).filter(rect => rect.width && rect.height);
     void setViewport(visibleSubjectViewport(frame.bounds, pane, overlays, frame.padding), { duration: 400 });
   }, [selection, activePageId, setViewport]);
@@ -2626,6 +2638,37 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setCompactPanel('canvas');
     requestAnimationFrame(() => document.getElementById(`${showRules ? rulesId : resultsId}-toggle`)?.focus());
   };
+  const showWorkflows = workflows.visible && reviewPanel === 'workflows';
+  const navigating = !reviewing && (showOutline || showWorkflows);
+  const toggleNavigator = (panel: 'outline' | 'workflows') => {
+    setCompactPanel('canvas');
+    setReviewPanel(reviewPanel === panel ? null : panel);
+  };
+  const showNavigator = (panel: 'outline' | 'workflows') => {
+    if (reviewing) selectAnalysisPanel(null);
+    setCompactPanel('canvas');
+    setReviewPanel(panel);
+    requestAnimationFrame(() => (panel === 'outline' ? outlineTrigger : workflowTrigger).current?.focus());
+  };
+  const closeNavigator = () => {
+    setReviewPanel(null);
+    (showOutline ? outlineTrigger : workflowTrigger).current?.focus();
+  };
+  const searchActions = [
+    { name: 'Choose a stencil', run: openStencils },
+    { name: 'Open file', run: openFile },
+    { name: 'Model notes', run: () => openRail(true) },
+    ...(hasOutline ? [
+      { name: 'Show outline', run: () => showNavigator('outline') },
+      { name: 'Fit diagram', run: () => fitView({ padding: 0.25, maxZoom: 1.15 }) },
+    ] : []),
+    ...(workflows.visible ? [{ name: 'Show workflows', run: () => showNavigator('workflows') }] : []),
+    { name: 'Load workflow paths', run: workflows.openPicker },
+    { name: 'Analysis rules', run: () => selectAnalysisPanel('rules') },
+    ...(hasAnalysisResults ? [{ name: 'Analysis results', run: () => selectAnalysisPanel('results') }] : []),
+    ...(pendingAnalysis === undefined ? [{ name: 'Analyze model', run: () => runAnalyze(true) }] : []),
+    ...(!host ? [{ name: theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode', run: toggleTheme }] : []),
+  ];
   const reconnectId = selectedEdges.length === 1 ? selectedEdges[0].id : undefined;
   const reconnectZoom = useStore(state => reconnectId ? state.transform[2] : 1);
   const canvasEdges = useMemo(() => edges.map(edge => labelPreview.apply(edge, 'preview')).map(edge => edge.selected ? {
@@ -2686,6 +2729,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         onToggleTheme={toggleTheme}
       />
       <span className="studio-sr-only" role="status" aria-live="polite" aria-atomic="true">{analysisBasis && analysisAnnouncement}</span>
+      <div className="workspace-bar">
       {reviewing && <div className="queue-nav" role="group" aria-label="Review navigation">
         <div className="analysis-tabs" role="tablist" aria-label="Analysis" onKeyDown={event => {
           if (!hasAnalysisResults || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
@@ -2707,14 +2751,53 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         <span className="queue-context" title={reviewContext}>{reviewContext}</span>
         <button type="button" aria-label="Exit review" title="Exit review" onClick={exitReview}>&times;</button>
       </div>}
-      <div className="workspace-views" role="group" aria-label="Workspace panels" onKeyDown={event => {
-        if (event.key === 'Escape') closeCompactPanel();
-      }}>
-        <button type="button" ref={canvasTab} aria-pressed={compactPanel === 'canvas'} onClick={closeCompactPanel}>Canvas</button>
-        <button type="button" aria-pressed={compactPanel === 'stencils'} onClick={openStencils}>Stencils</button>
-        <button type="button" aria-pressed={compactPanel === 'inspector'} onClick={() => openRail()}>Inspector</button>
+      {!reviewing && <>
+        <div className="workspace-views" role="group" aria-label="Workspace panels" onKeyDown={event => {
+          if (event.key === 'Escape') {
+            if (navigating) closeNavigator();
+            else closeCompactPanel();
+          }
+        }}>
+          <button type="button" className="design-tab" aria-pressed={!navigating} onClick={openStencils} title="Show the stencil catalog">Design</button>
+          <button type="button" className="compact-tab" ref={canvasTab} aria-pressed={!navigating && compactPanel === 'canvas'} onClick={closeCompactPanel}>Canvas</button>
+          <button type="button" className="compact-tab" aria-pressed={compactPanel === 'stencils'} onClick={openStencils}>Stencils</button>
+          {hasOutline && <button type="button" ref={outlineTrigger} aria-expanded={showOutline} onClick={() => toggleNavigator('outline')}
+            title="List this page's flows in order and its objects by trust boundary">
+            Outline
+            {outline.flows.length > 0 && <span className="val-off-count">{outline.flows.length} {outline.flows.length === 1 ? 'flow' : 'flows'}</span>}
+          </button>}
+          {workflows.visible && <button ref={workflowTrigger} type="button" aria-expanded={showWorkflows}
+            aria-label={workflows.error ? 'Workflows: Needs refresh' : 'Workflows'} onClick={() => toggleNavigator('workflows')}
+            title={workflows.error ? 'Refresh stale workflow paths' : 'Follow a declared workflow'}>
+            Workflows {workflows.error && <span className="workflow-refresh">Needs refresh</span>}
+          </button>}
+          <button type="button" className="compact-tab" aria-pressed={compactPanel === 'inspector'} onClick={() => openRail()}>Inspector</button>
+        </div>
+        <div className="analysis-triggers" role="group" aria-label="Analysis panels">
+          <button type="button" id={`${rulesId}-toggle`} aria-controls={rulesId} aria-label="Analysis Rules"
+            onClick={() => selectAnalysisPanel('rules')}>
+            <span><span className="analysis-prefix">Analysis </span>Rules</span>
+            {disabledRulePacks.length + disabledRuleIds.length > 0 && (
+              <span className="val-off-count">{disabledRulePacks.length + disabledRuleIds.length} off</span>
+            )}
+          </button>
+          {hasAnalysisResults && <button type="button" id={`${resultsId}-toggle`} aria-controls={resultsId} aria-label="Analysis Results"
+            onClick={() => selectAnalysisPanel('results')}
+            data-stale={analysisStale || undefined} aria-describedby={analysisStale ? `${resultsId}-status` : undefined}
+            title={analysisStale ? 'Results out of date' : undefined}>
+            <span><span className="analysis-prefix">Analysis </span>Results</span>
+          </button>}
+        </div>
+      </>}
+      <CanvasSearch items={searchItems} onJump={jumpToSearchItem} actions={searchActions} shortcut={!host && !editorBlocked} />
+      {!railVisible && !reviewing && <button type="button" ref={railTrigger} className="rail-button rail-reveal" aria-label="Show inspector" title="Show inspector" onClick={() => openRail()}><RailIcon /></button>}
       </div>
-      <div className="body" data-panel={compactPanel} onKeyDown={event => {
+      <div className="body" data-panel={navigating ? 'navigator' : compactPanel} onKeyDown={event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && (event.target as Element).closest('.page-navigator')) {
+          event.stopPropagation();
+          closeNavigator();
+          return;
+        }
         if (reviewing && event.key === 'Escape' && !event.defaultPrevented && (event.target as Element).closest('.inspector')) {
           event.stopPropagation();
           returnToQueue();
@@ -2744,6 +2827,12 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             scopeOptions={scopeOptions} />}
         </div>
         <Palette
+          minimized={stencilRail}
+          onToggleSize={() => {
+            if (compactPanel === 'stencils') setCompactPanel('canvas');
+            setStencilsCollapsed(!stencilRail);
+            try { window.localStorage.setItem(STENCILS_COLLAPSED_KEY, String(!stencilRail)); } catch { /* preference is session-only */ }
+          }}
           stencils={stencils}
           packs={packs}
           recentIds={recentStencilIds}
@@ -2754,6 +2843,28 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           onPlace={placeStencil}
           searchRef={stencilSearch}
         />
+        <aside className="page-navigator" hidden={!navigating} aria-label={showOutline ? 'Model outline' : 'Model workflows'}>
+          <div className="navigator-heading">
+            <h2>{showOutline ? 'Outline' : 'Workflows'}</h2>
+            <button type="button" className="rail-button" aria-label="Close navigator" title="Close navigator" onClick={closeNavigator}>&times;</button>
+          </div>
+          <WorkflowNavigator open={showWorkflows} review={workflows}
+            selectedFlowId={selection.edges[0] ?? null} pageId={activePageId} onJump={jumpToSearchItem}
+            onCopy={downloadWorkflowCopy} />
+          {showOutline && <ModelOutline
+            outline={outline}
+            flows={outlineFlows}
+            order={outlineOrder}
+            onOrderChange={chooseOutlineOrder}
+            crossingOnly={outlineCrossingOnly}
+            onCrossingOnlyChange={setOutlineCrossingOnly}
+            selectedFlowId={selection.edges[0] ?? null}
+            selectedObjectId={selection.nodes[0] ?? null}
+            onSelectFlow={id => focusOnCanvas(id, activePageId)}
+            onSelectObject={id => focusOnCanvas(id, activePageId)}
+            onStep={stepFlow}
+          />}
+        </aside>
         <div className="canvas">
           <div ref={canvasPane} className="canvas-flow" onDrop={onDrop} onDragOver={onDragOver}>
           <FlowLanesContext.Provider value={canvasLanes}>
@@ -2786,80 +2897,18 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             fitView
             fitViewOptions={{ padding: 0.25, maxZoom: 1.15 }}
           >
-            <Background variant={BackgroundVariant.Dots} gap={GRID_SIZE} size={1} color={theme === 'dark' ? '#26344c' : '#cbd5e1'} />
+            <Background variant={BackgroundVariant.Dots} gap={GRID_SIZE} size={1} color="var(--dots)" bgColor="var(--bg)" />
             {nodes.length > 0 && showMinimap && !reviewing && <MiniMap
               pannable
               zoomable
               nodeStrokeWidth={2}
-              nodeColor={(n) =>
-                n.type === 'boundary' ? 'rgba(100, 116, 139, 0.15)' : KIND_COLOR[(n.type as DfdKind) ?? 'process'] ?? '#94a3b8'
-              }
-              nodeStrokeColor={(n) => KIND_COLOR[(n.type as DfdKind) ?? 'process'] ?? '#94a3b8'}
-              maskColor={theme === 'dark' ? 'rgba(0, 0, 0, 0.4)' : 'rgba(15, 23, 42, 0.06)'}
-              bgColor={theme === 'dark' ? '#0f1728' : '#f8fafc'}
+              nodeColor={node => node.type === 'boundary' ? 'var(--surface-3)' : minimapColor(node)}
+              nodeStrokeColor={minimapColor}
+              maskColor="var(--shadow)"
+              bgColor="var(--surface)"
             />}
-            <Controls>{nodes.length > 0 && !reviewing && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
-              onClick={() => setShowMinimap(value => !value)}><MapIcon /></ControlButton>}</Controls>
-            <Panel position="top-left" className="canvas-tools">
-              <div className="outline-panel">
-                <CanvasSearch items={searchItems} onJump={jumpToSearchItem} />
-                {(hasOutline || workflows.visible) && <div className="outline-triggers">
-                {hasOutline && <button
-                  type="button"
-                  className="val-panel-toggle"
-                  onClick={() => setReviewPanel(showOutline ? null : 'outline')}
-                  aria-expanded={showOutline}
-                  title="List this page's flows in order and its objects by trust boundary"
-                >
-                  <span className={`val-caret${showOutline ? ' open' : ''}`} aria-hidden>
-                    ▸
-                  </span>
-                  Outline
-                  {outline.flows.length > 0 && <span className="val-off-count">{outline.flows.length} {outline.flows.length === 1 ? 'flow' : 'flows'}</span>}
-                </button>}
-                {workflows.visible && <button ref={workflowTrigger} type="button" className="val-panel-toggle" aria-expanded={reviewPanel === 'workflows'}
-                  aria-label={workflows.error ? 'Workflows: Needs refresh' : 'Workflows'}
-                  onClick={() => setReviewPanel(reviewPanel === 'workflows' ? null : 'workflows')} title={workflows.error ? 'Refresh stale workflow paths' : 'Follow a declared workflow'}>
-                  <span className={`val-caret${reviewPanel === 'workflows' ? ' open' : ''}`} aria-hidden>▸</span> Workflows
-                  {workflows.error && <span className="workflow-refresh">Needs refresh</span>}
-                </button>}</div>}
-                <WorkflowNavigator open={reviewPanel === 'workflows'} review={workflows}
-                  selectedFlowId={selection.edges[0] ?? null} pageId={activePageId} onJump={jumpToSearchItem}
-                  onCopy={downloadWorkflowCopy} />
-                {showOutline && (
-                  <ModelOutline
-                    outline={outline}
-                    flows={outlineFlows}
-                    order={outlineOrder}
-                    onOrderChange={chooseOutlineOrder}
-                    crossingOnly={outlineCrossingOnly}
-                    onCrossingOnlyChange={setOutlineCrossingOnly}
-                    selectedFlowId={selection.edges[0] ?? null}
-                    selectedObjectId={selection.nodes[0] ?? null}
-                    onSelectFlow={(id) => focusOnCanvas(id, activePageId)}
-                    onSelectObject={(id) => focusOnCanvas(id, activePageId)}
-                    onStep={stepFlow}
-                  />
-                )}
-              </div>
-              {!reviewing && <div className="val-panel">
-                <div className="analysis-triggers" role="group" aria-label="Analysis panels">
-                  <button type="button" id={`${rulesId}-toggle`} className="val-panel-toggle" aria-controls={rulesId}
-                    onClick={() => selectAnalysisPanel('rules')}>
-                    <span className="val-caret" aria-hidden>▸</span> Analysis Rules
-                    {disabledRulePacks.length + disabledRuleIds.length > 0 && (
-                      <span className="val-off-count">{disabledRulePacks.length + disabledRuleIds.length} off</span>
-                    )}
-                  </button>
-                  {hasAnalysisResults && <button type="button" id={`${resultsId}-toggle`} className="val-panel-toggle" aria-controls={resultsId}
-                    onClick={() => selectAnalysisPanel('results')}
-                    data-stale={analysisStale || undefined} aria-describedby={analysisStale ? `${resultsId}-status` : undefined}
-                    title={analysisStale ? 'Results out of date' : undefined}>
-                    <span className="val-caret" aria-hidden>▸</span> Analysis Results
-                  </button>}
-                </div>
-              </div>}
-            </Panel>
+            {hasOutline && <Controls>{!reviewing && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
+              onClick={() => setShowMinimap(value => !value)}><MapIcon /></ControlButton>}</Controls>}
           </ReactFlow>
           </FlowLanesContext.Provider>
           <input
@@ -2877,35 +2926,19 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           />
           {nodes.length === 0 && (
             <div className="canvas-empty">
-              <div className="canvas-empty-card">
-                <div className="canvas-empty-icon" aria-hidden>
-                  <svg
-                    width="34"
-                    height="34"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={1.6}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <rect x="3" y="3" width="7" height="7" rx="1.5" />
-                    <rect x="14" y="3" width="7" height="7" rx="1.5" />
-                    <rect x="14" y="14" width="7" height="7" rx="1.5" />
-                    <path d="M6.5 10v4h8" />
-                  </svg>
-                </div>
-                <h2>Start your threat model</h2>
-                <div className="canvas-empty-actions">
-                  <button className="btn btn-primary" onClick={openStencils}>Choose a stencil</button>
-                  <button className="btn" onClick={openFile}>
-                    Open a file
-                  </button>
-                  {engineOnline && <button className="btn webshop-example" disabled={loadingExample} onClick={exploreWebshop}>
-                    {loadingExample ? 'Opening webshop...' : 'Explore webshop'}
-                  </button>}
-                </div>
+              <div className="canvas-example" aria-hidden="true">
+                <span className="example-external"><StencilIcon base="external" size={22} /></span>
+                <span className="example-process"><StencilIcon base="process" size={24} /></span>
+                <span className="example-store"><StencilIcon base="datastore" size={22} /></span>
               </div>
+              <h2>Start your threat model</h2>
+              <div className="canvas-empty-actions">
+                <button className="btn btn-primary" onClick={openStencils}>Choose a stencil</button>
+                <button className="btn" onClick={openFile}>Open a file</button>
+              </div>
+              {engineOnline && <button className="btn webshop-example" disabled={loadingExample} onClick={exploreWebshop}>
+                {loadingExample ? 'Opening webshop...' : 'Explore webshop'}
+              </button>}
             </div>
           )}
           </div>
@@ -2919,7 +2952,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             onDelete={deletePage}
             onReorder={reorderPage}
           />
-          {!railVisible && <button type="button" ref={railTrigger} className="rail-button rail-reveal" aria-label="Show inspector" title="Show inspector" onClick={() => openRail()}><RailIcon /></button>}
           </div>
         </div>
         {railVisible && <Inspector

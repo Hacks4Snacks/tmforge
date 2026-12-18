@@ -17,7 +17,7 @@ from typing import Any, Literal
 from unittest.mock import patch
 
 PLUGIN = Path(__file__).resolve().parents[2] / "plugins" / "tmforge"
-SKILL = PLUGIN / "skills" / "threat-modeling"
+SKILL = PLUGIN / "skills" / "strider-threat-modeling"
 
 
 SCRIPTS = SKILL / "scripts"
@@ -212,7 +212,7 @@ class ChangedPackagesTests(unittest.TestCase):
             installed,
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".mypy_cache"),
         )
-        self.scripts = installed / "skills" / "threat-modeling" / "scripts"
+        self.scripts = installed / "skills" / "strider-threat-modeling" / "scripts"
         self.assert_ok(self.run_script("validate_changed_packages.py", "self-test"))
         self.assert_ok(self.changed("snapshot"))
         self.package()

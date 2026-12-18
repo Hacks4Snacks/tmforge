@@ -1,0 +1,339 @@
+---
+name: strider-threat-modeling
+description: 'Create deterministic, evidence-backed STRIDE threat models. Use for scope discovery, data-flow diagrams, trust boundaries, assets, security controls, threat enumeration, risk scoring, model verification, and structured threat-model reports.'
+user-invocable: false
+---
+
+# Evidence-Backed Threat Modeling
+
+Use this workflow for every threat-modeling task. It defines the canonical reasoning contract; render documents and
+diagrams from that contract rather than reasoning independently in each artifact.
+
+Resolve resources relative to this installed skill directory, never the analyzed repository's skills directory.
+The scripts require Python 3.10+ and only its standard library. Markdown analysis works without tmforge; load the
+`threat-modeling-tmforge` skill by name for `.tm7` work and its approved managed launcher or user-selected CLI. Select the skill
+provided by the `tmforge` plugin through the client's skill discovery, not a relative path outside this skill.
+
+## When to load references
+
+Read only the procedures needed for the task, **before** the work they cover. Examples are not evidence.
+
+| Trigger | Required guide |
+| --- | --- |
+| Creating, updating or verifying a retained package, before the first edit | [Package workflow, layout and verification](./references/packages.md) |
+| Writing a ledger, resolving handoffs, allocating IDs or rendering a standalone report | [Authoring and examples](./references/authoring.md) |
+| Recording or checking review decisions, resolving comments or removing findings | [Review dispositions](./references/triage.md) |
+
+If a required guide is unavailable, report the affected step as incomplete. Do not substitute a similarly
+named file from the system under review.
+
+## 1. Freeze Scope and Mode
+
+Select exactly one mode before discovery:
+
+- `analyze`: create one Markdown report; validate the canonical ledger in a temporary file and then remove it.
+- `formal-package`: retain `analysis.json`, `data-flow.md`, `threat-model.md`, a
+  [lifecycle sidecar](./references/packages.md#lifecycle-sidecar), and a
+  tmforge-generated `.tm7`. Prefer a declarative manifest as the authoritative source.
+- `verify`: inspect existing artifacts and issue a lifecycle verdict without rewriting them unless requested.
+- `update`: update the canonical ledger and affected artifacts while preserving stable IDs and the local convention.
+
+Before any retained-package edits, preserve the previous ledger and run `validate_changed_packages.py snapshot`
+with `--root` set to the analyzed repository. Use the same root for `verify` after all edits.
+
+### Resolve scope inputs
+
+Record every scope source in `scope.inputs`. Use this precedence to decide what to model:
+
+1. Explicit user scope, exclusions, and selected output mode.
+2. User-referenced work items, issues, pull requests, branches, commits, files, selections, documents, or model
+   artifacts.
+3. The nearest existing model that owns the referenced workflow or trust boundary.
+4. A bounded primary workflow inferred from current implementation and documentation.
+
+Scope precedence selects the subject of the review. Evidence precedence in section 2 determines whether claims about
+that subject are true. Implementation evidence may contradict a requested change record, but it must not silently
+replace the workflow the user asked to model.
+
+When a Feature, User Story, Bug, issue, pull request, branch, or commit is referenced:
+
+- Resolve the primary record and material links needed to understand requirements, acceptance criteria, design notes,
+  rollout constraints, and security expectations.
+- Inspect related changes, commits, and changed files for implemented behavior, controls, and gaps.
+- Record primary and supporting references separately. Treat record text as intent, not implementation proof.
+- Follow a link only when it can change assets, actors, entry points, boundaries, flows, controls, threats, risk,
+  mitigation, or ownership. Do not expand to every linked record.
+- If the reference cannot be read, retain it as an unavailable scope input and state what access or artifact is needed.
+
+Record the selected mode, workflow boundary, entry points, excluded adjacent systems, output location, artifact
+convention, baseline revision when available, and lifecycle target before enumerating threats.
+
+Start from assets, entry points, privileged operations, data flows, and trust-boundary crossings. Keep diagram scope
+separate from implementation-evidence scope: an external component belongs in evidence scope when it authenticates,
+authorizes, validates, transforms, routes, stores, or performs a privileged action for a material flow.
+
+Maintain a scope ledger with: component, security role, question to answer, evidence source, and disposition
+(`implementation-review`, `contract-only`, or `unavailable`). Follow another dependency only when the current
+component delegates the relevant control. Stop when the question is answered, evidence is unavailable, the contract
+is sufficient, or another hop cannot change a threat, risk, mitigation, or owner.
+
+For external implementation evidence, derive the owning source from imports, dependency manifests, deployment
+artifacts, generated clients, source-control links, and repository metadata. Check established local workspaces first.
+Clone or fetch only when implementation review is required to answer a material security question; never clone every
+linked repository. Use a known workspace location, or ask before choosing one. Authentication, authorization, network,
+or metadata failures make that source `unavailable`, not evidence for or against a control.
+
+### Resolve model ownership and drift
+
+Models are owned by a bounded workflow or trust boundary, not an individual change record. Record exactly one
+`scope.ownershipDecision`:
+
+- `analysis-only` for a nonpersistent analysis and `verify-only` for verification without mutation.
+- `update` when actors, entry points, boundaries, lifecycle, and ownership remain within an existing model.
+- `append` for a tightly coupled subflow that shares that context but needs a separate diagram or view.
+- `create` for materially distinct actors, entry points, boundaries, lifecycle, or ownership.
+- `replace` only when scope drift or stale structure makes an in-place update misleading.
+
+Before `verify` or `update`, compare scope, metadata, boundaries, elements, flows, controls, and persisted findings with current evidence and the baseline. Review changes affecting actors, entry points, privileges, credentials, protocols, validation, logging, storage, and recovery. Mark unmodeled material drift `stale`; record the action, existing model reference, and rationale.
+
+- **Removal:** on update, remove obsolete, out-of-scope, or no-longer-observed resources after scoped discovery; unavailable evidence or absence from one source is not enough. Keep resource-level detail for what remains in scope.
+- **Consolidation:** combine resources only when evidence establishes equivalent identities, permissions, data, trust relationships, and lifecycle, without hiding material flows or controls. Similar names, types, or finding descriptions, including across pages or deployments, do not establish equivalence; diagram cleanup does not justify aggregation.
+- **Agent reconciliation:** account for removed or combined resources against the original using existing scope rationale, evidence, and unknowns. Resolve this yourself; retain uncertain distinctions without requesting approval or adding artifacts, schema fields, or gates. Counts are a signal, not a target.
+
+## 2. Build the Evidence Ledger
+
+Assign evidence IDs `E001`, `E002`, and so on. Preserve existing IDs and append monotonically. Sort new evidence by
+normalized reference and locator before allocation.
+
+Use this precedence when sources disagree:
+
+1. Current runtime or deployed configuration from the scoped environment.
+2. Generated configuration and current implementation at the recorded revision.
+3. Executable tests, schemas, and interface contracts.
+4. Current operational procedures and maintained technical documentation.
+5. Design documents, work items, change descriptions, and names.
+6. Assumptions and inference.
+
+Higher-ranked evidence determines the modeled current state. Record lower-ranked contradictory evidence as drift.
+Never use intent as proof that a control is active. Every material boundary, element, flow, asset, control, and threat
+must reference at least one evidence ID. For unavailable evidence, create an `unknown` entry stating what is needed.
+
+### Reconcile controls and findings
+
+- Compare documentation, change records, generated configuration, deployed configuration, tests, and implementation
+  when they describe the same capability. Record material contradictions as drift.
+- Prove the control runs on the scoped path. Trace the entrypoint, active configuration, effective identity and
+  enforcement point. A name, dependency or shipped policy is not proof of use. Distinguish prevention from detection.
+- Separate an implemented control from its residual gap. Mark current controls `implemented`, `partial`, or `unknown`;
+  a partial or unknown control must state the gap and cannot reduce risk beyond what evidence proves. An
+  `implemented` control needs evidence that it operates, not documentation, a change record or an assumption alone.
+- For privileged or high-impact permissions, identify the workload and effective identity, trace all applicable
+  bindings, roles, policies, and exceptions, and determine whether privileges can be split by workload, identity,
+  mode, or operation. Do not infer effective permission from one local policy fragment.
+- Classify each finding as `design-gap`, `implementation-defect`, `operational-gap`, or `unknown`. A suspected
+  implementation defect remains `unknown` until implementation or runtime evidence confirms it.
+- For external dependencies, analyze outage and recovery behavior. A transient failure must not cause destructive
+  state changes, credential revocation, integrity loss, or data loss unless an evidenced requirement deliberately
+  selects fail-closed behavior.
+
+## 3. Build the Canonical Analysis Ledger
+
+Create `analysis.json` from the [schema](./assets/analysis.schema.json) before writing prose or diagrams. Use a
+temporary ledger in `analyze`; retain it in `formal-package` and `update`. In `verify`, inspect the original.
+
+The ledger contains:
+
+- scope inputs, mode, lifecycle, baseline, exclusions, and the ownership decision;
+- evidence, boundaries, elements, flows, assets, and threat actors;
+- complete STRIDE coverage decisions;
+- classified threats with independent origin and lifecycle status, implementation status for current controls,
+  mitigations, verification steps, assumptions, and unknowns;
+- the review disposition trail recorded against each reviewed threat; and
+- canonical risk counts generated from the threat array.
+
+Do not hand-maintain duplicate counts or inventories in rendered documents.
+
+### Trace handoffs from trigger to outcome
+
+- Resolve the trigger, producer and effective identity from the wiring. Model a human only with evidence of a
+  human interface. Never invent an operator, call or intermediary to complete a trace.
+- Draw a directed flow for each handoff that changes participants, data exposed or stored, authority, protection
+  or the risk under review, even within a boundary. Reuse equivalent transfers. Assess the return independently.
+- Draw arrows in payload direction. For a receiver-initiated read, name the initiator in `reviewContext` with
+  evidence. If it is unclear, say so. A separate request needs its own material security effect.
+- New ledgers declare `workflowPaths` in evidenced order, primary outcome first. Reuse IDs; each target is the
+  next source. Record missing handoffs as unknowns or exclusions, not guessed connections. Use `[]` when no
+  path is evidenced. Keep flow endpoints on the same page.
+
+### Declare a boundary axis and keep boundaries flat
+
+Every boundary must have members and declare the trust change as `axis`: `authority`, `host`,
+`network-segment`, `network-namespace`, or `process-isolation`.
+
+Nest boundaries only where the inner boundary is a strict subset of the parent *on the same axis* and containment is
+enforced by a verified control. List multiple `boundaryIds` for independent axes rather than nesting boundaries.
+Only the first entry is representable on a `.tm7` drawing surface, so order it deliberately.
+
+### Evidence where each component runs
+
+Every material `process` and `data-store` evidences where it runs in `placementEvidenceIds`, drawn from its own
+`evidenceIds`. Never infer deployment location from a repository or component name.
+
+### Evidence the producer of every store
+
+Every material `data-store` either receives at least one material inbound flow, or records in `producerRationale`
+why no in-scope component writes it, naming the excluded renderer, external service, or bootstrap step that does.
+
+An unidentified writer is a gap, not proof of an excluded writer. Name the missing evidence instead of
+adding a placeholder source. Check the evidence for each store independently.
+
+### Derive boundary crossings, do not assert them
+
+A flow crosses every boundary containing exactly one of its endpoints. Sharing one axis does not cancel a
+crossing on another. Record `crossesTrustBoundary` accordingly. Each exception requires a `crossingExemptions`
+entry naming the specific boundary, rationale and supporting evidence.
+
+## 4. Allocate Stable IDs and Ordering
+
+Preserve every surviving ID; never renumber, reuse, or compact after deletion. Key generators, sidecars and
+lookups on stable aliases or names, not inventory position. Prove rebuild stability against the previous
+ledger with `validate_analysis.py --baseline`.
+
+Follow the [allocation and labeling rules](./references/authoring.md#allocate-ids) for new entries. IDs are
+global even when visible labels are local to a page. Append above the highest historical suffix per prefix.
+Sort coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
+
+Record threat provenance independently from lifecycle status:
+
+- `manual`: authored from evidence-backed STRIDE analysis;
+- `generated`: produced by an analyzer and reconciled into the canonical ledger; or
+- `imported`: retained from a pre-existing register or external source.
+
+Origin is immutable provenance unless evidence proves the entry was misclassified. It does not determine lifecycle:
+a threat from any origin may be `open`, `mitigated`, `accepted`, `transferred`, or `unknown`.
+
+## 5. Complete STRIDE Coverage
+
+Required coverage targets are every material element and every material flow that crosses a trust boundary. Evaluate
+all six STRIDE categories for each target in fixed order.
+
+Each coverage cell must be exactly one of:
+
+- `applicable`: references one or more threat IDs for the same target and category; or
+- `not-applicable`: has no threat IDs and includes a specific, evidence-backed rationale.
+
+Do not create generic checklist findings merely to fill a cell. A threat must identify the abuse path, preconditions,
+affected target and asset, current controls, impact, and concrete mitigation. A shared threat may satisfy multiple
+coverage cells only when every referenced target is explicitly included in that threat.
+
+Every mitigation identifies the control to add or change, an accountable owner (`unassigned` when unresolved), the
+implementation location or enforcement point, and an executable verification step.
+
+## 6. Score Current Residual Risk
+
+Score the current residual risk after controls proven by evidence. An unknown control does not lower likelihood or
+impact; mark confidence lower without asserting that the control is absent.
+
+Choose the highest applicable likelihood anchor:
+
+| Score | Observable anchor                                                                                                                          |
+|-------|--------------------------------------------------------------------------------------------------------------------------------------------|
+| 1     | Requires trusted administrative control plus exceptional timing, with verified preventative controls.                                      |
+| 2     | Requires specialized access or uncommon timing and bypass of strong, verified controls.                                                    |
+| 3     | Requires privileged authenticated access or multiple plausible preconditions; controls are partial.                                        |
+| 4     | Requires ordinary authenticated access, one common precondition, or compromise of a low-privilege component; barriers are weak or partial. |
+| 5     | Reachable without authentication or with routine access and no meaningful verified barrier.                                                |
+
+Choose the highest applicable impact anchor:
+
+| Score | Observable anchor                                                                                                 |
+|-------|-------------------------------------------------------------------------------------------------------------------|
+| 1     | Negligible security or operational effect.                                                                        |
+| 2     | Localized, readily recoverable effect involving no sensitive asset or privileged action.                          |
+| 3     | Limited sensitive-data exposure, integrity loss, privilege misuse, or recoverable service disruption.             |
+| 4     | Broad sensitive-data exposure, high-impact privileged action, significant isolation failure, or prolonged outage. |
+| 5     | Systemic compromise, irreversible critical-data loss, catastrophic isolation failure, or safety-critical impact.  |
+
+Calculate `score = likelihood * impact` and map it exactly:
+
+| Score | Level      |
+|-------|------------|
+| 20-25 | `critical` |
+| 12-19 | `high`     |
+| 6-11  | `medium`   |
+| 1-5   | `low`      |
+
+Use only these threat statuses:
+
+- `open`: residual risk remains and has not been accepted.
+- `mitigated`: implementation evidence and the stated verification step prove the mitigation.
+- `accepted`: an identified decision owner explicitly accepted the residual risk.
+- `transferred`: a named owner or enforceable contract carries the risk.
+- `unknown`: evidence is insufficient to determine current disposition.
+
+Confidence is `0.0` to `1.0` and reflects evidence quality, not risk severity.
+
+Before finalizing, compare threats with equivalent preconditions, controls, and impact. Apply the same likelihood and
+impact anchors; when similar threats receive different values, record the material reason.
+
+## 7. Review Claims Against Sources
+
+Review claims against their sources in every mode, separately from structural validation. Never expand access
+for this step. Use an independent review when one is available and report which method ran.
+
+- **Independent review** needs a separate read-only reviewer, a second agent or a person, that you are
+  authorized to use. Give the reviewer only the scope, exclusions, revision and authorized original sources.
+  Have them reconstruct the material handoffs, principals, boundaries, control enforcement points and unresolved
+  facts with source locators. Withhold your findings, scores and conclusions until they finish. Then reveal the
+  ledger or existing model and account for missing material facts and unsupported additions.
+- **Self-review** is all a single context can do. You already hold your own conclusions, so this is not a
+  reconstruction; never report it as one. Re-open the cited location for every finding, credited control,
+  `not-applicable` rationale and crossing exemption. Judge each claim from what is there, not from memory.
+
+In both, check what each cited source actually establishes. Challenge
+[unsupported inferences](./references/authoring.md#unsupported-inferences), duplicate claims, unproven control
+credit and inconsistent scores. Record discrepancies by target or finding ID, source locator and reason.
+
+Reconcile before delivery. Resolve contradictions by evidence precedence. Correct dependent coverage and scores,
+record remaining unknowns and recheck changed claims. In `verify`, report differences without edits. If sources
+were inaccessible, say which claims remain unchecked.
+
+Report the review method and material corrections or gaps. An automated pass is not human approval or a
+`triage` decision. Preserve actual decisions using the [disposition rules](./references/triage.md). Never mark
+a model `verified` without both a recorded baseline and explicit human approval of the model diff.
+
+## 8. Render the Selected Deliverables
+
+Validate the reviewed ledger with [validate_analysis.py](./scripts/validate_analysis.py) before rendering.
+Use the [bundled renderer](./scripts/render_analysis.py), never hand-edit or format its generated Markdown.
+In `analyze`, follow the [standalone procedure](./references/authoring.md#standalone-markdown) and remove the
+temporary ledger after rendering. For retained packages follow the [package workflow](./references/packages.md).
+In `verify`, report discrepancies without rendering replacements.
+
+The threat-model report covers document information and lifecycle; scope, exclusions, evidence baseline, assumptions and unknowns;
+architecture, boundaries, elements, enumerated flows, assets and evidence-backed threat actors; STRIDE coverage; the threat register
+with current controls, residual risk, status, mitigation and verification; prioritized recommendations; and validation results.
+Include a separate controls inventory only when it adds information not already present in the register.
+
+Keep the full topology aligned with the ledger. Numbered workflow steps describe one outcome at a time, not
+stable IDs or an ordering between branches. Keep intentionally excluded or absent flows in scope and unknowns.
+
+Select attack scenarios from open or unknown high/critical threats, ordered by score descending and then natural
+threat ID. Include at most five distinct end-to-end paths and omit the section when no plausible high-impact path
+exists; never add filler scenarios to reach a fixed count.
+
+## 9. Validate Before Delivery
+
+The ledger validator checks structure, references, topology, STRIDE coverage, statuses, scores and counts.
+With `--root <repository-root>` it also rejects `source` evidence that cites a path which does not exist.
+It cannot establish that a citation supports the claim. Do not substitute it for the source review.
+
+For every retained package run [validate_package.py](./scripts/validate_package.py). After promotion verify
+`--candidate` and `--final` byte equivalence. After all edits run
+[validate_changed_packages.py](./scripts/validate_changed_packages.py) `verify` against the pre-edit snapshot.
+Use the same approved CLI throughout. Do not report success with a failed check or missing required `.tm7`.
+
+Run compatible local formatting and stricter package gates when discovered. If a required validator cannot run,
+report the artifact as `unvalidated`; do not silently substitute a weaker verdict.
+
+Capture repeatable tool friction separately from product findings; recommend the smallest reusable fix, or report `None`.

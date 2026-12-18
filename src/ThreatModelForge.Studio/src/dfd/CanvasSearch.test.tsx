@@ -17,6 +17,34 @@ function setup(onJump: (item: SearchItem) => void = vi.fn()) {
 }
 
 describe('CanvasSearch', () => {
+  it('offers actions from the keyboard, restores focus on Escape and keeps flow lookup separate', () => {
+    const run = vi.fn();
+    const jump = vi.fn();
+    render(<><button>Origin</button><CanvasSearch items={ITEMS} onJump={jump} shortcut
+      actions={[{ name: 'Show gateway details', run }, { name: 'Find flow', run }]} /></>);
+    const origin = screen.getByRole('button', { name: 'Origin' });
+    const input = screen.getByRole('combobox');
+    origin.focus();
+    fireEvent.keyDown(origin, { key: 'k', metaKey: true });
+    expect(input).toHaveFocus();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(origin).toHaveFocus();
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.keyDown(origin, { key: 'k', ctrlKey: true });
+    fireEvent.change(input, { target: { value: 'gateway' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(jump).toHaveBeenCalledWith(ITEMS[0]);
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'details show' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to flow' }));
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option')).toHaveTextContent('login request');
+  });
+
   it('browses only flows by stable address and gives canonical hits precedence over local labels', () => {
     const jump = vi.fn();
     const flows = [{ ...ITEMS[2], id: 'later', name: 'F2: Other', alias: 'F96' }, { ...ITEMS[2], id: 'first', name: 'F1: Start', alias: 'F2' }];

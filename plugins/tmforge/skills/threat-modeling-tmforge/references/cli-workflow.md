@@ -191,7 +191,7 @@ Consequences for authoring:
   of shapes, boundary titles, and arrowheads. Separate parallel or opposing routes if their labels could be swapped
   without the reader noticing; a clean overlap count alone cannot establish that the diagram reads correctly.
 - **The flow name is a label, not a sentence.** Write the display ID (stable ID by default) plus a terse phrase. Keep the bare phrase in the ledger and the why in `reviewContext`, backed by the object's `evidenceIds`. The matching manifest key is `props.ReviewContext`; keep the same text on the same alias. Ordinary layout preserves properties. For a ledger-owned narrative, add `--sync-review-context` to `layout.py --manifest` to copy it and clear that key wherever the ledger omits it.
-- **Derive geometry; do not invent it.** The layout generator provided by the loaded `threat-modeling` skill recursively
+- **Derive geometry; do not invent it.** The layout generator provided by the loaded `strider-threat-modeling` skill recursively
   packs the existing boundary tree into rows/columns, reserves title space and padding, sizes column gaps from labels,
   and wraps complete columns into rows. Follow the loaded core skill's human-review layout policy:
   proportions are a soft preference considered alongside routing, not permission to simplify the architecture.
@@ -207,7 +207,7 @@ Consequences for authoring:
   Preserving native saves retain existing connector geometry unless edited; they do not automatically tidy the model.
   Confirm the result with `tmforge layout --check <model> --json`; it exits non-zero while any label is still
   covered. When the installed version has no `--check`, use
-  the layout checker provided by the loaded `threat-modeling` skill instead.
+  the layout checker provided by the loaded `strider-threat-modeling` skill instead.
 - **Check the line as well as the label.** Neither a clear label nor a low connector-crossing count rules out a
   line through a resource. For headless review, use `read_geometry` from the core skill's `check_layout.py` on
   the candidate. On each page, compare the native curve (source, curve handle, target) with non-endpoint shapes,
@@ -223,8 +223,8 @@ Consequences for authoring:
 For an existing alias-keyed manifest, refresh geometry without rewriting its controls or stencil selections:
 
 ```bash
-python3 <threat-modeling-skill-directory>/scripts/layout.py analysis.json --manifest model.tm.json --out candidate.tm.json
-python3 <threat-modeling-skill-directory>/scripts/layout.py analysis.json --page PG1 --json
+python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.json --manifest model.tm.json --out candidate.tm.json
+python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.json --page PG1 --json
 ```
 
 The refresh maps ledger page IDs to manifest `pages[].alias` and `page` on boundaries/elements. It updates all pages;
@@ -262,7 +262,7 @@ Carry geometry in the manifest, where it is reviewable and reproducible. Use `x`
 `height`; current manifest preflight rejects unknown fields such as `left`, `top`, `posX`, `posY`, and nested
 `position` rather than silently ignoring them. Older binaries can differ, so verify serialized placement.
 Resolve the layout generator and checker from the
-loaded `threat-modeling` skill's bundled resources. Use the generator to derive geometry from the ledger and
+loaded `strider-threat-modeling` skill's bundled resources. Use the generator to derive geometry from the ledger and
 the checker to confirm the result: it fails a diagram whose
 canvas runs past the tool's limit or whose flow label is completely hidden behind a shape, and warns for every label
 printed over something. The unified package verifier runs the same checker.
@@ -341,11 +341,11 @@ The NAME (Generic Process) ID=<guid> ...     # inline form
 Generate the sidecar rather than transcribing it, which handles both shapes and proves the result covers every finding:
 
 ```bash
-python3 <threat-modeling-skill-directory>/scripts/generate_suppressions.py <model>.tm7 <justifications.json> \
+python3 <strider-threat-modeling-skill-directory>/scripts/generate_suppressions.py <model>.tm7 <justifications.json> \
     --out <model>.tm.suppressions.json --verify
 ```
 
-Resolve the script from the bundled sibling `threat-modeling` skill, not from `PATH`
+Resolve the script from the bundled sibling `strider-threat-modeling` skill, not from `PATH`
 or the analyzed repository's skills directory.
 
 `--verify` re-runs the analyzer with the sidecar applied and fails unless the residual finding count reaches zero, so
@@ -394,6 +394,25 @@ tmf convert <model.tm7> --to <supported-format>
 
 Generated reports and conversions are outputs, not semantic sources. Validate converted artifacts separately when the
 user intends to rely on them.
+
+## Launcher troubleshooting
+
+The managed launcher supports Linux (glibc), macOS and Windows on x64 and arm64. It extracts only the expected
+executable and makes no `PATH`, system installation or .NET runtime changes. Missing or modified cache entries
+fail with an installation hint; follow the [approval procedure](../SKILL.md#locate-the-tool) before installation.
+Use `--cache-dir` before `--` to select a private writable cache outside the plugin, consistently for every invocation.
+
+On Windows the default is `%LOCALAPPDATA%\tmforge\copilot` (or `%USERPROFILE%\AppData\Local\tmforge\copilot` when
+`LOCALAPPDATA` is unset or empty). `--status` reports the full binary path without creating it. A permission error
+naming `C:\` can refer to an ancestor check, not the download destination. Do not elevate or grant write access to
+the drive root. If the launcher or baseline validator reports an unsafe ACL, inspect the named path and use a
+private cache (`--cache-dir`) or baseline directory (`--state-dir`) with trusted ancestors.
+
+On macOS, unsigned or unnotarized does not necessarily mean quarantined. If execution is blocked, record the actual
+error and inspect the exact cached binary's `com.apple.quarantine` attribute with the system `xattr` utility. Do not
+infer quarantine from a killed process alone. Download approval is not approval to remove quarantine: leave any
+exception to explicit user approval and local security policy. Never clear attributes automatically, remove
+`com.apple.provenance`, disable Gatekeeper, or bypass a malware alert or organization-managed restriction.
 
 ## Troubleshooting
 

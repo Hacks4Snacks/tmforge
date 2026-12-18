@@ -128,7 +128,7 @@ def cache_root(explicit: Path | None = None) -> Path:
 def windows_permissions_module() -> ModuleType:
     script = (
         Path(__file__).resolve().parents[2]
-        / "threat-modeling/scripts/windows_permissions.py"
+        / "strider-threat-modeling/scripts/windows_permissions.py"
     )
     spec = importlib.util.spec_from_file_location("tmforge_windows_permissions", script)
     assert spec is not None and spec.loader is not None

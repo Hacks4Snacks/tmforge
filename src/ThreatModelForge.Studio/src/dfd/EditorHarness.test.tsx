@@ -471,6 +471,27 @@ describe('Direct stencil placement', () => {
 });
 
 describe('Compact workspace panels', () => {
+  it('keeps stencil search and placement available across a remembered collapse', async () => {
+    await mountEditor(chain());
+    const search = () => screen.getByRole('searchbox', { name: 'Search stencils' });
+    fireEvent.change(search(), { target: { value: 'storage' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse stencils' }));
+    expect(screen.queryByRole('searchbox', { name: 'Search stencils' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Expand stencils' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Expand stencils' }));
+    expect(search()).toHaveValue('storage');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse stencils' }));
+    expect(undoButton()).toBeDisabled();
+    cleanup();
+    await mountEditor(chain());
+    expect(screen.getByRole('button', { name: 'Expand stencils' })).toBeInTheDocument();
+    const before = canvasNodeIds().length;
+    fireEvent.click(screen.getByRole('button', { name: 'Place Process' }));
+    expect(canvasNodeIds()).toHaveLength(before + 1);
+    fireEvent.click(undoButton());
+    expect(canvasNodeIds()).toHaveLength(before);
+  });
+
   it('collapses an unused rail, persists its pin, and never mutates the selected graph', async () => {
     await mountEditor(chain());
     expect(screen.queryByRole('complementary', { name: 'Model notes' })).toBeNull();
