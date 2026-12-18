@@ -10,9 +10,15 @@ Start with [drawing](#the-canvas), [reviewing findings](#validating-against-the-
 - **VS Code:** [Install the extension](../src/ThreatModelForge.Vscode/README.md) and open a `.tm7` or `.tmforge.json` file. Saves and Undo use VS Code's document history.
 - **Self-hosted:** [Run Studio and the API](deployment.md#api--studio). In this mode, the API receives the model for processing. The server has no built-in authentication.
 
-Choose **Open File** for an existing model or start on the empty canvas. On a narrow screen, use
-**Stencils**, **Inspector**, and **Canvas** to switch views. **More commands** contains secondary
-toolbar actions such as **Document**, **Review**, and **Report**.
+Choose **Open File** for an existing model or start on the empty canvas. Above the diagram, choose
+**Design** for stencils, **Outline** for the current sheet, or **Workflows** for declared paths.
+On a narrow screen, **Stencils** and **Inspector** open alongside or below the diagram. **Canvas**
+closes the panel. **More commands** contains **Document**, **Review**, **Export**, **Report** and **Tidy**.
+
+Use **Search Studio** to find an element or flow across pages or run an action such as **Fit diagram**.
+Model matches appear before actions. Use the arrow keys and `Enter` to choose a result. In the browser,
+`Cmd+K` or `Ctrl+K` focuses search and `Escape` returns to the previous control. In VS Code, click
+the search field so the editor keeps its own keybindings.
 
 With an engine connected, **Explore webshop** opens a read-only example. Follow the checkout audit
 path and compare the sample acceptance with its reclassified finding. Close the review to return to
@@ -37,6 +43,38 @@ Click a stencil to place it and type a name, or drag it to an exact position. St
 Search by service or role, such as `aws queue`, `gcp bucket`, or `k8s webhook`. Use the arrow keys to
 choose a result, `Enter` to place it, or `Escape` to clear the search. Star a stencil for **Favorites**.
 Use **Packs** to hide or restore groups; hidden packs are excluded from search but this does not disable analysis rules.
+
+On a wide screen, **Collapse stencils** leaves a strip of favorites and generic stencils. Click or drag
+an icon to place it. **Expand stencils** restores your search. Studio remembers the collapsed state.
+
+### Boundaries and detail
+
+Draw one trust boundary fully inside another to nest them. Partial overlaps do not create a parent.
+For an explicit relationship, select the inner boundary's label and choose **Parent boundary** in the
+inspector. This sets `Boundary` without moving the drawing. The outline lists children under their
+parent. Dragging a boundary by its label moves its descendants and internal route points together.
+
+Outer frames are dotted and inner or standalone frames are dashed. Studio assigns colors automatically.
+Choose a **Boundary color** swatch to save a `BoundaryColor` override, or **Auto** to remove it.
+Colors identify boundaries; they do not indicate risk or grant trust.
+
+On a page with boundaries or service groups, use the controls above the diagram:
+
+| Control | What changes |
+| --- | --- |
+| **Zones** | Summarizes multiple components in a boundary while keeping its child zones distinct. |
+| **Services** | Combines components with the same **Service group** (`ServiceGroup`) within a single zone. A group is not a trust boundary. |
+| **Components** | Restores the editable shapes, ports and routes in their authored positions. |
+| **Overview** | Clears the selection and local overrides and fits the page. The starting level is Services for grouped pages and Components otherwise. |
+
+Use the button on a boundary to change just that region. **One card** folds an outer boundary and its
+descendants together. **Mixed** indicates local detail choices. Open a summary card to inspect its
+members or drill down. Select a connector label to see the individual flows, directions and crossings.
+A call between sibling zones crosses their individual boundaries, not their shared parent.
+
+Following a workflow step temporarily reveals its endpoints. Switching detail does not change the
+saved graph, undo history, analysis or threat references. Edit the **Service group** field on one or
+more components to define groups; clear it to ungroup them.
 
 ### Drawing data flows
 
@@ -100,7 +138,7 @@ workspace**, you can still undo the clear after a reload if the workspace is sti
 
 ### Reviewing a large model
 
-Use **Go to flow** (`F#`, beside the canvas search) to browse all sheets by stable flow ID. Type `F8` for exact matches,
+Use **Go to flow** (`F#`, beside **Search Studio**) to browse all sheets by stable flow ID. Type `F8` for exact matches,
 not `F80`. Results show the sheet, connector label, and both endpoints. When a sheet-local number is also a stable ID
 elsewhere, the stable match comes first. Choose the row or press `Enter` to open its sheet and highlight the arrow
 and both ends. Ordinary canvas search also matches names, kinds, pages, and flow endpoints.
@@ -122,7 +160,8 @@ Other editors may discard TMForge-specific state. A file with no declarations st
 Open it to browse the sheet's inventory or see objects grouped by boundary. This is not execution order. Select a row to
 inspect the object or both ends of a flow. **Model order** follows the file; **Name order** sorts by name.
 **Boundary-crossing only** filters the list without renumbering it. Use the previous/next controls or
-`Alt+Up` / `Alt+Down` to step through flows. Click blank canvas to clear highlights.
+`Alt+Up` / `Alt+Down` to step through flows. Click blank canvas to clear highlights. Press `Escape`
+in the outline or workflow navigator to close it and return focus to its button.
 
 ### The inspector
 
@@ -151,7 +190,7 @@ links, and HTML model reports. They do not change findings or record risk accept
 
 ## Validating against the engine
 
-Open **Analysis Rules** to choose checks before the first run, or choose **Analyze** to check all
+Open **Analysis Rules** (**Rules** on smaller screens) to choose checks before the first run, or choose **Analyze** to check all
 pages and open **Results**. Both tabs share the space normally used by the stencil palette. Switch
 between **Rules** and **Results** with the tabs or the left and right arrow keys while a tab has
 focus. Each list keeps its search, filters and scroll position. Switching tabs also keeps open rule
@@ -184,10 +223,10 @@ row, filters and scroll position. Manual threats have no rule link.
 
 On tablets, the queue and inspector take turns beside the diagram. On phones, switch between
 **Rules**, **Results**, **Diagram** and **Properties**. Choose **Results** or press `Escape` in the inspector to
-return to the selected row with the same filters. **Exit review** brings back the palette and your
+return to the selected row with the same filters. **Exit review** brings back the workspace and your
 minimap preference. Model-wide and unresolved findings do not invent a selection.
 
-Open **Analysis Results** from the canvas to revisit the last run without analyzing again.
+Open **Analysis Results** (**Results** on smaller screens) above the diagram to revisit the last run without analyzing again.
 If the model has changed since the last run, choose **Re-run analysis**. The previous results stay
 available until a new run succeeds. When the engine is unavailable, you can still draw and save the
 current JSON workspace, but offline authoring does not check the model for security findings.

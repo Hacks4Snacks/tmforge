@@ -43,6 +43,8 @@ describe('CanvasSearch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go to flow' }));
     expect(screen.getAllByRole('option')).toHaveLength(1);
     expect(screen.getByRole('option')).toHaveTextContent('login request');
+    fireEvent.click(screen.getByRole('button', { name: 'Go to flow' }));
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
   it('browses only flows by stable address and gives canonical hits precedence over local labels', () => {

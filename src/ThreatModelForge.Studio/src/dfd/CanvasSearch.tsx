@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { StudioIcon } from './icons';
 import { compareNatural, type SearchItem } from './outline';
 export type { SearchItem } from './outline';
 
@@ -82,6 +83,7 @@ export function CanvasSearch({ items, onJump, actions = [], shortcut = false }: 
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const start = Math.floor(selected / MAX_RESULTS) * MAX_RESULTS;
   const visible = matches.slice(start, start + MAX_RESULTS);
+  const firstCommand = visible.findIndex(item => 'run' in item);
   const selectedId = matches.length ? `${listId}-${selected}` : undefined;
   useEffect(() => {
     if (selectedId) document.getElementById(selectedId)?.scrollIntoView?.({ block: 'nearest' });
@@ -100,6 +102,7 @@ export function CanvasSearch({ items, onJump, actions = [], shortcut = false }: 
       if (!event.currentTarget.contains(event.relatedTarget)) { close(); returnFocus.current = null; }
     }}>
       <div className="canvas-search-field">
+      <StudioIcon name="inspect" />
       <input
         ref={input}
         className="canvas-search-input"
@@ -135,7 +138,7 @@ export function CanvasSearch({ items, onJump, actions = [], shortcut = false }: 
         }}
       />
       <button type="button" className="flow-index-toggle" aria-label="Go to flow" aria-pressed={flowIndex} title="Go to flow across sheets"
-        onClick={() => { setFlowIndex(!flowIndex); setQuery(''); setActive(0); input.current?.focus(); }}>F#</button>
+        onClick={() => { input.current?.focus(); setBrowsing(false); setFlowIndex(!flowIndex); setQuery(''); setActive(0); }}>F#</button>
       </div>
       {expanded ? (
         <div className="canvas-search-results">{flowIndex && <div className="flow-index-heading">Flow index <span>{matches.length}</span></div>}
@@ -144,17 +147,20 @@ export function CanvasSearch({ items, onJump, actions = [], shortcut = false }: 
             <li className="canvas-search-empty">No matches</li>
           ) : (
             visible.map((item, index) => (
-              <li key={'run' in item ? `action:${item.name}` : `${item.pageId}:${item.id}`} role="option" id={`${listId}-${start + index}`} aria-selected={start + index === selected}
-                className="canvas-search-item" onMouseDown={event => event.preventDefault()} onClick={() => jump(item)}>
-                {'run' in item ? <span className="canvas-search-action">{item.name}<span className="canvas-search-meta">Action</span></span> : <>
-                  <span className="canvas-search-name">{item.name}</span>
-                  <span className="canvas-search-meta">
-                    {KIND_LABEL[item.kind] ?? item.kind} · {item.pageName}
-                    {item.alias && !item.name.toLowerCase().startsWith(`${item.alias.toLowerCase()}:`) && ` · ${item.alias}`}
-                  </span>
-                  {item.endpoints && <span className="canvas-search-meta">{item.endpoints}</span>}
-                </>}
-              </li>
+              <Fragment key={'run' in item ? `action:${item.name}` : `${item.pageId}:${item.id}`}>
+                {index === firstCommand && <li role="presentation" className="canvas-search-heading">Actions</li>}
+                <li role="option" id={`${listId}-${start + index}`} aria-selected={start + index === selected}
+                  className="canvas-search-item" onMouseDown={event => event.preventDefault()} onClick={() => jump(item)}>
+                  {'run' in item ? <span className="canvas-search-action">{item.name}</span> : <>
+                    <span className="canvas-search-name">{item.name}</span>
+                    <span className="canvas-search-meta">
+                      {KIND_LABEL[item.kind] ?? item.kind} · {item.pageName}
+                      {item.alias && !item.name.toLowerCase().startsWith(`${item.alias.toLowerCase()}:`) && ` · ${item.alias}`}
+                    </span>
+                    {item.endpoints && <span className="canvas-search-meta">{item.endpoints}</span>}
+                  </>}
+                </li>
+              </Fragment>
             ))
           )}
         </ul>{matches.length > MAX_RESULTS && <div className="search-paging">

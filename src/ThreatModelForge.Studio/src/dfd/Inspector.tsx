@@ -1,4 +1,6 @@
 import { MAX_WAYPOINTS } from './mapping';
+import { BOUNDARY_COLORS } from './outline';
+import { boundaryParents, resolveBoundary } from './autosize';
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { DfdEdge, DfdNode, TmForgeNote } from './types';
 import type { PropertyDescriptorInfo, StencilInfo } from './engineClient';
@@ -72,6 +74,7 @@ function useTextHistory(begin: () => void) {
 
 interface InspectorProps {
   railControls?: React.ReactNode;
+  boundaries?: DfdNode[];
   /** Every selected element: none, one, or many. */
   nodes: DfdNode[];
   /** Every selected data flow: none, one, or many. */
@@ -114,6 +117,8 @@ interface InspectorProps {
  * on a mixed selection never flattens the values it is showing.
  */
 function PropertyFields(props: {
+  boundaries?: DfdNode[];
+  selectedIds?: string[];
   /** The DFD primitive whose schema to render: 'process' | 'datastore' | 'external' | 'flow'. */
   appliesTo: string;
   /** The custom properties of each selected element or flow, one bag per item. */
@@ -133,11 +138,32 @@ function PropertyFields(props: {
   const keyHint = useId();
   const history = useTextHistory(onBeginEdit);
 
-  const schemaFor = schema.filter((descriptor) => descriptor.appliesTo === appliesTo && descriptor.name !== REVIEW_CONTEXT);
-  const schemaNames = new Set([REVIEW_CONTEXT, ...schemaFor.map((descriptor) => descriptor.name)]);
+  const dedicated = new Set([REVIEW_CONTEXT]);
+  const boundary = appliesTo === 'boundary';
+  if (appliesTo !== 'flow') dedicated.add(boundary ? 'BoundaryColor' : 'ServiceGroup');
+  if (boundary && props.boundaries) dedicated.add('Boundary');
+  const schemaFor = schema.filter((descriptor) => descriptor.appliesTo === appliesTo && !dedicated.has(descriptor.name));
+  const schemaNames = new Set([...dedicated, ...schemaFor.map((descriptor) => descriptor.name)]);
   const custom = customKeys(selection, schemaNames);
   const reserved = [...schemaNames].find(name => name.toLowerCase() === newKey.trim().toLowerCase());
   const context = summarizeProperty(selection, REVIEW_CONTEXT);
+  const service = summarizeProperty(selection, 'ServiceGroup');
+  const color = summarizeProperty(selection, 'BoundaryColor');
+  const parent = summarizeProperty(selection, 'Boundary');
+  const parentId = resolveBoundary(props.boundaries ?? [], parent.value)?.id;
+  const parents = boundary && props.boundaries ? boundaryParents(props.boundaries) : new Map<string, string>();
+  const choices = props.boundaries?.filter(candidate => {
+    let current: string | undefined = candidate.id;
+    while (current) {
+      if (props.selectedIds?.includes(current)) return false;
+      current = parents.get(current);
+    }
+    return true;
+  });
+  const choose = (key: string, value: string) => {
+    onBeginEdit();
+    if (value) onSet(key, value); else onRemove(key);
+  };
   const prompt = appliesTo === 'flow' ? 'What does this transfer let the receiver do?'
     : appliesTo === 'boundary' ? 'What trust assumption changes here?' : 'What responsibility does this component own?';
 
@@ -173,6 +199,31 @@ function PropertyFields(props: {
 
   return (
     <div className="inspector-props">
+      {boundary && choices && (choices.length > 0 || parent.value || parent.mixed) && <label className="inspector-field">
+        <span>Parent boundary</span>
+        <select value={parent.mixed ? MIXED : parentId ?? parent.value} onChange={event => choose('Boundary', event.target.value)}>
+          {parent.mixed && <option value={MIXED} disabled>{MIXED_LABEL}</option>}
+          <option value="">Automatic (containment)</option>
+          {parent.value && !choices.some(choice => choice.id === parentId) && <option disabled value={parentId ?? parent.value}>{parent.value}</option>}
+          {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.data.label || choice.id}</option>)}
+        </select>
+      </label>}
+      {boundary && <div className="inspector-field">
+        <span>Boundary color</span>
+        <div className="boundary-swatches" role="group" aria-label="Boundary color">
+          {['', ...BOUNDARY_COLORS].map(value => <button key={value} type="button"
+            aria-label={value || 'Automatic color'} title={value || 'Automatic color'} aria-pressed={!color.mixed && value === color.value}
+            style={value ? { backgroundColor: `var(--zone-${value})` } : undefined}
+            onClick={() => { if (color.mixed || value !== color.value) choose('BoundaryColor', value); }}>
+            {!value && 'Auto'}
+          </button>)}
+        </div>
+      </div>}
+      {!boundary && appliesTo !== 'flow' && <label className="inspector-field">
+        <span>Service group</span>
+        <input value={service.value} placeholder={service.mixed ? MIXED_LABEL : 'Ungrouped'}
+          {...history.bind(value => value ? onSet('ServiceGroup', value) : onRemove('ServiceGroup'))} />
+      </label>}
       <label className="inspector-field">
         <span>Review context</span>
         <textarea rows={3} value={context.value} placeholder={context.mixed ? MIXED_LABEL : prompt}
@@ -464,6 +515,8 @@ export function Inspector(props: InspectorProps) {
       <PropertyFields
         key={nodeIds.join(',')}
         appliesTo={baseKind}
+        boundaries={baseKind === 'boundary' ? props.boundaries : undefined}
+        selectedIds={nodeIds}
         selection={nodes.map((n) => n.data.properties ?? {})}
         schema={props.propertySchema}
         onSet={(key, value) => props.onSetNodeProperty(nodeIds, key, value)}

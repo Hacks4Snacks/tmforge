@@ -226,6 +226,41 @@ describe('Contextual review controls', () => {
     target: { files: [{ name: 'analysis.json', size: contents.length, text: async () => contents }] },
   });
 
+  it('explores nested diagram detail and workflow steps without editing the saved graph', async () => {
+    const grouped = chain();
+    grouped.elements[0].properties = { ServiceGroup: 'Intake' };
+    grouped.elements[1].properties = { ServiceGroup: 'Intake' };
+    grouped.elements.push({ id: 'zone', kind: 'boundary', name: 'API', x: -30, y: -45, width: 380, height: 160 },
+      { id: 'platform', kind: 'boundary', name: 'Platform', x: -60, y: -90, width: 450, height: 250 });
+    await mountEditor(grouped);
+    const levels = within(screen.getByRole('group', { name: 'Diagram detail' }));
+    expect(levels.getByRole('button', { name: 'Services' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /Intake.*2 components/ })).toBeInTheDocument();
+    fireEvent.click(levels.getByRole('button', { name: 'Zones' }));
+    expect(screen.getByRole('button', { name: /API.*2 components/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Detail for Platform' }));
+    fireEvent.click(screen.getByRole('button', { name: 'One card' }));
+    expect(canvasNodeIds()).toHaveLength(2);
+    expect(levels.getByText('Mixed', { selector: 'span' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Platform.*2 components/ }));
+    expect(screen.getByRole('dialog', { name: 'Platform' })).toHaveTextContent('a to b');
+    fireEvent.click(screen.getByRole('button', { name: 'Close details' }));
+    attach(JSON.stringify(ledger));
+    fireEvent.click(await screen.findByRole('button', { name: 'Workflows' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Start: a to b/ }));
+    expect(canvasNodeIds()).toEqual(expect.arrayContaining(['a', 'b', 'platform', 'zone']));
+    expect(within(inspector()).getByLabelText('Label')).toHaveValue('a to b');
+    fireEvent.click(levels.getByRole('button', { name: 'Services' }));
+    expect(canvasNodeIds()).toEqual(expect.arrayContaining(['a', 'b']));
+    expect(within(inspector()).getByLabelText('Label')).toHaveValue('a to b');
+    fireEvent.click(levels.getByRole('button', { name: 'Overview' }));
+    expect(screen.getByRole('button', { name: /Intake.*2 components/ })).toBeInTheDocument();
+    fireEvent.click(levels.getByRole('button', { name: 'Components' }));
+    expect(canvasNodeIds().sort()).toEqual(['a', 'b', 'c', 'platform', 'zone']);
+    expect(undoButton()).toBeDisabled();
+    await expectPersisted({ elements: ['a', 'b', 'c', 'zone', 'platform'], flows: ['ab', 'bc'] });
+  });
+
   it('hides Outline on an empty sheet and restores it collapsed for a boundary-only sheet', async () => {
     await mountEditor(chain());
     const outline = () => screen.queryByTitle(/List this page's flows/);
@@ -263,6 +298,16 @@ describe('Contextual review controls', () => {
     attach('{');
     await screen.findByText('The workflow ledger is not valid JSON.');
     expect(screen.getByRole('button', { name: /^Start: a to b/ })).toBeEnabled();
+    expect(undoButton()).toBeDisabled();
+  });
+
+  it('returns from analysis to the workflow trigger only after a successful attachment', async () => {
+    await mountEditor(model);
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis Rules' }));
+    fireEvent.change(screen.getByLabelText('Open workflow ledger'), { target: { files: [] } });
+    expect(screen.getByRole('tab', { name: 'Rules' })).toHaveFocus();
+    attach(JSON.stringify(ledger));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Workflows' })).toHaveFocus());
     expect(undoButton()).toBeDisabled();
   });
 
@@ -1172,6 +1217,9 @@ describe('Analysis result freshness', () => {
     fireEvent.keyDown(results, { key: 'ArrowLeft' });
     expect(rules).toHaveFocus();
     expect(search).toHaveValue('ledger');
+    search.focus();
+    await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+    expect(search).toHaveFocus();
     expect(help).toBeVisible();
     expect(results).toHaveAttribute('aria-selected', 'false');
     expect(finding).not.toBeVisible();

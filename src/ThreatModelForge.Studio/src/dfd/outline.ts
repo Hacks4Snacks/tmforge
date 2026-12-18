@@ -1,4 +1,4 @@
-import { declaredBoundary, rectOf, resolveBoundary } from './autosize';
+import { boundaryParents, declaredBoundary, rectOf, resolveBoundary } from './autosize';
 import type { PageGraph } from './mapping';
 import type { DfdEdge, DfdNode, TmForgeModel } from './types';
 
@@ -22,6 +22,7 @@ export type OutlineOrder = 'model' | 'name';
 export interface OutlineObject {
   id: string;
   name: string;
+  service?: string;
   /** The node type: `process`, `datastore`, or `external`. */
   kind: string;
   /** How many flows touch this object, so an unconnected object stands out. */
@@ -32,8 +33,28 @@ export interface OutlineObject {
 export interface OutlineGroup {
   /** The boundary node id, or the empty string for objects outside every boundary. */
   id: string;
+  parentId?: string;
+  color?: string;
   name: string;
   objects: OutlineObject[];
+}
+
+export interface Zone extends OutlineGroup {
+  children: Zone[];
+  count: number;
+}
+
+export function zoneTree(groups: OutlineGroup[]): Zone[] {
+  const zones = new Map<string, Zone>(groups.map(group => [group.id, { ...group, children: [], count: group.objects.length }]));
+  const roots: Zone[] = [];
+  for (const zone of zones.values()) {
+    const parent = zone.parentId ? zones.get(zone.parentId) : undefined;
+    (parent?.children ?? roots).push(zone);
+    for (let ancestor = parent; ancestor; ancestor = ancestor.parentId ? zones.get(ancestor.parentId) : undefined) {
+      ancestor.count += zone.objects.length;
+    }
+  }
+  return roots;
 }
 
 /** One flow in the outline, with its position in the review order and the boundaries it crosses. */
@@ -61,6 +82,41 @@ const UNNAMED_FLOW = 'data flow';
 const UNNAMED_OBJECT = '(unnamed)';
 /** The group heading for objects that sit outside every trust boundary. */
 export const NO_BOUNDARY_GROUP = 'Outside any trust boundary';
+
+export const BOUNDARY_COLORS = ['blue', 'teal', 'violet', 'ochre', 'rose', 'cyan', 'green', 'indigo'];
+
+function boundaryColors(boundaries: DfdNode[]) {
+  const colors = new Map<string, string>();
+  for (const boundary of boundaries) {
+    const color = boundary.data.properties?.BoundaryColor;
+    if (color && BOUNDARY_COLORS.includes(color)) colors.set(boundary.id, color);
+  }
+  const used = new Set(colors.values());
+  const ids = boundaries.map(boundary => boundary.id).sort();
+  ids.forEach((id, index) => {
+    const preferred = BOUNDARY_COLORS[index];
+    if (preferred && !colors.has(id) && !used.has(preferred)) {
+      colors.set(id, preferred);
+      used.add(preferred);
+    }
+  });
+  const available = BOUNDARY_COLORS.filter(color => !used.has(color));
+  let repeated = 0;
+  for (const id of ids) {
+    if (!colors.has(id)) colors.set(id, available.shift() ?? BOUNDARY_COLORS[repeated++ % BOUNDARY_COLORS.length]);
+  }
+  return colors;
+}
+
+export function styleBoundaries(nodes: DfdNode[], groups: OutlineGroup[]): DfdNode[] {
+  const colors = new Map(groups.map(group => [group.id, group.color]));
+  const outer = new Set(groups.map(group => group.parentId));
+  return nodes.map(node => node.type !== 'boundary' ? node : {
+    ...node,
+    className: outer.has(node.id) ? `${node.className ?? ''} outer-boundary` : node.className,
+    style: { ...node.style, '--boundary': `var(--zone-${colors.get(node.id)})` },
+  });
+}
 
 /**
  * Compares two names the way a reader does, so `F2` sorts before `F10` instead of after it. Digit
@@ -287,9 +343,7 @@ function boundariesHolding(node: DfdNode, boundaries: DfdNode[]): Set<string> {
     }
   }
   const declared = resolveBoundary(boundaries, declaredBoundary(node));
-  if (declared) {
-    inside.add(declared.id);
-  }
+  if (declared) inside.add(declared.id);
   return inside;
 }
 
@@ -329,6 +383,8 @@ function ordered<T>(items: T[], order: OutlineOrder, name: (item: T) => string):
  */
 export function buildOutline(nodes: DfdNode[], edges: DfdEdge[], order: OutlineOrder = 'model'): ModelOutline {
   const boundaries = nodes.filter((n) => n.type === 'boundary');
+  const parents = boundaryParents(boundaries);
+  const colors = boundaryColors(boundaries);
   const objects = nodes.filter((n) => n.type !== 'boundary');
 
   const flowCounts = new Map<string, number>();
@@ -342,11 +398,17 @@ export function buildOutline(nodes: DfdNode[], edges: DfdEdge[], order: OutlineO
   const members = new Map<string, OutlineObject[]>();
   for (const node of objects) {
     const holding = boundariesHolding(node, boundaries);
-    inside.set(node.id, holding);
     const owner = owningBoundary(node, boundaries, holding);
+    for (const id of holding) {
+      const parent = parents.get(id);
+      if (parent) holding.add(parent);
+    }
+    inside.set(node.id, holding);
+    const service = node.data.properties?.ServiceGroup;
     const entry: OutlineObject = {
       id: node.id,
       name: nodeName(node),
+      service: typeof service === 'string' ? service.trim() || undefined : undefined,
       kind: (node.type as string) ?? 'process',
       flowCount: flowCounts.get(node.id) ?? 0,
     };
@@ -360,6 +422,8 @@ export function buildOutline(nodes: DfdNode[], edges: DfdEdge[], order: OutlineO
 
   const groups: OutlineGroup[] = ordered(boundaries, order, nodeName).map((boundary) => ({
     id: boundary.id,
+    parentId: parents.get(boundary.id),
+    color: colors.get(boundary.id),
     name: nodeName(boundary),
     objects: ordered(members.get(boundary.id) ?? [], order, (o) => o.name),
   }));

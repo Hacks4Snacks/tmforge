@@ -27,6 +27,42 @@ export async function checkReview(page, origin = 'http://localhost:5199/') {
   await page.waitForFunction(() => document.querySelectorAll('.edge-label').length === 4 && document.querySelector('.edge-leader'));
   const labels = page.locator('button.edge-label');
   for (const label of await labels.all()) await label.click({ trial: true });
+  const diagram = page.locator('.canvas-flow');
+  if (width > 880) {
+    const expanded = await diagram.boundingBox();
+    await button('Collapse stencils').click();
+    assert((await diagram.boundingBox()).width > expanded.width);
+    await button('Place Process').click({ trial: true });
+    await button('Expand stencils').click();
+  }
+  const studioSearch = page.getByRole('combobox', { name: 'Search model and actions' });
+  await page.keyboard.press('ControlOrMeta+k');
+  assert(await studioSearch.evaluate(input => input === document.activeElement));
+  await studioSearch.fill('fit diagram');
+  await studioSearch.press('Enter');
+  const sheetFits = () => {
+    const pane = document.querySelector('.canvas-flow').getBoundingClientRect();
+    return Array.from(document.querySelectorAll('.react-flow__node')).every(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.left >= pane.left && rect.right <= pane.right && rect.top >= pane.top && rect.bottom <= pane.bottom;
+    });
+  };
+  await page.waitForFunction(sheetFits);
+  if (width === 1400) {
+    const desktop = page.viewportSize();
+    await page.setViewportSize({ width: 320, height: 660 });
+    await page.waitForFunction(sheetFits);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth), true);
+    await page.setViewportSize(desktop);
+    await page.waitForFunction(sheetFits);
+  }
+  const outline = page.getByRole('button', { name: /^Outline/ });
+  await outline.click();
+  await page.getByRole('complementary', { name: 'Model outline' }).waitFor();
+  assert.equal(await page.locator('.palette').isVisible(), false);
+  await page.waitForFunction(sheetFits, undefined, { timeout: 2000 });
+  await button('Close navigator').press('Escape');
+  assert(await outline.evaluate(trigger => trigger === document.activeElement));
   assert.equal(await button('Undo').isDisabled(), true);
   await page.locator('.save-status.clean').waitFor({ state: 'attached' });
   const tidyOption = async name => {
@@ -190,6 +226,98 @@ export async function checkReview(page, origin = 'http://localhost:5199/') {
   assert.equal(await button('Undo').isDisabled(), true);
 }
 
+export async function checkDiagramDetail(page, origin = 'http://localhost:5199/') {
+  const button = name => page.getByRole('button', { name, exact: true });
+  const levels = page.getByRole('group', { name: 'Diagram detail' });
+  const choose = async level => {
+    const select = levels.locator('select');
+    if (await select.isVisible()) await select.selectOption(level);
+    else await levels.getByRole('button', { name: level }).click();
+  };
+  const model = { schema: 'tmforge-json', version: '0.1', elements: [
+    { id: 'rp', kind: 'boundary', name: 'Resource provider', x: 290, y: 30, width: 710, height: 430 },
+    { id: 'front', kind: 'boundary', name: 'Frontends', x: 320, y: 80, width: 230, height: 340 },
+    { id: 'back', kind: 'boundary', name: 'Backends', x: 720, y: 80, width: 240, height: 340, properties: { BoundaryColor: 'violet' } },
+    { id: 'user', kind: 'external', name: 'Client', x: 30, y: 200, width: 140, height: 80 },
+    { id: 'api', kind: 'process', name: 'Gateway', x: 360, y: 180, width: 140, height: 120 },
+    { id: 'orders', kind: 'process', name: 'Orders', x: 770, y: 128, width: 140, height: 110, properties: { ServiceGroup: 'Fulfillment' } },
+    { id: 'worker', kind: 'process', name: 'Worker', x: 770, y: 285, width: 140, height: 110, properties: { ServiceGroup: 'Fulfillment' } },
+    { id: 'store', kind: 'datastore', name: 'Records', x: 1110, y: 200, width: 150, height: 80 },
+  ], flows: [
+    { id: 'enter', name: 'Submit', source: 'user', target: 'api' },
+    { id: 'call', name: 'Order', source: 'api', target: 'orders' },
+    { id: 'reply', name: 'Status', source: 'worker', target: 'api' },
+    { id: 'internal', name: 'Dispatch', source: 'orders', target: 'worker' },
+    { id: 'write', name: 'Save order', source: 'worker', target: 'store' },
+  ] };
+  await page.goto(origin);
+  await page.locator('input[type=file][accept*=".tm7"]').setInputFiles({
+    name: 'detail.tmforge.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(model)),
+  });
+  await button('2 flows').waitFor();
+  const colors = () => page.locator('.canvas .dfd-boundary').evaluateAll(regions => regions.map(region => getComputedStyle(region).borderColor).sort());
+  const initial = await colors();
+  assert.equal(new Set(initial).size, 3);
+  assert.equal(await page.locator('.canvas .outer-boundary').count(), 1);
+  assert.equal(await page.locator('.canvas .react-flow__edge-path[marker-start][marker-end]').count(), 1);
+  assert.equal(await button('2 flows').getAttribute('title'), 'Crosses Frontends, Backends');
+  await button('2 flows').click();
+  const panel = page.locator('.detail-panel');
+  assert.match(await panel.innerText(), /Crosses Frontends · Backends/);
+  assert.doesNotMatch(await panel.innerText(), /Resource provider/);
+  await page.keyboard.press('Escape');
+  await choose('Zones');
+  await button('Detail for Resource provider').click();
+  await button('One card').click();
+  await page.locator('.detail-card').filter({ hasText: 'Resource provider' }).click();
+  assert.match(await panel.innerText(), /Dispatch/);
+  await panel.getByRole('button', { name: 'Services', exact: true }).click();
+  await page.locator('.detail-card').filter({ hasText: 'Fulfillment' }).click();
+  await button('Show its components').click();
+  await button('Dispatch').waitFor();
+  await choose('Components');
+  await page.locator('.canvas .dfd-node').first().waitFor();
+  await page.waitForFunction(count => document.querySelectorAll('.canvas .react-flow__edge-path').length === count, model.flows.length);
+  assert.deepEqual(await colors(), initial);
+  assert.equal(await page.locator('.canvas .react-flow__node').count(), model.elements.length);
+  assert.equal(await page.locator('.canvas .react-flow__edge').count(), model.flows.length);
+  if (page.viewportSize().width > 880) {
+    const positions = () => page.locator('.canvas .react-flow__node').evaluateAll(nodes => Object.fromEntries(nodes.map(node => {
+      const transform = new DOMMatrixReadOnly(node.style.transform);
+      return [node.dataset.id, [transform.e, transform.f]];
+    })));
+    const before = await positions();
+    const label = page.locator('[data-id="rp"] .dfd-boundary-label');
+    await label.click();
+    await page.locator('.inspector').waitFor();
+    await label.hover();
+    const box = await label.boundingBox();
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 40, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForFunction(start => new DOMMatrixReadOnly(document.querySelector('.canvas [data-id="rp"]').style.transform).e !== start, before.rp[0]);
+    const after = await positions();
+    const delta = id => after[id].map((value, index) => value - before[id][index]);
+    assert.notDeepEqual(delta('rp'), [0, 0]);
+    for (const id of ['front', 'back', 'api', 'orders', 'worker']) assert.deepEqual(delta(id), delta('rp'));
+    for (const id of ['user', 'store']) assert.deepEqual(delta(id), [0, 0]);
+    await button('Undo').click();
+    await page.locator('.save-status.clean').waitFor({ state: 'attached' });
+    assert.deepEqual(await positions(), before);
+  }
+  await button('Overview').click();
+  await button('2 flows').waitFor();
+  await page.waitForFunction(() => {
+    const pane = document.querySelector('.canvas-flow').getBoundingClientRect();
+    const cards = [...document.querySelectorAll('.detail-card')].map(card => card.getBoundingClientRect());
+    const left = Math.min(...cards.map(card => card.left)), right = Math.max(...cards.map(card => card.right));
+    return Math.abs((pane.left + pane.right) - (left + right)) < 4;
+  });
+  assert(await button('Undo').isDisabled());
+  assert(await page.locator('.save-status.clean').isVisible());
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { chromium } = createRequire(import.meta.url)('playwright-core');
   const browser = await chromium.launch({ channel: 'chrome' });
@@ -199,6 +327,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         const page = await browser.newPage({ viewport: { width, height }, colorScheme, deviceScaleFactor: width === 700 ? 2 : 1 });
         page.setDefaultTimeout(15000);
         await checkReview(page, process.argv[2]);
+        await checkDiagramDetail(page, process.argv[2]);
         console.log(`${colorScheme} ${width}x${height}: passed`);
         await page.close();
       }

@@ -6,6 +6,7 @@ import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
 import { FlowEdge, FlowLanesContext } from './edges/FlowEdge';
 import type { ModelReviewChange } from './engineClient';
 import { flowLaneOffsets, type PageGraph } from './mapping';
+import { buildOutline, styleBoundaries } from './outline';
 import type { DfdEdge, DfdNode } from './types';
 
 const nodeTypes = { process: ShapeNode, datastore: ShapeNode, external: ShapeNode, boundary: TrustBoundaryNode };
@@ -34,7 +35,7 @@ function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: 
       <FlowLanesContext.Provider value={flowLaneOffsets(page.edges)}>
       <ReactFlow<DfdNode, DfdEdge>
         id={canvasId}
-        nodes={page.nodes.map((node) => ({ ...node, selected: highlighted.has(node.id), className: highlighted.has(node.id) ? 'review-highlight' : '' }))}
+        nodes={styleBoundaries(page.nodes.map((node) => ({ ...node, selected: highlighted.has(node.id), className: highlighted.has(node.id) ? 'review-highlight' : '' })), buildOutline(page.nodes, []).groups)}
         edges={page.edges.map((edge) => ({ ...edge, selected: highlighted.has(edge.id), className: highlighted.has(edge.id) ? 'review-highlight' : '' }))}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}

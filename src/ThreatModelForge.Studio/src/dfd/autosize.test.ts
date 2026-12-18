@@ -163,11 +163,11 @@ describe('boundaryTitleRect', () => {
     expect(narrow.x + narrow.w).toBeLessThanOrEqual(130);
   });
 
-  it('fills the remaining width once the name wraps, matching how the pill is laid out', () => {
+  it('reserves space for the detail button when a boundary title wraps', () => {
     const long = 'Ironic pod network namespace (dual-homed) [network namespace]';
     const title = boundaryTitleRect({ x: 0, y: 0, w: 300, h: 400 }, long);
     expect(title.h).toBeGreaterThan(17); // it wraps...
-    expect(title.w).toBe(300 - 14); // ...so it is laid out at the full remaining width
+    expect(title.w).toBe(300 - 14 - 30);
     // A name that fits on one line only takes the width it needs.
     expect(boundaryTitleRect({ x: 0, y: 0, w: 300, h: 400 }, 'TB5').w).toBeLessThan(80);
   });

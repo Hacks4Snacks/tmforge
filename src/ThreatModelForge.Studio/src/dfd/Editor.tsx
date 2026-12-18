@@ -21,24 +21,26 @@ import {
   type EdgeTypes,
   type DefaultEdgeOptions,
   type EdgeChange,
+  type OnNodeDrag,
   type Rect,
   type XYPosition,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { DragEvent as ReactDragEvent } from 'react';
-import { ShapeNode } from './nodes/ShapeNode';
 import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
 import { Palette } from './Palette';
 import { Toolbar } from './Toolbar';
 import { Inspector } from './Inspector';
-import { MapIcon, RailIcon, StencilIcon } from './icons';
+import { MapIcon, RailIcon, StencilIcon, StudioIcon } from './icons';
 import { AnalysisSettings } from './AnalysisSettings';
 import { FALLBACK_PACKS, FALLBACK_STENCILS } from './stencils';
 import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlineEngine, probeEngine, toBase64, WasmEngineClient, type AnalysisReportFormat, type Finding, type FormatInfo, type IEngineClient, type PackInfo, type PreflightResult, type PropertyDescriptorInfo, type RuleBundle, type RuleInfo, type RulePackInfo, type RuleSource, type StencilInfo, type Threat } from './engineClient';
 import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatEdit, type ThreatScopeOption } from './ThreatsPanel';
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline, WorkflowLedgerPicker, WorkflowNavigator, useWorkflowReview } from './ModelOutline';
-import { buildOutline, buildReviewIndex, compactWorkflowGuide, resolveEmbeddedPaths, type OutlineOrder } from './outline';
+import { DetailContext, DiagramDetail, DiagramNode, useDiagramDetail } from './DiagramDetail';
+import { atLevel, type Detail } from './detail';
+import { buildOutline, buildReviewIndex, compactWorkflowGuide, resolveEmbeddedPaths, styleBoundaries, zoneTree, type OutlineOrder, type Zone } from './outline';
 import { DEFAULT_NODE_SIZE, analysisModelJson, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, nextRouteWaypoints, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
@@ -52,16 +54,19 @@ import { webshopReview, type WebshopReview } from './webshop';
 import { PreflightDialog } from './PreflightDialog';
 import { ShareDialog, type ShareRequest } from './ShareDialog';
 import { SHARE_PREFIX } from './shareLink';
-import { DfdActionsContext, type DfdActions, type EditorHost } from './editorContext';
+import { DfdActionsContext, DfdReadOnlyContext, type DfdActions, type EditorHost } from './editorContext';
 import { Toaster, toast } from './toast';
 import type { DfdEdge, DfdKind, DfdNode, ThreatTriage, TmForgeModel, TmForgeAnalysis, TmForgeExpectedRulePack } from './types';
 
 const nodeTypes: NodeTypes = {
-  process: ShapeNode,
-  datastore: ShapeNode,
-  external: ShapeNode,
+  process: DiagramNode,
+  datastore: DiagramNode,
+  external: DiagramNode,
   boundary: TrustBoundaryNode,
 };
+
+const noLanes = new Map<string, number>();
+const ignoreProjectionChange = () => {};
 
 const edgeTypes: EdgeTypes = {
   flow: FlowEdge,
@@ -94,6 +99,7 @@ export const RECENTS_KEY = 'tmforge.studio.recentStencils.v1';
 export const RECENTS_MAX = 6;
 /** Canvas grid pitch (px). Shared by the dotted background and snap-to-grid so they line up. */
 const GRID_SIZE = 16;
+const PAGE_FIT = { padding: 0.25, maxZoom: 1.15 };
 const DELETE_KEYS = ['Backspace', 'Delete'];
 /** Offset (px) applied to pasted/duplicated elements so a copy is visibly distinct from its source. */
 const PASTE_OFFSET = { x: GRID_SIZE * 2, y: GRID_SIZE * 2 };
@@ -596,6 +602,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const ruleQueue = useRef<HTMLDivElement>(null);
   const resultQueue = useRef<HTMLDivElement>(null);
   const reviewInspect = useRef<HTMLButtonElement>(null);
+  const focusTabOnOpen = useRef(false);
   const rememberAnalysisScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const list = event.target;
     if (analysisPanel && !linkedRuleId && !event.currentTarget.hidden && list instanceof HTMLElement && list.matches('.val-settings, .threats')) {
@@ -604,6 +611,10 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   };
   useLayoutEffect(() => {
     if (!analysisPanel) return;
+    if (focusTabOnOpen.current) {
+      focusTabOnOpen.current = false;
+      document.getElementById(`${analysisId}-${analysisPanel}-tab`)?.focus();
+    }
     const rail = showRules ? ruleQueue.current : resultQueue.current;
     const list = rail?.querySelector<HTMLElement>('.val-settings, .threats');
     const visit = restoringVisit.current;
@@ -647,7 +658,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const selectAnalysisPanel = (panel: AnalysisPanel | null) => {
     setAnalysisTrail([]);
     openAnalysisPanel(panel);
-    if (panel) requestAnimationFrame(() => document.getElementById(`${analysisId}-${panel}-tab`)?.focus());
+    const tab = panel && document.getElementById(`${analysisId}-${panel}-tab`);
+    focusTabOnOpen.current = Boolean(panel && !tab);
+    tab?.focus();
   };
   const followAnalysisLink = useCallback((from: AnalysisPanel, ruleId: string, key: string) => {
     const rail = from === 'rules' ? ruleQueue.current : resultQueue.current;
@@ -710,9 +723,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     (canvasTab.current?.getClientRects().length ? canvasTab : railTrigger).current?.focus();
   }, [railKey, railOverride, railVisible]);
   const canvasPane = useRef<HTMLDivElement>(null);
-  const labelPreview = useLabelPreview(canvasPane, nodes, edges);
   const stencilSearch = useRef<HTMLInputElement>(null);
   const openStencils = () => {
+    if (projection) changeDetail(atLevel('Components'));
     if (analysisPanel) selectAnalysisPanel(null);
     setReviewPanel(null);
     setCompactPanel('stencils');
@@ -763,6 +776,15 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   }, [hasOutline]);
   const [outlineOrder, setOutlineOrder] = useState<OutlineOrder>(loadOutlineOrder);
   const [outlineCrossingOnly, setOutlineCrossingOnly] = useState(false);
+  const outline = useMemo(() => buildOutline(nodes, edges, outlineOrder), [nodes, edges, outlineOrder]);
+  const canvasWidth = useStore(state => state.width);
+  const canvasHeight = useStore(state => state.height);
+  const portrait = canvasWidth > 0 && canvasWidth < 620 && canvasHeight > canvasWidth;
+  const diagram = useDiagramDetail(reviewDocumentKey, activePageId, outline, nodes, edges, portrait);
+  const { projection } = diagram;
+  const canvasNodes = useMemo(() => projection?.nodes ?? styleBoundaries(nodes, outline.groups), [projection, nodes, outline.groups]);
+  const visibleEdges = projection?.edges ?? edges;
+  const labelPreview = useLabelPreview(canvasPane, canvasNodes, visibleEdges, Boolean(projection));
   const analysisRequestRef = useRef(0);
   const [pendingAnalysis, setPendingAnalysis] = useState<number>();
   const [analysisAnnouncement, setAnalysisAnnouncement] = useState('');
@@ -836,7 +858,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       setActivePageId(snapshot.activePageId);
       if (snapshot.activePageId !== activePageId) {
         setSelection({ nodes: [], edges: [] });
-        window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 200 }), 0);
+        window.setTimeout(() => fitView({ ...PAGE_FIT, duration: 200 }), 0);
       }
       setThreatTriage(snapshot.threatTriage);
       setNotes(snapshot.notes);
@@ -1152,7 +1174,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       setNodes(applied.nodes);
       setEdges(applied.edges);
       setSelection({ nodes: [], edges: [] });
-      if (framePage) window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 200 }), 0);
+      if (framePage) window.setTimeout(() => fitView({ ...PAGE_FIT, duration: 200 }), 0);
     },
     [allPages, activePageId, setNodes, setEdges, beforePageVisit, fitView],
   );
@@ -1665,6 +1687,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   );
 
   const placeStencil = (stencil: StencilInfo) => {
+    if (projection) changeDetail(atLevel('Components'));
     const pane = canvasPane.current?.getBoundingClientRect();
     if (!pane) return;
     const center = screenToFlowPosition({ x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 });
@@ -1699,6 +1722,38 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     },
     [addNode, screenToFlowPosition, stencilById],
   );
+
+  const carryBoundary = useRef<((position: XYPosition) => void) | null>(null);
+  const startNodeDrag: OnNodeDrag<DfdNode> = (_, anchor, moving) => {
+    takeSnapshot();
+    carryBoundary.current = null;
+    if (!moving.some(node => node.type === 'boundary')) return;
+    const direct = new Set(moving.map(node => node.id));
+    const movingIds = new Set(direct);
+    const include = (zone: Zone) => {
+      if (movingIds.has(zone.id)) {
+        zone.objects.forEach(object => movingIds.add(object.id));
+        zone.children.forEach(child => movingIds.add(child.id));
+      }
+      zone.children.forEach(include);
+    };
+    zoneTree(outline.groups).forEach(include);
+    const carried = new Map(nodes.filter(node => movingIds.has(node.id) && !direct.has(node.id)).map(node => [node.id, node.position]));
+    const routes = new Map(edges.filter(edge => edge.data?.waypoints?.length && movingIds.has(edge.source) && movingIds.has(edge.target))
+      .map(edge => [edge.id, edge.data!.waypoints!]));
+    const origin = nodes.find(node => node.id === anchor.id)!.position;
+    carryBoundary.current = position => {
+      const translate = (point: XYPosition) => ({ x: point.x + position.x - origin.x, y: point.y + position.y - origin.y });
+      if (carried.size) setNodes(current => current.map(node => {
+        const start = carried.get(node.id);
+        return start ? { ...node, position: translate(start) } : node;
+      }));
+      if (routes.size) setEdges(current => current.map(edge => {
+        const points = routes.get(edge.id);
+        return points ? { ...edge, data: { ...edge.data, waypoints: points.map(translate) } } : edge;
+      }));
+    };
+  };
 
   const onSelectionChange = useCallback(
     ({ nodes: selectedNodes, edges: selectedEdges }: { nodes: DfdNode[]; edges: DfdEdge[] }) => {
@@ -2008,10 +2063,19 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const { items: searchItems, flows: reviewFlows } = useMemo(() => buildReviewIndex(allPages), [allPages]);
   const workflows = useWorkflowReview(reviewDocumentKey, reviewFlows, workflowGuide);
   const workflowTrigger = useRef<HTMLButtonElement>(null);
+  const focusNavigator = (panel: 'outline' | 'workflows') => {
+    const trigger = panel === 'outline' ? outlineTrigger : workflowTrigger;
+    if (trigger.current) {
+      trigger.current.focus({ preventScroll: true });
+    } else {
+      selectAnalysisPanel(null);
+      requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+    }
+  };
   useLayoutEffect(() => {
     if (workflows.ledger) {
       setCompactPanel('canvas');
-      workflowTrigger.current?.focus({ preventScroll: true });
+      focusNavigator('workflows');
     }
   }, [workflows.ledger]);
 
@@ -2070,18 +2134,53 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [scopeOptions, takeSnapshot],
   );
 
-  const subjectFrame = useRef<{ pageId: string; bounds: Rect; padding: number } | null>(null);
+  const subjectFrame = useRef<{ pageId: string; ids: string[]; padding: number } | null>(null);
+  const previousPane = useRef<DOMRect | null>(null);
+  const previousPortrait = useRef(portrait);
+  const refitDetail = useRef(false);
   useLayoutEffect(() => {
     const frame = subjectFrame.current;
     subjectFrame.current = null;
+    const changedOrientation = previousPortrait.current !== portrait;
+    previousPortrait.current = portrait;
     const canvas = canvasPane.current;
-    if (!frame || frame.pageId !== activePageId || !canvas) return;
+    if (!canvas) return;
     const pane = canvas.getBoundingClientRect();
     if (!pane.width || !pane.height) return;
+    const previous = previousPane.current;
+    previousPane.current = pane;
+    const refit = refitDetail.current || (changedOrientation && Boolean(projection));
+    refitDetail.current = false;
+    if (!frame || frame.pageId !== activePageId) {
+      if (refit && canvasNodes.length) {
+        const bounds = boundsOfNodes(canvasNodes.map(node => {
+          const { w: width, h: height } = rectOf(node);
+          return { ...node, width, height };
+        }));
+        void setViewport(getViewportForBounds(bounds, pane.width, pane.height, 0.2, PAGE_FIT.maxZoom, PAGE_FIT.padding));
+        return;
+      }
+      if (!previous || (previous.width === pane.width && previous.height === pane.height)) return;
+      const bounds = getNodesBounds(canvasNodes);
+      if (!bounds.width || !bounds.height) return;
+      const fit = (area: DOMRect) => getViewportForBounds(bounds, area.width, area.height, 0.2, PAGE_FIT.maxZoom, PAGE_FIT.padding);
+      const before = fit(previous);
+      const view = getViewport();
+      if (Math.abs(view.zoom - before.zoom) < 0.01 && Math.abs(view.x - before.x) < 2 && Math.abs(view.y - before.y) < 2) {
+        void setViewport(fit(pane));
+      }
+      return;
+    }
     const overlays = [...canvas.querySelectorAll('.react-flow__controls, .react-flow__minimap')]
       .map(element => element.getBoundingClientRect()).filter(rect => rect.width && rect.height);
-    void setViewport(visibleSubjectViewport(frame.bounds, pane, overlays, frame.padding), { duration: 400 });
-  }, [selection, activePageId, setViewport]);
+    const framed = canvasNodes.filter(node => frame.ids.includes(node.id));
+    if (!framed.length) return;
+    const bounds = boundsOfNodes(framed.map(node => {
+      const { w: width, h: height } = rectOf(node);
+      return { ...node, width, height };
+    }));
+    void setViewport(visibleSubjectViewport(bounds, pane, overlays, frame.padding), { duration: 400 });
+  }, [selection, activePageId, setViewport, getViewport, getNodesBounds, canvasWidth, canvasHeight, diagram.detail]);
 
   const focusOnCanvas = useCallback(
     (id: string, pageId: string, relatedIds: readonly string[] = []) => {
@@ -2101,11 +2200,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       const framed = page.nodes.filter(node => edge ? node.id === edge.source || node.id === edge.target : highlight.has(node.id));
       if (framed.length) {
         if (relatedIds.length) setCompactPanel('canvas');
-        const bounds = boundsOfNodes(framed.map(node => {
-          const { w: width, h: height } = rectOf(node);
-          return { ...node, width, height };
-        }));
-        subjectFrame.current = { pageId, bounds, padding: relatedIds.length ? 0.15 : edge ? 0.5 : 0.6 };
+        subjectFrame.current = { pageId, ids: framed.map(node => node.id), padding: relatedIds.length ? 0.15 : edge ? 0.5 : 0.6 };
       }
     },
     [allPages, activePageId, switchPage, setNodes, setEdges],
@@ -2136,8 +2231,23 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [focusOnCanvas],
   );
 
-  // The active page indexed for review: flows in an explicit order, objects grouped by boundary.
-  const outline = useMemo(() => buildOutline(nodes, edges, outlineOrder), [nodes, edges, outlineOrder]);
+  const clearDiagramFocus = () => {
+    clearFlags();
+    setNodes(current => current.map(node => node.selected ? { ...node, selected: false } : node));
+    setEdges(current => current.map(edge => edge.selected ? { ...edge, selected: false } : edge));
+    setSelection({ nodes: [], edges: [] });
+    subjectFrame.current = null;
+  };
+  const changeDetail = (next: Detail, reset = false) => {
+    if (reset || !selection.edges.length) clearDiagramFocus();
+    refitDetail.current = true;
+    diagram.change(next);
+  };
+  const selectDetail = (id: string) => {
+    diagram.inspect(undefined);
+    focusOnCanvas(id, activePageId);
+  };
+
   const outlineFlows = useMemo(
     () => (outlineCrossingOnly ? outline.flows.filter((flow) => flow.crossings.length > 0) : outline.flows),
     [outline, outlineCrossingOnly],
@@ -2267,7 +2377,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       setSavedJson(
         JSON.stringify(modelFromPages(nextPages, buildAnalysis(nextPacks, nextRuleIds, nextExpected), model.threats, model.metadata, model.notes, model.workflowGuide)),
       );
-      if (!host) window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 300 }), 0);
+      if (!host) window.setTimeout(() => fitView({ ...PAGE_FIT, duration: 300 }), 0);
     },
     [setNodes, setEdges, fitView, reset, host, activePageId],
   );
@@ -2579,7 +2689,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       takeSnapshot();
       setNodes(tidied.nodes);
       setEdges(tidied.edges);
-      window.setTimeout(() => fitView({ padding: 0.25, maxZoom: 1.15, duration: 300 }), 0);
+      window.setTimeout(() => fitView({ ...PAGE_FIT, duration: 300 }), 0);
     } catch (err) {
       if (version === layoutRequestRef.current) {
         toast(err instanceof Error ? err.message : 'Could not tidy this page. Nothing was changed.', 'error');
@@ -2640,15 +2750,10 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   };
   const showWorkflows = workflows.visible && reviewPanel === 'workflows';
   const navigating = !reviewing && (showOutline || showWorkflows);
-  const toggleNavigator = (panel: 'outline' | 'workflows') => {
-    setCompactPanel('canvas');
-    setReviewPanel(reviewPanel === panel ? null : panel);
-  };
-  const showNavigator = (panel: 'outline' | 'workflows') => {
-    if (reviewing) selectAnalysisPanel(null);
+  const showNavigator = (panel: 'outline' | 'workflows' | null) => {
     setCompactPanel('canvas');
     setReviewPanel(panel);
-    requestAnimationFrame(() => (panel === 'outline' ? outlineTrigger : workflowTrigger).current?.focus());
+    if (panel) focusNavigator(panel);
   };
   const closeNavigator = () => {
     setReviewPanel(null);
@@ -2660,7 +2765,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     { name: 'Model notes', run: () => openRail(true) },
     ...(hasOutline ? [
       { name: 'Show outline', run: () => showNavigator('outline') },
-      { name: 'Fit diagram', run: () => fitView({ padding: 0.25, maxZoom: 1.15 }) },
+      { name: 'Fit diagram', run: () => fitView(PAGE_FIT) },
     ] : []),
     ...(workflows.visible ? [{ name: 'Show workflows', run: () => showNavigator('workflows') }] : []),
     { name: 'Load workflow paths', run: workflows.openPicker },
@@ -2671,11 +2776,11 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   ];
   const reconnectId = selectedEdges.length === 1 ? selectedEdges[0].id : undefined;
   const reconnectZoom = useStore(state => reconnectId ? state.transform[2] : 1);
-  const canvasEdges = useMemo(() => edges.map(edge => labelPreview.apply(edge, 'preview')).map(edge => edge.selected ? {
+  const canvasEdges = useMemo(() => visibleEdges.map(edge => labelPreview.apply(edge, 'preview')).map(edge => edge.selected && !projection ? {
     ...edge,
     reconnectable: edge.id === reconnectId,
     markerEnd: typeof edge.markerEnd === 'string' ? edge.markerEnd : { type: MarkerType.ArrowClosed, ...edge.markerEnd, color: 'context-stroke' },
-  } : edge), [edges, reconnectId, labelPreview.enabled, labelPreview.offsets]);
+  } : edge), [visibleEdges, projection, reconnectId, labelPreview.enabled, labelPreview.offsets]);
 
   return (
     <DfdActionsContext.Provider value={actions}>
@@ -2710,10 +2815,10 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         onReport={downloadReport}
         onClear={() => requestReplacement({ kind: 'clear' })}
         analyzing={pendingAnalysis !== undefined}
-        onTidy={tidyActivePage}
+        onTidy={mode => { if (projection) changeDetail(atLevel('Components')); void tidyActivePage(mode); }}
         previewLabels={labelPreview.enabled}
-        onTogglePreview={() => labelPreview.setEnabled(!labelPreview.enabled)}
-        onKeepLabels={labelPreview.enabled && labelPreview.offsets.size ? () => {
+        onTogglePreview={projection ? undefined : () => labelPreview.setEnabled(!labelPreview.enabled)}
+        onKeepLabels={!projection && labelPreview.enabled && labelPreview.offsets.size ? () => {
           const placed = edges.map(edge => labelPreview.apply(edge, 'tidy'));
           if (placed.some((edge, index) => edge !== edges[index])) {
             takeSnapshot();
@@ -2737,7 +2842,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           event.stopPropagation();
           const next = event.key === 'Home' ? 'rules' : event.key === 'End' || showRules ? 'results' : 'rules';
           chooseAnalysisTab(next);
-          document.getElementById(`${analysisId}-${next}-tab`)?.focus();
         }}>
           <button type="button" role="tab" id={`${rulesId}-tab`} aria-controls={rulesId} aria-selected={showRules}
             tabIndex={showRules ? 0 : -1} onClick={() => chooseAnalysisTab('rules')}>Rules</button>
@@ -2758,27 +2862,28 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             else closeCompactPanel();
           }
         }}>
-          <button type="button" className="design-tab" aria-pressed={!navigating} onClick={openStencils} title="Show the stencil catalog">Design</button>
+          <button type="button" className="design-tab" aria-pressed={!navigating} onClick={openStencils} title="Show the stencil catalog"><StudioIcon name="network" />Design</button>
           <button type="button" className="compact-tab" ref={canvasTab} aria-pressed={!navigating && compactPanel === 'canvas'} onClick={closeCompactPanel}>Canvas</button>
           <button type="button" className="compact-tab" aria-pressed={compactPanel === 'stencils'} onClick={openStencils}>Stencils</button>
-          {hasOutline && <button type="button" ref={outlineTrigger} aria-expanded={showOutline} onClick={() => toggleNavigator('outline')}
+          {hasOutline && <button type="button" ref={outlineTrigger} aria-expanded={showOutline} onClick={() => showNavigator(showOutline ? null : 'outline')}
             title="List this page's flows in order and its objects by trust boundary">
-            Outline
+            <StudioIcon name="journal" />Outline
             {outline.flows.length > 0 && <span className="val-off-count">{outline.flows.length} {outline.flows.length === 1 ? 'flow' : 'flows'}</span>}
           </button>}
           {workflows.visible && <button ref={workflowTrigger} type="button" aria-expanded={showWorkflows}
-            aria-label={workflows.error ? 'Workflows: Needs refresh' : 'Workflows'} onClick={() => toggleNavigator('workflows')}
+            aria-label={workflows.error ? 'Workflows: Needs refresh' : 'Workflows'} onClick={() => showNavigator(showWorkflows ? null : 'workflows')}
             title={workflows.error ? 'Refresh stale workflow paths' : 'Follow a declared workflow'}>
-            Workflows {workflows.error && <span className="workflow-refresh">Needs refresh</span>}
+            <StudioIcon name="branch" />Workflows {workflows.error && <span className="workflow-refresh">Needs refresh</span>}
           </button>}
           <button type="button" className="compact-tab" aria-pressed={compactPanel === 'inspector'} onClick={() => openRail()}>Inspector</button>
         </div>
         <div className="analysis-triggers" role="group" aria-label="Analysis panels">
           <button type="button" id={`${rulesId}-toggle`} aria-controls={rulesId} aria-label="Analysis Rules"
+            aria-describedby={disabledRulePacks.length + disabledRuleIds.length ? `${rulesId}-off` : undefined}
             onClick={() => selectAnalysisPanel('rules')}>
             <span><span className="analysis-prefix">Analysis </span>Rules</span>
             {disabledRulePacks.length + disabledRuleIds.length > 0 && (
-              <span className="val-off-count">{disabledRulePacks.length + disabledRuleIds.length} off</span>
+              <span id={`${rulesId}-off`} className="val-off-count">{disabledRulePacks.length + disabledRuleIds.length} off</span>
             )}
           </button>
           {hasAnalysisResults && <button type="button" id={`${resultsId}-toggle`} aria-controls={resultsId} aria-label="Analysis Results"
@@ -2792,7 +2897,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       <CanvasSearch items={searchItems} onJump={jumpToSearchItem} actions={searchActions} shortcut={!host && !editorBlocked} />
       {!railVisible && !reviewing && <button type="button" ref={railTrigger} className="rail-button rail-reveal" aria-label="Show inspector" title="Show inspector" onClick={() => openRail()}><RailIcon /></button>}
       </div>
-      <div className="body" data-panel={navigating ? 'navigator' : compactPanel} onKeyDown={event => {
+      <div className="body" data-panel={navigating ? 'navigator' : compactPanel} onDragStart={event => {
+        if (projection && event.dataTransfer.types.includes('application/tmforge-stencil')) changeDetail(atLevel('Components'), true);
+      }} onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented && (event.target as Element).closest('.page-navigator')) {
           event.stopPropagation();
           closeNavigator();
@@ -2831,7 +2938,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           onToggleSize={() => {
             if (compactPanel === 'stencils') setCompactPanel('canvas');
             setStencilsCollapsed(!stencilRail);
-            try { window.localStorage.setItem(STENCILS_COLLAPSED_KEY, String(!stencilRail)); } catch { /* preference is session-only */ }
+            try { window.localStorage.setItem(STENCILS_COLLAPSED_KEY, String(!stencilRail)); } catch {}
           }}
           stencils={stencils}
           packs={packs}
@@ -2866,20 +2973,32 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           />}
         </aside>
         <div className="canvas">
-          <div ref={canvasPane} className="canvas-flow" onDrop={onDrop} onDragOver={onDragOver}>
-          <FlowLanesContext.Provider value={canvasLanes}>
+          {diagram.enabled && <DiagramDetail view={diagram} outline={outline} edges={edges} onChange={changeDetail} onSelect={selectDetail} />}
+          <div ref={canvasPane} className="canvas-flow" data-summary={projection ? 'true' : undefined}
+            onDrop={projection ? undefined : onDrop} onDragOver={projection ? undefined : onDragOver}>
+          <DetailContext.Provider value={diagram.enabled ? { cards: projection?.cards, crossings: projection?.crossings, inspect: diagram.inspect, select: selectDetail } : null}>
+          <DfdReadOnlyContext.Provider value={Boolean(projection)}>
+          <FlowLanesContext.Provider value={projection ? noLanes : canvasLanes}>
           <ReactFlow<DfdNode, DfdEdge>
-            nodes={nodes}
+            nodes={canvasNodes}
             edges={canvasEdges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            onReconnect={onReconnect}
-            onNodeDragStart={takeSnapshot}
-            onBeforeDelete={beforeDelete}
+            onNodesChange={projection ? ignoreProjectionChange : onNodesChange}
+            onEdgesChange={projection ? ignoreProjectionChange : onEdgesChange}
+            onConnect={projection ? ignoreProjectionChange : onConnect}
+            onReconnect={projection ? ignoreProjectionChange : onReconnect}
+            onNodeDragStart={projection ? ignoreProjectionChange : startNodeDrag}
+            onNodeDrag={(_, node) => carryBoundary.current?.(node.position)}
+            onNodeDragStop={() => { carryBoundary.current = null; }}
+            onBeforeDelete={projection ? async () => false : beforeDelete}
             onDelete={() => { deletionPendingRef.current = false; }}
-            onSelectionChange={onSelectionChange}
-            onPaneClick={clearFlags}
+            onSelectionChange={projection ? ignoreProjectionChange : onSelectionChange}
+            onPaneClick={projection ? () => { refitDetail.current = Boolean(selection.nodes.length || selection.edges.length); clearDiagramFocus(); } : clearFlags}
+            onEdgeClick={projection ? (_, edge) => diagram.inspect({ kind: 'flow', id: edge.id }) : undefined}
+            nodesDraggable={!projection}
+            nodesConnectable={!projection}
+            nodesFocusable={!projection}
+            edgesFocusable={!projection}
+            elementsSelectable={!projection}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             defaultEdgeOptions={defaultEdgeOptions}
@@ -2887,7 +3006,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             reconnectRadius={12 / reconnectZoom}
             elevateEdgesOnSelect
             connectionMode={ConnectionMode.Loose}
-            deleteKeyCode={editorBlocked ? null : DELETE_KEYS}
+            deleteKeyCode={editorBlocked || projection ? null : DELETE_KEYS}
             elevateNodesOnSelect={false}
             snapToGrid
             snapGrid={[GRID_SIZE, GRID_SIZE]}
@@ -2895,7 +3014,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             maxZoom={2.5}
             colorMode={theme}
             fitView
-            fitViewOptions={{ padding: 0.25, maxZoom: 1.15 }}
+            fitViewOptions={PAGE_FIT}
           >
             <Background variant={BackgroundVariant.Dots} gap={GRID_SIZE} size={1} color="var(--dots)" bgColor="var(--bg)" />
             {nodes.length > 0 && showMinimap && !reviewing && <MiniMap
@@ -2903,14 +3022,16 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
               zoomable
               nodeStrokeWidth={2}
               nodeColor={node => node.type === 'boundary' ? 'var(--surface-3)' : minimapColor(node)}
-              nodeStrokeColor={minimapColor}
+              nodeStrokeColor={node => node.type === 'boundary' ? `var(--zone-${outline.groups.find(group => group.id === node.id)?.color})` : minimapColor(node)}
               maskColor="var(--shadow)"
               bgColor="var(--surface)"
             />}
-            {hasOutline && <Controls>{!reviewing && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
+            {hasOutline && <Controls fitViewOptions={PAGE_FIT} showInteractive={!projection}>{!reviewing && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
               onClick={() => setShowMinimap(value => !value)}><MapIcon /></ControlButton>}</Controls>}
           </ReactFlow>
           </FlowLanesContext.Provider>
+          </DfdReadOnlyContext.Provider>
+          </DetailContext.Provider>
           <input
             ref={fileRef}
             type="file"
@@ -2966,6 +3087,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           </div>}
           nodes={notesView ? [] : selectedNodes}
           edges={notesView ? [] : selectedEdges}
+          boundaries={nodes.filter(node => node.type === 'boundary')}
           stencils={stencils}
           propertySchema={propertySchema}
           notes={notes}

@@ -27,7 +27,7 @@ body { padding: 0; font-family: var(--vscode-font-family, sans-serif); }
 @media (max-width: 900px) {
   .palette { width: 180px; min-width: 160px; }
   .inspector { width: 210px; min-width: 180px; }
-  .toolbar-brand, .engine-pill, .file-chip, .toolbar-div { display: none; }
+  .toolbar-mark, .toolbar-product, .toolbar-brand, .engine-pill, .toolbar-div { display: none; }
   .toolbar { padding: 6px; gap: 6px; }
 }
 

@@ -339,6 +339,10 @@ export function RailIcon({ pin = false }: { pin?: boolean }) {
   </>}</LineIcon>;
 }
 
+export function StudioIcon({ name }: { name: 'inspect' | 'network' | 'journal' | 'branch' | 'bolt' }) {
+  return <LineIcon size={16}>{ICONS[name]}</LineIcon>;
+}
+
 export function MapIcon() {
   return <LineIcon size={16}><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2V5Zm6-2v15m6-12v15" /></LineIcon>;
 }

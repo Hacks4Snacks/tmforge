@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { UndoIcon, RedoIcon } from './icons';
+import markUrl from '../assets/favicon.ico';
+import { UndoIcon, RedoIcon, StudioIcon } from './icons';
 
 interface ExportFormat {
   id: string;
@@ -205,10 +206,14 @@ export function Toolbar(props: ToolbarProps) {
     }} onKeyDown={event => {
       if (moreOpen && event.key === 'Escape') { event.preventDefault(); setMoreOpen(false); moreTrigger.current?.focus(); }
     }}>
+      <img className="toolbar-mark" src={markUrl} width={32} height={32} alt="" draggable={false} />
       <div className="toolbar-title">
-        <h1 className="toolbar-brand">Threat Model Forge <small>Studio</small></h1>
+        <h1 className="toolbar-brand">
+          {props.fileName ? <span className="file-chip" title={`Editing ${props.fileName}`}>{props.fileName}</span>
+            : <>Threat Model Forge <small>Studio</small></>}
+        </h1>
         <div className="toolbar-identity">
-          {props.fileName && <span className="file-chip" title={`Editing ${props.fileName}`}>{props.fileName}</span>}
+          {props.fileName && <span className="toolbar-product">TMForge Studio</span>}
           <span className={`save-status ${props.dirty ? 'dirty' : 'clean'}${untitled ? ' untitled' : ''}`} title={untitled ? 'Untitled model' : props.dirty ? 'You have unsaved changes' : 'All changes saved'}>
             {untitled ? 'Untitled model' : props.dirty ? '● Unsaved' : '✓ Saved'}
           </span>
@@ -216,7 +221,7 @@ export function Toolbar(props: ToolbarProps) {
       </div>
       <span className={`engine-pill ${props.engineOnline ? 'online' : 'offline'}`}
         title={props.demo ? 'Runs entirely in your browser — no server. Your model never leaves this page.' : props.engineLabel}>
-        <span className="engine-dot" /><span className="engine-label">{props.engineLabel}</span>
+        <span className="engine-dot" /><span className="engine-label">{props.engineOnline ? props.engineLabel : 'Offline'}</span>
       </span>
 
       <div className="toolbar-group toolbar-primary">
@@ -224,7 +229,10 @@ export function Toolbar(props: ToolbarProps) {
         <button className="btn" onClick={props.onSave}
           title={props.fileName ? `Save to ${props.fileName} (⌘S)` : 'Save to a file (⌘S)'}>Save</button>
         <button className="btn btn-primary analyze-command" onClick={props.onAnalyze} disabled={props.analyzing} aria-busy={Boolean(props.analyzing)}
-          title="Analyze the model: generate the categorized threat register and check model hygiene"><span className="analyze-measure" aria-hidden="true">{busyLabel}</span><span>{props.analyzing ? busyLabel : 'Analyze'}</span></button>
+          title="Analyze the model: generate the categorized threat register and check model hygiene">
+          <span className="analyze-measure" aria-hidden="true">{busyLabel}</span>
+          <span>{props.analyzing ? busyLabel : <><StudioIcon name="bolt" />Analyze</>}</span>
+        </button>
       </div>
       <div className="toolbar-group toolbar-history">
         <button className="btn btn-icon" onClick={() => runCommand(props.onUndo)} disabled={!props.canUndo} aria-label="Undo" title="Undo (⌘Z)">
@@ -289,6 +297,7 @@ export function Toolbar(props: ToolbarProps) {
         className="btn btn-icon"
         onClick={() => runCommand(props.onToggleTheme)}
         aria-label="Toggle dark mode"
+        aria-pressed={props.theme === 'dark'}
         title={props.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
       >
         {props.theme === 'dark' ? '☀' : '☾'}

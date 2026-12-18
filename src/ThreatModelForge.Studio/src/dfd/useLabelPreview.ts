@@ -3,13 +3,14 @@ import type { XYPosition } from '@xyflow/react';
 import { deconflictEdgeLabels } from './autosize';
 import type { DfdEdge, DfdNode } from './types';
 
-export function useLabelPreview(pane: RefObject<HTMLElement | null>, nodes: DfdNode[], edges: DfdEdge[]) {
+export function useLabelPreview(pane: RefObject<HTMLElement | null>, nodes: DfdNode[], edges: DfdEdge[], summary = false) {
   const [enabled, setEnabled] = useState(true);
   const [offsets, setOffsets] = useState(new Map<string, XYPosition>());
+  useLayoutEffect(() => { setOffsets(previous => previous.size ? new Map() : previous); }, [summary]);
 
   useLayoutEffect(() => {
     const layer = pane.current?.querySelector('.react-flow__edgelabel-renderer');
-    if (!enabled || !layer || !edges.length || nodes.length > 512 || edges.length > 1024) {
+    if ((!enabled && !summary) || !layer || !edges.length || nodes.length > 512 || edges.length > 1024) {
       setOffsets(previous => previous.size ? new Map() : previous);
       return;
     }
@@ -43,10 +44,10 @@ export function useLabelPreview(pane: RefObject<HTMLElement | null>, nodes: DfdN
       observer.disconnect();
       document.fonts?.removeEventListener('loadingdone', schedule);
     };
-  }, [pane, nodes, edges, enabled]);
+  }, [pane, nodes, edges, enabled, summary]);
 
   const apply = (edge: DfdEdge, origin: 'preview' | 'tidy') => {
-    const offset = enabled && !edge.data?.labelOffset && edge.data?.labelAnchor == null && offsets.get(edge.id);
+    const offset = (summary || enabled) && !edge.data?.labelOffset && edge.data?.labelAnchor == null && offsets.get(edge.id);
     return offset ? { ...edge, data: { ...edge.data, labelOffset: offset, labelOffsetOrigin: origin } } : edge;
   };
   return { enabled, setEnabled, offsets, apply };

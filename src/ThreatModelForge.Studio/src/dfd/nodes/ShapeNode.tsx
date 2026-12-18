@@ -12,6 +12,10 @@ const PORTS = [
   { id: 'l', position: Position.Left },
 ] as const;
 
+export function ShapePorts() {
+  return PORTS.map(port => <Handle key={port.id} id={port.id} type="source" position={port.position} className="dfd-port" />);
+}
+
 /** Humanizes a stencil id for a subtle on-node caption (azure-app-service -> "app service"). */
 function stencilCaption(id: string | undefined): string | null {
   if (!id) {
@@ -43,9 +47,7 @@ export function ShapeNode({ id, type, data, selected }: NodeProps<DfdNode>) {
         lineClassName="dfd-resize-line"
         handleClassName="dfd-resize-handle"
       />
-      {PORTS.map((p) => (
-        <Handle key={p.id} id={p.id} type="source" position={p.position} className="dfd-port" />
-      ))}
+      <ShapePorts />
       <span className="dfd-icon" aria-hidden>
         <StencilIcon id={data.stencilType} base={(type ?? 'process') as DfdKind} size={22} />
       </span>

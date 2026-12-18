@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { compactWorkflowGuide, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, type ModelOutline, type OutlineFlow, type OutlineGroup, type OutlineOrder, type ReviewFlow, type WorkflowLedger } from './outline';
+import { compactWorkflowGuide, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, zoneTree, type ModelOutline, type OutlineFlow, type Zone, type OutlineOrder, type ReviewFlow, type WorkflowLedger } from './outline';
 import type { TmForgeModel } from './types';
 import { toast } from './toast';
 
@@ -164,6 +164,12 @@ export function ModelOutline({
 }) {
   const index = flows.findIndex((flow) => flow.id === selectedFlowId);
   const canStep = flows.length > 0;
+  const renderGroup = (group: Zone): React.ReactNode => {
+    return <OutlineBoundary key={group.id} group={group} selectedObjectId={selectedObjectId}
+      selectedRef={selectedObjectRow} onSelectObject={onSelectObject}>
+      {group.children.length > 0 && <div className="outline-children">{group.children.map(renderGroup)}</div>}
+    </OutlineBoundary>;
+  };
 
   // Follow the selection down the list, so stepping through a long model never leaves the current
   // flow scrolled out of the panel. (`scrollIntoView` is absent in jsdom, hence the optional call.)
@@ -260,15 +266,7 @@ export function ModelOutline({
         {outline.groups.length === 0 ? (
           <p className="outline-empty">No objects on this page.</p>
         ) : (
-          outline.groups.map((group) => (
-            <OutlineBoundary
-              key={group.id || 'unbounded'}
-              group={group}
-              selectedObjectId={selectedObjectId}
-              selectedRef={selectedObjectRow}
-              onSelectObject={onSelectObject}
-            />
-          ))
+          zoneTree(outline.groups).map(renderGroup)
         )}
       </div>
     </div>
@@ -278,11 +276,13 @@ export function ModelOutline({
 /** One trust boundary and the objects listed under it. */
 function OutlineBoundary({
   group,
+  children,
   selectedObjectId,
   selectedRef,
   onSelectObject,
 }: {
-  group: OutlineGroup;
+  group: Zone;
+  children: React.ReactNode;
   selectedObjectId: string | null;
   selectedRef: RefObject<HTMLButtonElement | null>;
   onSelectObject: (id: string) => void;
@@ -296,12 +296,12 @@ function OutlineBoundary({
         onClick={() => (group.id ? onSelectObject(group.id) : undefined)}
         disabled={!group.id}
       >
-        <span className="outline-dot kind-boundary" aria-hidden />
+        <span className="outline-dot kind-boundary" aria-hidden style={group.color ? { borderColor: `var(--zone-${group.color})` } : undefined} />
         <span className="outline-name">{group.name}</span>
-        <span className="outline-count">{group.objects.length}</span>
+        <span className="outline-count">{group.count}</span>
       </button>
       {group.objects.length === 0 ? (
-        <p className="outline-empty">Empty</p>
+        !children && <p className="outline-empty">Empty</p>
       ) : (
         <ul className="outline-list">
           {group.objects.map((object) => (
@@ -316,7 +316,7 @@ function OutlineBoundary({
                 <span className="outline-body">
                   <span className="outline-name">{object.name}</span>
                   <span className="outline-meta">
-                    {KIND_LABEL[object.kind] ?? object.kind} · {object.flowCount === 1 ? '1 flow' : `${object.flowCount} flows`}
+                    {object.service && `${object.service} · `}{KIND_LABEL[object.kind] ?? object.kind} · {object.flowCount === 1 ? '1 flow' : `${object.flowCount} flows`}
                   </span>
                 </span>
               </button>
@@ -324,6 +324,7 @@ function OutlineBoundary({
           ))}
         </ul>
       )}
+      {children}
     </div>
   );
 }

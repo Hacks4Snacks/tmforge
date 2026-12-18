@@ -50,6 +50,35 @@ function otherProcess(id: string, properties: Record<string, string> = {}): DfdN
 }
 
 describe('Inspector review context', () => {
+  it('offers boundary colors, resets to automatic and excludes self and descendants as parents', () => {
+    const callbacks = handlers();
+    const boundary = { ...processNode({ BoundaryColor: 'teal' }), type: 'boundary' as const };
+    const child = { ...boundary, id: 'child', data: { label: 'Inner', properties: { Boundary: 'n1' } } };
+    const peer = { ...boundary, id: 'peer', data: { label: 'Platform' } };
+    render(<Inspector nodes={[boundary]} boundaries={[child, peer, boundary]} edges={[]} stencils={[]} propertySchema={[]} {...callbacks} />);
+    expect(screen.getByRole('button', { name: 'teal' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByLabelText('BoundaryColor')).toBeNull();
+    const parents = screen.getByLabelText('Parent boundary');
+    expect(within(parents).getAllByRole('option').map(option => option.textContent)).toEqual(['Automatic (containment)', 'Platform']);
+    fireEvent.change(parents, { target: { value: 'peer' } });
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1'], 'Boundary', 'peer');
+    fireEvent.click(screen.getByRole('button', { name: 'violet' }));
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1'], 'BoundaryColor', 'violet');
+    fireEvent.click(screen.getByRole('button', { name: 'Automatic color' }));
+    expect(callbacks.onRemoveNodeProperty).toHaveBeenCalledWith(['n1'], 'BoundaryColor');
+    expect(callbacks.onBeginNameEdit).toHaveBeenCalledTimes(3);
+  });
+
+  it('edits a service group across a selection without changing its boundaries', () => {
+    const callbacks = handlers();
+    render(<Inspector nodes={[processNode({ ServiceGroup: 'Core' }), otherProcess('n2')]} edges={[]} stencils={[]} propertySchema={[]} {...callbacks} />);
+    const field = screen.getByLabelText('Service group');
+    expect(field).toHaveAttribute('placeholder', '(mixed)');
+    fireEvent.change(field, { target: { value: 'API' } });
+    expect(callbacks.onSetNodeProperty).toHaveBeenCalledWith(['n1', 'n2'], 'ServiceGroup', 'API');
+    expect(callbacks.onBeginNameEdit).toHaveBeenCalledOnce();
+  });
+
   it('edits an existing flow annotation once without duplicating it among custom or schema fields', () => {
     const callbacks = handlers();
     const schema = [...SCHEMA, { appliesTo: 'flow', name: 'ReviewContext', kind: 'string', values: [], default: '' }];

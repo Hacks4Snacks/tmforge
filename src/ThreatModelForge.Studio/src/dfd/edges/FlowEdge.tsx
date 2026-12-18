@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef,
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Position, useReactFlow, useStore, type EdgeProps, type XYPosition } from '@xyflow/react';
 import { DfdActionsContext, DfdReadOnlyContext, useInlineLabelEdit } from '../editorContext';
+import { DetailContext } from '../DiagramDetail';
 import { insertWaypoint, laneMidpoint, polylineMidpoint } from '../mapping';
 import type { DfdEdge } from '../types';
 
@@ -43,6 +44,7 @@ export function FlowEdge({
   sourcePosition,
   targetPosition,
   label,
+  markerStart,
   markerEnd,
   style,
   data,
@@ -64,6 +66,9 @@ export function FlowEdge({
   }, useContext(FlowLanesContext).get(id), (selected ? previewBend : undefined) ?? data?.bendOffset, points);
   const actions = useContext(DfdActionsContext);
   const readOnly = useContext(DfdReadOnlyContext);
+  const detail = useContext(DetailContext);
+  const crossings = detail?.crossings?.get(id);
+  const crossingText = crossings?.length ? `Crosses ${crossings.join(', ')}` : undefined;
   const reviewPathId = useId();
   const pathGroup = useRef<SVGGElement>(null);
   const labelBox = useRef<HTMLDivElement>(null);
@@ -133,7 +138,7 @@ export function FlowEdge({
         const existing = data?.waypoints ?? [];
         const next = insertWaypoint({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, existing, point);
         if (next !== existing) actions.setEdgeWaypoints(id, next);
-      }}><BaseEdge id={readOnly ? reviewPathId : id} path={edgePath} markerEnd={markerEnd} style={style} /></g>
+      }}><BaseEdge id={readOnly ? reviewPathId : id} path={edgePath} markerStart={markerStart} markerEnd={markerEnd} style={style} /></g>
       <EdgeLabelRenderer>
         <div
           ref={labelBox}
@@ -141,7 +146,12 @@ export function FlowEdge({
           data-flow-id={id} data-label-x={labelX} data-label-y={labelY}
           style={{ transform: `translate(-50%, -50%) translate(${labelX + offsetX}px, ${labelY + offsetY}px)` }}
         >
-          {readOnly ? (
+          {readOnly && detail ? (
+            <button type="button" className="edge-label" aria-haspopup="dialog" title={crossingText} aria-description={crossingText}
+              data-crossings={crossings?.length || undefined} onClick={() => detail.inspect({ kind: 'flow', id })}>
+              {text || 'data flow'}
+            </button>
+          ) : readOnly ? (
             <span className="edge-label">{text || 'data flow'}</span>
           ) : rename.editing ? (
             <input className="edge-label-input" autoFocus {...rename.input} />

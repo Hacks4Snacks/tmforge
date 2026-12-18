@@ -377,6 +377,7 @@ const LABEL_ITERS = 60;
  */
 const BOUNDARY_TITLE_LEFT = 12;
 const BOUNDARY_TITLE_TOP = 8;
+const BOUNDARY_BUTTON_SPACE = 30;
 const BOUNDARY_TITLE_PAD_X = 7;
 const BOUNDARY_TITLE_PAD_Y = 1;
 const BOUNDARY_TITLE_LINE_H = 15;
@@ -389,7 +390,7 @@ const BOUNDARY_TITLE_GAP = 10;
  * top of a boundary ends up covering the boundary's own name.
  */
 export function boundaryTitleRect(region: Rect, label: string): Rect {
-  const available = Math.max(1, region.w - BOUNDARY_TITLE_LEFT - 2);
+  const available = Math.max(1, region.w - BOUNDARY_TITLE_LEFT - 2 - BOUNDARY_BUTTON_SPACE);
   const content = Math.max(1, available - BOUNDARY_TITLE_PAD_X * 2);
   const lines = wrapWords(label || ' ', content, boundaryLabelWidth);
   return {
@@ -784,6 +785,36 @@ export function declaredBoundary(node: DfdNode): string | undefined {
   return typeof reference === 'string' ? reference : undefined;
 }
 
+export function boundaryParents(boundaries: DfdNode[], strict = false): Map<string, string> {
+  const regions = boundaries.map(boundary => ({ id: boundary.id, rect: rectOf(boundary) }))
+    .sort((left, right) => left.rect.w * left.rect.h - right.rect.w * right.rect.h || left.id.localeCompare(right.id));
+  const parents = new Map<string, string>();
+  for (const boundary of boundaries) {
+    const declared = resolveBoundary(boundaries, declaredBoundary(boundary));
+    const current = rectOf(boundary);
+    const parent = declared && declared.id !== boundary.id ? declared : regions.find(({ rect }) =>
+      rect.w * rect.h > current.w * current.h && containsRect(rect, current));
+    if (parent) parents.set(boundary.id, parent.id);
+  }
+  const checked = new Set<string>();
+  for (const boundary of boundaries) {
+    const path = new Set<string>();
+    let current: string | undefined = boundary.id;
+    while (current !== undefined && !checked.has(current)) {
+      if (path.has(current)) {
+        if (strict) throw new Error('Tidy cannot resolve cyclic boundary membership. No changes were made.');
+        const chain = [...path];
+        for (const id of chain.slice(chain.indexOf(current))) parents.delete(id);
+        break;
+      }
+      path.add(current);
+      current = parents.get(current);
+    }
+    for (const id of path) checked.add(id);
+  }
+  return parents;
+}
+
 /**
  * Separates overlapping component nodes and peer trust boundaries. Components are assigned by their
  * authored Boundary property first, then by the smallest region containing their centre. A boundary
@@ -874,36 +905,7 @@ export function separateNodes(nodes: DfdNode[]): DfdNode[] {
 
   const boundaryPos = new Map(boundaryRects.map((b) => [b.id, { ...b.r }]));
 
-  // Build an intentional boundary hierarchy from explicit metadata, or from strict geometric
-  // containment when metadata is absent. Partially intersecting boundaries remain peers.
-  const parentOf = new Map<string, string | null>();
-  for (const boundary of boundaries) {
-    const declared = resolveBoundary(boundaries, declaredBoundary(boundary));
-    if (declared && declared.id !== boundary.id) {
-      parentOf.set(boundary.id, declared.id);
-      continue;
-    }
-    const current = boundaryPos.get(boundary.id)!;
-    const currentArea = current.w * current.h;
-    const parent = boundaryRects
-      .filter((candidate) => candidate.id !== boundary.id
-        && candidate.r.w * candidate.r.h > currentArea
-        && containsRect(candidate.r, current))
-      .sort((a, b) => a.r.w * a.r.h - b.r.w * b.r.h || a.id.localeCompare(b.id))[0];
-    parentOf.set(boundary.id, parent?.id ?? null);
-  }
-
-  for (const boundary of boundaries) {
-    const visited = new Set<string>();
-    let current: string | null = boundary.id;
-    while (current !== null) {
-      if (visited.has(current)) {
-        throw new Error('Tidy cannot resolve cyclic boundary membership. No changes were made.');
-      }
-      visited.add(current);
-      current = parentOf.get(current) ?? null;
-    }
-  }
+  const parentOf = boundaryParents(boundaries, true);
 
   const childrenOf = new Map<string | null, string[]>();
   for (const boundary of boundaries) {

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildOutline, buildReviewIndex, compactWorkflowGuide, compareNatural, NO_BOUNDARY_GROUP, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths } from './outline';
+import { buildOutline, buildReviewIndex, compactWorkflowGuide, compareNatural, NO_BOUNDARY_GROUP, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, zoneTree } from './outline';
+import { atLevel, projectDetail, setZoneLevel } from './detail';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
 function node(id: string, type: DfdKind, label: string, x: number, y: number, w: number, h: number, properties?: Record<string, string>): DfdNode {
@@ -30,6 +31,57 @@ function sampleNodes(): DfdNode[] {
     node('ds1', 'datastore', 'DS1: Secret', 600, 40, 100, 60),
   ];
 }
+
+describe('diagram detail', () => {
+  const nodes = [...sampleNodes(), node('parent', 'boundary', 'Platform', -30, -70, 500, 610),
+    node('p2', 'process', 'Worker', 190, 340, 100, 60, { ServiceGroup: 'Work' })];
+  nodes[2].data.properties = { ServiceGroup: 'Work' };
+  nodes[3].data.properties = { ServiceGroup: 'Work' };
+  const edges = [edge('send', 'x1', 'p1', 'Send'), edge('reply', 'p2', 'x1', 'Reply'),
+    edge('invoke', 'p1', 'p2', 'Invoke'), edge('save', 'p2', 'ds1', 'Save')];
+  const { groups } = buildOutline(nodes, edges);
+
+  it('uses stable distinct colors independent of the outline order and honors palette overrides', () => {
+    const sorted = buildOutline([...nodes].reverse(), [], 'name').groups;
+    expect(groups.map(group => group.color)).toEqual(groups.map(group => sorted.find(other => other.id === group.id)?.color));
+    expect(new Set(groups.filter(group => group.id).map(group => group.color)).size).toBe(3);
+    const custom = nodes.map(item => item.id === 'tb2' ? { ...item, data: { ...item.data, properties: { BoundaryColor: 'teal' } } } : item);
+    expect(buildOutline(custom, []).groups[0].color).toBe('teal');
+    const tinted = nodes.map(item => item.id === 'parent' ? { ...item, data: { ...item.data, properties: { BoundaryColor: 'rose' } } } : item);
+    expect(buildOutline(tinted, edges).groups.slice(0, 2)).toEqual(groups.slice(0, 2));
+  });
+
+  it('summarizes only within a zone, keeps both directions and reveals the selected step without mutating the graph', () => {
+    const before = JSON.stringify({ nodes, edges });
+    const detail = atLevel('Services');
+    const view = projectDetail(nodes, edges, groups, detail);
+    expect([...view.cards.values()].map(summary => summary.members.map(member => member.id))).toEqual([['p1', 'p2']]);
+    expect(view.members.get('send')?.map(flow => flow.id)).toEqual(['send', 'reply']);
+    expect(view.edges.find(flow => flow.id === 'send')?.markerStart).toBeDefined();
+    expect(view.edges.map(flow => flow.id)).toEqual(['send', 'save']);
+    const step = projectDetail(nodes, edges, groups, detail, new Set(['p1']));
+    expect(step.cards.size).toBe(0);
+    expect(step.edges.map(flow => flow.id)).toContain('invoke');
+    expect(JSON.stringify({ nodes, edges })).toEqual(before);
+  });
+
+  it('keeps child zones separate until a parent is explicitly reduced to one card', () => {
+    const parent = zoneTree(groups).find(group => group.id === 'parent')!;
+    expect(parent.count).toBe(3);
+    const zones = projectDetail(nodes, edges, groups, atLevel('Zones'));
+    expect(zones.nodes.find(item => item.id === 'parent')?.className).toContain('outer-boundary');
+    expect([...zones.cards.values()].map(summary => summary.name)).toEqual(['TB2: Cluster']);
+    const collapsed = setZoneLevel(atLevel('Components'), parent, 'One card');
+    const view = projectDetail(nodes, edges, groups, collapsed);
+    expect([...view.cards.values()].map(summary => summary.members.length)).toEqual([3]);
+    expect(view.nodes).toHaveLength(2);
+    expect(view.edges.map(flow => flow.id)).toEqual(['save']);
+    const focused = projectDetail(nodes, edges, groups, collapsed, new Set(['tb2']));
+    expect(focused.nodes.map(item => item.id)).toEqual(expect.arrayContaining(['parent', 'tb2']));
+    expect(projectDetail(nodes, edges, groups, collapsed).nodes).toHaveLength(2);
+    expect(setZoneLevel(collapsed, parent, 'Components')).toEqual(atLevel('Components'));
+  });
+});
 
 describe('workflow navigation', () => {
   it('binds only declared steps by stable identity and refuses a stale or disconnected ledger', () => {
@@ -125,6 +177,26 @@ describe('buildOutline — flows', () => {
 });
 
 describe('buildOutline — objects', () => {
+  it('nests strictly contained zones and excludes a shared ancestor from sibling crossings', () => {
+    const nodes = [...sampleNodes(), node('parent', 'boundary', 'RP', -40, -40, 500, 600),
+      node('declared', 'process', 'Worker', 800, 50, 100, 60, { Boundary: 'TB2: Cluster' })];
+    const outline = buildOutline(nodes, [edge('call', 'x1', 'p1', 'Call'), edge('write', 'declared', 'ds1', 'Write')]);
+    expect(outline.groups.map(group => group.parentId)).toEqual(['parent', 'parent', undefined, undefined]);
+    expect(outline.flows[0].crossings).toEqual(['TB2: Cluster', 'TB1: Azure control plane']);
+    expect(outline.flows[1].crossings).toEqual(['TB2: Cluster', 'RP']);
+  });
+
+  it('uses declared parents across multiple levels and ignores circular parent links', () => {
+    const nodes = sampleNodes();
+    nodes[0].data.properties = { Boundary: 'tb1' };
+    nodes[1].data.properties = { Boundary: 'root' };
+    nodes.push(node('root', 'boundary', 'Parent', 900, 0, 300, 200));
+    const flows = [edge('write', 'p1', 'ds1', 'Write')];
+    expect(buildOutline(nodes, flows).flows[0].crossings).toEqual(['TB2: Cluster', 'TB1: Azure control plane', 'Parent']);
+    nodes[1].data.properties.Boundary = 'tb2';
+    expect(buildOutline(nodes, flows).groups.every(group => !group.parentId)).toBe(true);
+  });
+
   it('groups each object under the boundary it sits in, and the rest outside', () => {
     const outline = buildOutline(sampleNodes(), []);
 
