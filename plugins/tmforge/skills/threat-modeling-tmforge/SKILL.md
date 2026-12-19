@@ -30,8 +30,8 @@ core skill's source review before delivery; native validation cannot confirm tha
 3. **Model the evidenced posture.** Always select the value supported by implementation or deployed configuration.
    A value marked `*` is an analyzer finding, not a prohibited value. Never substitute an unflagged value merely to
    obtain clean analysis output.
-4. **Keep semantic parity.** Every material boundary, element, store, and flow must map to the canonical ledger and
-   data-flow document. Update those sources before adding a new diagram object or connector.
+4. **Keep semantic parity.** Every material boundary, element, store, and flow must map to the canonical ledger
+   and the architecture in `threat-model.md`. Update the ledger before adding a diagram object or connector.
 5. **Exclude nonmaterial nodes.** Do not add probes, schedulers, observers, or convenience nodes unless they create a
    material flow, privileged action, or trust-boundary effect represented in the ledger.
    This is not permission to collapse distinct resources already evidenced in scope.
@@ -121,7 +121,8 @@ candidate unless the user requests an update.
    in the ledger, not the native manifest; do not encode order by renumbering aliases. Preserve stable IDs as
    aliases, using bare ledger names when `labelStyle` is `name`. Set each element's `boundary` to the innermost
    boundary the layout generator draws it in, preserve nested containment, and check any membership the
-   generator reports as undrawn in `data-flow.md`. Keep `inventory`, `guarantees`, coverage and path
+   generator reports as undrawn in **Architecture and Data Flows** in `threat-model.md`.
+   Keep `inventory`, `guarantees`, coverage and path
    `operations` in the ledger, not in the native manifest. Set properties only from
    evidence; encode unknown or weak values honestly. Copy any ledger `reviewContext` verbatim to `props.ReviewContext` on the corresponding boundary, element, or flow by alias; do not make it a label or a control.
 4. **Create the candidate**: prefer declarative apply when the convention supports it; otherwise use tmforge verbs by

@@ -71,14 +71,15 @@ acknowledgement adds no arrow. Paths list flows by stable ID. Both start with `F
 }
 ```
 
-New models label diagram objects by name, and tables give the stable ID after the name, as in `Submit order (F7)`.
-An existing package keeps its `F7: Submit order` labels unless its ledger sets `"labelStyle": "name"`.
-The `.tm7` is the diagram. New Markdown uses tables for membership, trust changes and ordered handoffs.
-Exact legacy reports with Mermaid still pass read-only checks; rerendering removes the diagrams.
+`analysis.json` is the source of truth. Strider [renders one report](skills/strider-threat-modeling/references/packages.md#render-from-the-reviewed-ledger),
+`threat-model.md`, with architecture, trust changes, ordered handoffs and their evidence alongside the STRIDE
+assessment. The `.tm7` is the diagram. New models use `"labelStyle": "name"` so diagram objects show names
+and tables give the stable ID after the name, as in `Submit order (F7)`.
 
-A flow is one architectural handoff. Requests that differ only in verb, field or timing share it, and a
-path names each as an `operations` entry on its step. A boundary whose members all belong to another is
-drawn inside it, on any axis; the layout reports a membership it cannot draw and never leaves a boundary empty.
+A flow is one architectural handoff. Equivalent operations can reuse it. Parallel-flow warnings prompt
+review, not consolidation: identical STRIDE decisions do not make different transfers equivalent.
+A boundary whose members all belong to another is drawn inside it, on any axis. The layout reports any
+membership it cannot draw and never leaves a boundary empty.
 
 ## CLI setup for diagrams
 
@@ -136,8 +137,9 @@ would settle it. Keep private assessment details out of the plugin.
 
 ### Comparing instruction placement
 
-The repository's `test/plugin/score_accuracy.py` scores **existing** ledgers offline. It does not call a model
-or decide whether a claim is true. Use one case per comparison:
+The repository's `test/plugin/score_accuracy.py` checks **existing** native packages before issuing ballots
+and scores the completed reviews offline. It does not call a model or decide whether a claim is true.
+Use one case per comparison:
 
 1. Freeze an expert-reviewed source snapshot and a private `key.json` mapping finding IDs to specific expected
    claims, for example `{"G1":"..."}`. Include correctly controlled flows and unknowns in the case. Keep the key,
@@ -145,16 +147,23 @@ or decide whether a claim is true. Use one case per comparison:
 2. Repeat the request in fresh sessions on the same revision. Supply the same procedural guidance upfront
    (`--inline`) or load it by task (`--references`). Keep the core rules and review steps identical.
    Alternate run order and record failures separately.
-3. Use a mode that retains `analysis.json`. Save each successful ledger in a randomly named directory. Record
-   `model`, `prompt`, `sources` (snapshot ID), `tools` and `budget` (token limit) in `run.json`. All settings
-   must match. Keep the assignment of directories to variants hidden from the reviewer.
-4. From the repository root, generate one ballot per anonymized ledger. Give the reviewer the source snapshot,
-   key, ledger and ballot. After grading, reveal the assignments and compare equal numbers of runs:
+3. Use `formal-package` and [review the saved `.tm7`](skills/strider-threat-modeling/references/packages.md#comparison-trials)
+   for each trial. Retain the unmodified package in a randomly named directory. Record `model`, `prompt`,
+   `sources` (snapshot ID), `tools` (including native version) and `budget` (token limit) in `run.json`.
+   All settings must match. Keep the assignment of directories to variants hidden from the reviewer.
+4. From the repository root, generate one ballot per package with the same approved CLI invocation used
+   to build it. Give the reviewer the source snapshot, key, package and ballot. After grading, reveal the
+   assignments and compare equal numbers of runs:
 
 ```bash
-python3 -B test/plugin/score_accuracy.py ballot A > A/review.json
+python3 -B test/plugin/score_accuracy.py ballot A --tmforge '<approved CLI command>' > A/review.json
 python3 -B test/plugin/score_accuracy.py compare key.json --inline A D --references B C
 ```
+
+For each `native` file, record `viewer` (including viewport and zoom) and `notes` on paths traced and issues
+seen. Grade `labels`, `routes` and `boundaries` individually as `pass` or `fail`. A failure counts toward
+`unreadableModels`, not against finding precision or recall. Missing or changed native files and ungraded
+reviews cannot be scored. Report blocked trials separately; do not count a repaired copy as the original.
 
 Grade each finding with its matching key ID, `extra` for a distinct, substantiated finding outside the key,
 or `unmatched` for an unsupported or duplicate finding. Each key ID earns credit once per run. Grade each

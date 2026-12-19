@@ -62,16 +62,18 @@ ledger:
 
 - `analyze`: default for a new review without a package request. Produce one Markdown report;
    validate the canonical ledger temporarily, then remove it.
-- `formal-package`: for reusable artifacts, diagrams, a formal model, or a `.tm7`. Produce the
-   package indexes, `analysis.json`, generated Markdown, authoritative manifest, generated sibling
-   `.tm7`, and lifecycle evidence sidecar.
+- `formal-package`: for model-generation benchmarks and comparisons, reusable artifacts, diagrams,
+   a formal model, or a `.tm7`. Produce the package indexes, `analysis.json`, one `threat-model.md`,
+   authoritative manifest, generated sibling `.tm7`, and lifecycle evidence sidecar.
 - `verify`: for accuracy, currency, or review-readiness checks. Return a lifecycle verdict and do
    not rewrite artifacts unless requested.
 - `update`: for an existing model or implementation drift. Preserve resource-level detail for the current scope,
    surviving IDs, and the local authoring convention. Refresh the existing model; regenerate from a manifest only
    when it is already authoritative.
 
-Do not silently escalate `analyze` into `formal-package`, or treat a generated artifact as human-approved.
+For comparisons, keep each trial's original native package separate from later repairs. A Markdown-only
+trial is incomplete for native review. Do not silently escalate an explicit `analyze` request into
+`formal-package`, or treat a generated artifact as human-approved.
 
 ## Resolve Artifact Location
 
@@ -119,8 +121,9 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
 4. **Reconcile the architecture**: Account for the source diagrams, documentation and wiring in both directions.
    Map each material item, justify its exclusion or link the unresolved question. Establish the trust tiers,
    axes, component placement and security guarantees before assessing risk. Use source names. Trace normal
-   `workflowPaths` in payload order, including distinct outcomes. Model one flow per architectural handoff
-   and record each request on it as a path operation; never invent a direct arrow across missing hops.
+   `workflowPaths` in payload order, including distinct outcomes. Model one flow per architectural handoff;
+   reuse it only for equivalent operations. Matching endpoints or STRIDE decisions do not establish
+   equivalence. Never invent a direct arrow across missing hops.
    Recheck the boundaries actually crossed at each handoff.
 5. **Assess**: Build the canonical `analysis.json`, or inspect the original in `verify`. Relate findings to
    the guarantees at stake. Each required STRIDE cell needs a matching finding, an evidence-backed
@@ -136,8 +139,9 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    report them without edits.
 7. **Render**: Skip writes in `verify`. Otherwise validate the ledger and use the core skill's deterministic renderer.
    For `formal-package` or `update`, generate or refresh the sibling `.tm7` through tmforge. Preserve the authoritative
-   manifest when present. Use the native diagram and Markdown handoff tables, not a second Mermaid diagram.
-   Follow the package guide for layout; check the rendered routes as well as the labels.
+   manifest when present. Use the `.tm7` as the only diagram. Keep architecture, handoffs, evidence and
+   STRIDE decisions together in `threat-model.md`. Follow the package guide for layout; check the rendered
+   routes as well as the labels.
 8. **Validate**: Run the unified verifier for retained packages. For native changes follow the candidate workflow,
    including diagram legibility and explicit candidate/final paths on promotion. Recheck affected claims after any
    material correction. Run compatible stricter local gates. After package edits, run

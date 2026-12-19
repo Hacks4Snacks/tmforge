@@ -387,7 +387,6 @@ class PackageDiscoveryTests(unittest.TestCase):
     def test_link_substitution_is_rejected_without_changing_baseline(self) -> None:
         for name in (
             "analysis.json",
-            "data-flow.md",
             "threat-model.md",
             "model.tm7",
             "model.tm.json",
@@ -534,7 +533,6 @@ class PackageDiscoveryTests(unittest.TestCase):
         orphan = self.root / "orphan"
         orphan.mkdir()
         for name in (
-            "data-flow.md",
             "threat-model.md",
             "model.tm7",
             "model.tm.json",
@@ -663,17 +661,18 @@ class PackageDiscoveryTests(unittest.TestCase):
         self.assertIn("nested-package", output)
         self.assertTrue(self.baseline.is_file())
 
-    def test_unrelated_and_excluded_files_do_not_create_packages(self) -> None:
+    def test_unmanaged_files_do_not_create_or_change_packages(self) -> None:
+        before = self.checker.snapshot_packages(self.root)
         unrelated = self.root / "unrelated"
         unrelated.mkdir()
         (unrelated / "README.md").write_text("# Notes", encoding="utf-8")
+        for directory in (unrelated, self.package):
+            (directory / "data-flow.md").write_text("# Notes", encoding="utf-8")
         for excluded in self.checker.SKIP_DIRECTORIES:
             directory = self.root / excluded
             directory.mkdir()
             (directory / "model.tm7").write_text("fixture", encoding="utf-8")
-        self.assertEqual(
-            list(self.checker.snapshot_packages(self.root)), ["packages/example"]
-        )
+        self.assertEqual(self.checker.snapshot_packages(self.root), before)
 
 
 class BaselineStorageTests(unittest.TestCase):

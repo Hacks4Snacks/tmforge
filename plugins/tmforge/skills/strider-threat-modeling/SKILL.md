@@ -32,11 +32,15 @@ named file from the system under review.
 Select exactly one mode before discovery:
 
 - `analyze`: create one Markdown report; validate the canonical ledger in a temporary file and then remove it.
-- `formal-package`: retain `analysis.json`, `data-flow.md`, `threat-model.md`, a
+- `formal-package`: retain `analysis.json`, one `threat-model.md`, a
   [lifecycle sidecar](./references/packages.md#lifecycle-sidecar), and a
   tmforge-generated `.tm7`. Prefer a declarative manifest as the authoritative source.
 - `verify`: inspect existing artifacts and issue a lifecycle verdict without rewriting them unless requested.
 - `update`: update the canonical ledger and affected artifacts while preserving stable IDs and the local convention.
+
+For a generation benchmark or comparison, use `formal-package` for each trial and follow the
+[native review procedure](./references/packages.md#comparison-trials). If the requested mode or unavailable
+tooling prevents native review, report the trial as incomplete, not as a successful comparison.
 
 Before any retained-package edits, preserve the previous ledger and run `validate_changed_packages.py snapshot`
 with `--root` set to the analyzed repository. Use the same root for `verify` after all edits.
@@ -164,14 +168,15 @@ temporary ledger in `analyze`; retain it in `formal-package` and `update`. In `v
 The ledger contains:
 
 - scope inputs, mode, lifecycle, baseline, exclusions, and the ownership decision;
-- evidence, discovery inventory, boundaries, elements, flows, assets, security guarantees and threat actors;
+- evidence, `inventory`, boundaries, elements, flows, `workflowPaths`, assets, `guarantees` and threat actors;
 - STRIDE decisions, with each unresolved cell linked to the evidence question that decides it;
 - classified threats with independent origin and lifecycle status, implementation status for current controls,
   mitigations, verification steps, assumptions, and unknowns;
 - the review disposition trail recorded against each reviewed threat; and
 - canonical risk counts generated from the threat array.
 
-Do not hand-maintain duplicate counts or inventories in rendered documents.
+Declare `labelStyle`, `inventory`, `guarantees` and `workflowPaths` explicitly. Never fill missing
+evidence with invented claims or hand-maintain duplicate counts in the report.
 
 ### Reconcile architecture before assessing threats
 
@@ -195,16 +200,19 @@ inferred promise needs confirmation, not control credit. Trace normal paths befo
   element is documented and not verified, and record an unknown for its identity and authorization.
 - Draw a directed flow for each handoff that changes participants, data exposed or stored, authority, protection
   or the risk under review, even within a boundary. Assess the return independently.
-- A flow is an architectural handoff, not one request. Requests from the same source to the same target that
-  differ only in verb, field, timing or result are operations on one flow: name each in the path's `operations`
-  at the step where it happens. Keep a second flow between the same two elements only when its STRIDE
-  assessment differs, such as another credential or asset with its own finding or evidence question. Each
-  flow adds a diagram label and six coverage decisions, so each must add a decision.
+- Distinguish handoffs **before** assessing STRIDE. Keep different assets, privileges, protection,
+  enforcement points or lifecycle effects separate, even for the same endpoints and identical assessments.
+  Only reuse a flow for evidenced equivalent transfers. Record their individual `operations` on the path
+  in source order, including a read before a change that depends on it. A parallel-flow warning prompts
+  review, not a merge. Never change materiality, invent a finding or drop a flow to clear a warning.
 - An element is a deployed unit, identity, store or outside party. Describe a function, loop or library inside
-  one process as part of that process unless it has its own identity, entry point or stored data.
+  one process as part of that process unless it has its own identity, entry point or stored data. Keep a store
+  that holds an asset as its own `data-store` even when a service such as an API server or database engine
+  fronts it: connect it to the components that read or write it and name that service in `reviewContext`.
+  Draw the service too where it decides or calls something itself; a store never starts a call.
 - Draw arrows in payload direction. For a receiver-initiated read, name the initiator in `reviewContext` with
   evidence. If it is unclear, say so. A separate request needs its own material security effect.
-- New ledgers declare `workflowPaths` in evidenced order, primary outcome first. Reuse IDs, including within a
+- Declare `workflowPaths` in evidenced order, primary outcome first. Reuse IDs, including within a
   path; each target is the next source. Record missing handoffs as unknowns or exclusions, not guessed
   connections. Use `[]` when no path is evidenced. Keep flow endpoints on the same page.
 
@@ -212,9 +220,10 @@ inferred promise needs confirmation, not control credit. Trace normal paths befo
 
 Draw first the trust tiers a cited source establishes: the parts that different parties operate and can change,
 such as a cloud control plane, a site cluster or a device management network. Inside a tier, draw a boundary
-around components that act under their own identity when a verified control, such as a role binding, sets their
-authority apart from their neighbours. Do not draw a boundary around every component: that makes every flow a
-crossing and hides the tiers.
+around components that act under their own identity when a control in the implementation or its deployment
+manifests, such as a service account with a role binding, sets their authority apart from their neighbours.
+Say in `reviewContext` when only the manifest, not a deployed instance, was seen. Do not draw a boundary
+around every component: that makes every flow a crossing and hides the tiers.
 
 Every boundary must have members and declare the trust change as `axis`: `authority`, `host`,
 `network-segment`, `network-namespace`, or `process-isolation`.
@@ -385,10 +394,11 @@ architecture, boundaries, elements, enumerated flows, assets and evidence-backed
 with current controls, residual risk, status, mitigation and verification; prioritized recommendations; and validation results.
 Include a separate controls inventory only when it adds information not already present in the register.
 
-Keep the full topology aligned with the ledger. Use Markdown tables for membership, boundary transitions and
-ordered handoffs; do not create Mermaid diagrams. The `.tm7` is the diagram for native packages. Numbered
-workflow steps describe one outcome at a time, not stable IDs or an ordering between branches. Keep
-intentionally excluded or absent flows in scope and unknowns.
+Keep the full topology aligned with the ledger. Use the report's **Architecture and Data Flows** section
+for all memberships, boundary transitions, exemptions and ordered handoffs. Do not create a separate
+architecture document or a second diagram. The `.tm7` is the diagram for native packages. Numbered
+workflow steps describe one outcome at a time, not stable IDs or an ordering between branches.
+Keep intentionally excluded or absent flows in scope and unknowns.
 
 Select attack scenarios from open or unknown high/critical threats, ordered by score descending and then natural
 threat ID. Include at most five distinct end-to-end paths and omit the section when no plausible high-impact path

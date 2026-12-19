@@ -47,7 +47,7 @@ SKIP_DIRECTORIES = {
 }
 
 JsonObject = dict[str, object]
-PACKAGE_DOCUMENTS = ("analysis.json", "data-flow.md", "threat-model.md")
+PACKAGE_DOCUMENTS = ("analysis.json", "threat-model.md")
 
 
 def resolve_root(explicit_root: Path | None) -> Path:

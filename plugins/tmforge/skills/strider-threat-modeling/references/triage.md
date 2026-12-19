@@ -25,7 +25,7 @@ evidence. A scope input's `resolved` status is not risk closure.
 
 ## Apply comments without rebuilding from scratch
 
-In `update` mode edit the ledger and rerender, not the generated documents. Preserve IDs and author-owned
+In `update` mode edit the ledger and rerender, not the generated report. Preserve IDs and author-owned
 decisions. Never reallocate the inventory to absorb a comment; doing so can detach suppressions, work items
 and comments. One author reconciles changes; reviewers comment rather than edit. In `verify` mode report
 discrepancies without changing any artifact.

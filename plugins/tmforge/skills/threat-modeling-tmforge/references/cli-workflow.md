@@ -91,12 +91,12 @@ success nor failure.
 
 The ledger's `labelStyle` decides the diagram name. With `"labelStyle": "name"`, ledger
 `{"id":"F7","name":"Read records"}` becomes manifest `{"alias":"F7","name":"Read records"}`: the alias carries the
-identity and the name is all the reader sees. Without `labelStyle`, the same flow becomes
+identity and the name is all the reader sees. With `"labelStyle": "id-and-name"`, the same flow becomes
 `{"alias":"F7","name":"F7: Read records"}`. Use the same rule for elements and boundaries. Never put the prefix
 inside the ledger's `name`. `models.parity` compares each diagram name with the one the ledger's style expects; for a
 name-labelled ledger it reads every object's `Alias` through `show --id <GUID> --json`.
 
-To change a package's style on request, set or remove `labelStyle`, give each manifest object the matching `name`,
+To change a package's style on request, change `labelStyle`, give each manifest object the matching `name`,
 and rebuild. If a name repeats on a page, ask before renaming it: `--baseline` reports a renamed object as a
 reassigned ID. Regenerate any suppression sidecar, because its targets quote the diagram name. Aliases, GUIDs,
 memberships and endpoints do not change.
@@ -193,9 +193,9 @@ Consequences for authoring:
   connector instead. Manifest flows have no `waypoints` field: adjust the boxes in the authoritative manifest
   (or the inputs that generate them) and reapply. Do not rely on editing the generated sibling or on Studio-only
   corners to fix a native-view obstruction.
-- **One architectural handoff, one arrow.** Requests between the same two shapes in the same direction share a
-  connector; the ledger names each one as an operation on its workflow path. Keep `Submit order` and
-  `Cancel order` as two connectors only when the ledger assesses them differently. An empty acknowledgement that
+- **One architectural handoff, one arrow.** Reuse a connector for equivalent retries. Keep `Submit order` and
+  `Cancel order` separate when they change authority or state differently, even if their endpoints and
+  STRIDE decisions match. An empty acknowledgement that
   only confirms receipt needs none of its own; a reply disclosing order details has its own reverse connector.
   Follow the primary path on the rendered page, then the branches. Each label should sit beside its own route, clear
   of shapes, boundary titles, and arrowheads. Separate parallel or opposing routes if their labels could be swapped
@@ -238,9 +238,10 @@ python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.jso
 ```
 
 The refresh maps ledger page IDs to manifest `pages[].alias` and `page` on boundaries/elements. It updates all pages;
-`--page` is a preview selector by ID, name, or one-based index. Legacy `--json` returns the alias-to-box map; declared
-pages return `{"pages":[{"id":"PG1","name":"Runtime","boxes":{...},...}]}`. Manifest refresh refuses inventory,
-name, or endpoint mismatches and preserves properties. With `--strict`, warnings leave an existing output untouched.
+`--page` is a preview selector by ID, name, or one-based index. `--json` always returns a `pages` array with
+each page's alias-to-box map, geometry and warnings. A single unnamed page has `id: ""` and `name: "Diagram 1"`.
+Manifest refresh refuses inventory, name or endpoint mismatches and preserves properties. With `--strict`,
+warnings leave an existing output untouched.
 
 Preview improvements can become worse native diagrams. For `--manifest` with `--restarts`, pass the same selected
 CLI via `--tmforge '<complete command>'`. The generator applies unseeded and restarted candidates in temporary
@@ -361,11 +362,10 @@ or the analyzed repository's skills directory.
 `--verify` re-runs the analyzer with the sidecar applied and fails unless the residual finding count reaches zero, so
 an entry that parsed but never matched is reported instead of assumed effective. The generator's justification-map
 contract uses rule and the **bare ledger name**, not ledger ID or the prefixed display name, for example
-`{"TM1014":{"Snapshot volume":"Evidence-backed justification"}}`. Both `DS1: Snapshot volume` and legacy
-`DS1 Snapshot volume` are accepted for extraction; the original analyzer descriptor is retained byte-for-byte.
-Named pages and subtype stencils are supported. Canonical ID-labelled manifests still use `ALIAS: Name` for model
-parity. For a name-labelled ledger add `--label-style name`, which takes the whole diagram name as the lookup key;
-the rebuild driver adds it from the ledger.
+`{"TM1014":{"Snapshot volume":"Evidence-backed justification"}}`. ID-labelled targets require a colon,
+as in `DS1: Snapshot volume`. For a name-labelled ledger add `--label-style name`, which takes the whole
+diagram name as the lookup key; the rebuild driver adds it from the ledger. The generator preserves the
+original analyzer descriptor byte-for-byte, including named pages and subtype stencils.
 Preserve ledger IDs across updates; this lookup convention is not permission to renumber them when inserting an element.
 
 ## Candidate Validation

@@ -298,26 +298,14 @@ def unresolved_questions(document: JsonObject) -> dict[str, list[JsonObject]]:
     return questions
 
 
-def check_parallel_flows(
-    flows: dict[str, JsonObject],
-    coverage: list[JsonObject],
-    threat_index: dict[str, JsonObject],
-    error: Callable[[str], None],
-) -> None:
-    """Reject flows between the same elements that the analysis does not tell apart.
-
-    A flow is an architectural handoff. Recording each request as its own flow multiplies
-    the diagram and six coverage cells per flow without adding a decision. Two material
-    flows with the same source and target are therefore distinct only when their STRIDE
-    assessment differs: a disposition, a finding or an evidence question. Otherwise they
-    are one flow, and each request is an operation on a workflow path.
-    """
+def parallel_flow_warnings(document: JsonObject) -> list[str]:
+    """Flag possible duplication in a valid ledger, never infer equivalence from coverage."""
     findings: dict[str, list[str]] = {}
-    for threat_id in sorted(threat_index, key=natural_key):
-        for target_id in as_string_list(threat_index[threat_id].get("targetIds")) or []:
-            findings.setdefault(target_id, []).append(threat_id)
+    for threat in as_object_list(document.get("threats")) or []:
+        for target_id in as_string_list(threat.get("targetIds")) or []:
+            findings.setdefault(target_id, []).append(str(threat["id"]))
     cells: dict[str, list[tuple[object, ...]]] = {}
-    for cell in coverage:
+    for cell in as_object_list(document.get("coverage")) or []:
         cells.setdefault(str(cell.get("targetId")), []).append(
             (
                 cell.get("category"),
@@ -327,26 +315,29 @@ def check_parallel_flows(
             )
         )
     groups: dict[tuple[object, ...], list[str]] = {}
-    for flow_id in sorted(flows, key=natural_key):
-        flow = flows[flow_id]
+    for flow in as_object_list(document.get("flows")) or []:
         if flow.get("material") is not True:
             continue
+        flow_id = str(flow["id"])
         assessment = (
             flow.get("sourceId"),
             flow.get("targetId"),
+            frozenset(as_string_list(flow.get("assetIds")) or []),
+            frozenset(
+                item["boundaryId"]
+                for item in as_object_list(flow.get("crossingExemptions")) or []
+            ),
             tuple(cells.get(flow_id, [])),
             tuple(findings.get(flow_id, [])),
         )
         groups.setdefault(assessment, []).append(flow_id)
-    for (source_id, target_id, *_), flow_ids in groups.items():
-        if len(flow_ids) > 1:
-            error(
-                f"flows {', '.join(flow_ids)}: same source {source_id}, target "
-                f"{target_id} and STRIDE assessment. Requests that differ only in verb, "
-                "field, timing or result are one flow: merge them and name each request "
-                "in workflowPaths[].operations, or record the finding or evidence "
-                "question that sets one apart."
-            )
+    return [
+        f"Review parallel flows {', '.join(ids)} ({source} -> {target}). "
+        "Keep distinct authority, protection or lifecycle effects separate. "
+        "Reuse a flow only for evidenced equivalent transfers."
+        for (source, target, *_), ids in groups.items()
+        if len(ids) > 1
+    ]
 
 
 def check_triage(
@@ -1140,7 +1131,7 @@ def page_errors(document: JsonObject) -> list[str]:
 
 
 def page_views(document: JsonObject) -> list[tuple[JsonObject, JsonObject]]:
-    """Return ordered, page-local views of a ledger, retaining the legacy single view."""
+    """Return ordered page-local views, or the whole ledger for a single diagram."""
     errors = page_errors(document)
     if errors:
         raise ValueError("; ".join(errors))
@@ -1315,7 +1306,7 @@ def validate_document(document: object) -> list[str]:
 
     collections: dict[str, list[JsonObject]] = {}
     for name in ID_PATTERNS:
-        values = as_object_list(root.get(name, []))
+        values = as_object_list(root[name])
         if values is None:
             error(f"{name} must be an array of objects")
             values = []
@@ -1468,23 +1459,22 @@ def validate_document(document: object) -> list[str]:
             error(f"{owner}: unknown architecture targets {missing}")
         return targets
 
-    if "inventory" in root:
-        mapped: set[str] = set()
-        for position, item in enumerate(as_object_list(root["inventory"]) or []):
-            owner = f"inventory[{position}]"
-            mapped.update(check_source_targets(owner, item))
-            if "unknownId" in item:
-                check_unknown(owner, item)
-        unmapped = sorted(
-            (
-                key
-                for key, item in architecture.items()
-                if key not in mapped and (key in boundaries or item.get("material"))
-            ),
-            key=natural_key,
-        )
-        if unmapped:
-            error(f"inventory: missing mappings for material architecture {unmapped}")
+    mapped: set[str] = set()
+    for position, item in enumerate(as_object_list(root["inventory"]) or []):
+        owner = f"inventory[{position}]"
+        mapped.update(check_source_targets(owner, item))
+        if "unknownId" in item:
+            check_unknown(owner, item)
+    unmapped = sorted(
+        (
+            key
+            for key, item in architecture.items()
+            if key not in mapped and (key in boundaries or item.get("material"))
+        ),
+        key=natural_key,
+    )
+    if unmapped:
+        error(f"inventory: missing mappings for material architecture {unmapped}")
 
     for guarantee_id, guarantee in guarantees.items():
         owner = f"guarantees.{guarantee_id}"
@@ -1496,7 +1486,7 @@ def validate_document(document: object) -> list[str]:
             elif targets.isdisjoint(as_string_list(threat.get("targetIds")) or []):
                 error(f"{owner}: {ref} has no target in common with this guarantee")
 
-    paths = as_object_list(root.get("workflowPaths")) or []
+    paths = as_object_list(root["workflowPaths"]) or []
     path_names = [path.get("name") for path in paths]
     for path_index, path in enumerate(paths):
         owner = f"workflowPaths[{path_index}]"
@@ -1896,9 +1886,6 @@ def validate_document(document: object) -> list[str]:
                 "categories references this unknown"
             )
 
-    if "inventory" in root:
-        check_parallel_flows(flows, coverage, threat_index, error)
-
     counts: Counter[str] = Counter()
     for threat in threat_index.values():
         level = threat.get("level")
@@ -2259,6 +2246,7 @@ def main() -> int:
                 "threatCount": len(threats),
                 "unresolvedCoverageCount": unresolved_count(document),
                 "unresolvedQuestionCount": len(unresolved_questions(document)),
+                "warnings": parallel_flow_warnings(document),
                 "riskCounts": summary.get("riskCounts"),
             },
             indent=2,

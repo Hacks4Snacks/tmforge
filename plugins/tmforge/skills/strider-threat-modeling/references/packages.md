@@ -33,20 +33,37 @@ python3 <skill-directory>/scripts/validate_analysis.py <package-directory>/analy
 python3 <skill-directory>/scripts/render_analysis.py <package-directory>/analysis.json
 ```
 
-The [renderer](../scripts/render_analysis.py) owns `data-flow.md` (architecture) and `threat-model.md` (review).
-It uses stable ordering, writes atomically and leaves unchanged files alone. Never hand-edit or reformat the
-generated tables; their padding is deliberate. Change the ledger and rerender. Check links to `analysis.json`
-and keep the `.tm7` aligned 1:1 with ledger IDs and flows.
+The [renderer](../scripts/render_analysis.py) writes only `threat-model.md`. Use the `.tm7` for
+the diagram and **Architecture and Data Flows** for source reconciliation, page and ID mappings, boundary
+hierarchy, all membership axes, transitions, exemptions and ordered operations. Each `Path.step` link
+goes to an occurrence of that flow. Steps link back to flows and evidence, including when a flow recurs.
+Keep native aliases and endpoints aligned with the ledger. Link to `threat-model.md#workflow-paths`
+from a package index rather than copying those steps.
 
-The `.tm7` is the diagram. Markdown lists the parent hierarchy, all membership axes, effective trust
-transitions and evidenced exceptions, then the ordered handoffs. Do not add Mermaid blocks. `--check` and
-package verification also recognize exact pre-change reports for legacy ledgers without rewriting them;
-the next render replaces those diagrams with tables. A hand-edited diagram is still stale.
+`render_analysis.py --check` and package verification require an exact match to the current renderer.
+They never rewrite the report. Fix the ledger and rerender; never hand-edit or reformat the tables.
 
 For a declarative package keep the authoritative manifest and generated sibling together. Refresh the native
 candidate on creation or when topology, manifest, embedded paths or mapped properties change. Preserve direct
 mode where established. Reconcile generated and persisted entries separately with the ledger. Any material
 correction requires another evidence review of the affected claims and regeneration of dependent artifacts.
+
+## Comparison trials
+
+Generate a real `.tm7` from each trial's own ledger and manifest using the same approved CLI. Retain the
+original package, including the ledger, workflow paths and native file. Keep layout repairs separate.
+Record any failed creation, missing tool or failed verification; never replace a failed run with a retry.
+
+Reopen the saved file, compare its inventory, directed endpoints and boundary memberships to the ledger,
+and run native label and geometry checks. Have a reviewer open that exact file in the intended viewer.
+Record viewer, viewport, zoom and observations. Check text at reading size, follow the primary path and a
+failure or retirement path, and trace remaining connectors to their arrowheads. Flag routes that disappear
+behind unrelated objects, ambiguous directions and misleading crossings. A preview, a clean layout check
+or a readable companion report cannot establish native readability.
+
+Grade readability separately from source accuracy. Check the order of dependent operations, not just
+whether both arrows exist. Compare decisions for matched roles and transfers; account for omissions,
+materiality changes and unsupported control credit. Do not use size or fewer unresolved cells as a score.
 
 ## Lifecycle sidecar
 
@@ -116,7 +133,7 @@ python3 <skill-directory>/scripts/validate_package.py <package-directory> --tmfo
 python3 <skill-directory>/scripts/validate_changed_packages.py verify --root <repository-root> --tmforge '<complete command>'
 ```
 
-The verifier checks deterministic documents, links, IDs/counts, native validity, stale references and
+The verifier checks the deterministic report, links, IDs/counts, native validity, stale references and
 geometry. Missing ancestors, misplaced elements (including unbounded actors inside a trust zone), a boundary
 with none of its members inside it and overlaps fail. A member drawn outside one of its other boundaries,
 single-column stacking, connector crossings and aspect ratios warn; regenerate the layout to nest a

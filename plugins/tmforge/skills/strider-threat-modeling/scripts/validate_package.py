@@ -18,10 +18,10 @@ from urllib.parse import unquote
 import check_layout
 from generate_suppressions import artifact_stream
 from render_analysis import (
-    DOCUMENT_NAMES,
-    compare_documents,
-    render_documents,
-    write_documents,
+    REPORT_NAME,
+    atomic_write,
+    render_threat_model,
+    report_errors,
 )
 from validate_analysis import (
     JsonObject,
@@ -29,6 +29,7 @@ from validate_analysis import (
     as_object_list,
     display_id,
     load_document,
+    parallel_flow_warnings,
     unresolved_count,
     unresolved_questions,
     uses_name_labels,
@@ -77,7 +78,7 @@ def package_relative(path: Path, package_directory: Path) -> str:
 
 
 def markdown_errors(path: Path, package_directory: Path) -> list[str]:
-    """Validate dependency-free Markdown, Mermaid, and local-link structure."""
+    """Validate Markdown structure and package-local links."""
     try:
         with artifact_stream(path) as stream:
             content = stream.read().decode("utf-8")
@@ -87,31 +88,23 @@ def markdown_errors(path: Path, package_directory: Path) -> list[str]:
     errors: list[str] = []
     fence_language: str | None = None
     fence_line = 0
-    fence_content: list[str] = []
-    mermaid_blocks: list[tuple[int, list[str]]] = []
     heading_count = 0
 
     for line_number, line in enumerate(content.splitlines(), start=1):
         if line.startswith("# "):
             heading_count += 1
         if not line.startswith("```"):
-            if fence_language is not None:
-                fence_content.append(line)
             continue
         marker = line[3:].strip()
         if fence_language is None:
             fence_language = marker
             fence_line = line_number
-            fence_content = []
         else:
             if marker:
                 errors.append(
                     f"line {line_number}: closing code fence must not name a language"
                 )
-            if fence_language == "mermaid":
-                mermaid_blocks.append((fence_line, list(fence_content)))
             fence_language = None
-            fence_content = []
 
     if fence_language is not None:
         errors.append(f"line {fence_line}: unclosed {fence_language or 'code'} fence")
@@ -135,24 +128,6 @@ def markdown_errors(path: Path, package_directory: Path) -> list[str]:
         if not target.exists():
             errors.append(f"broken local link: {destination}")
 
-    for line_number, block in mermaid_blocks:
-        material = [line.strip() for line in block if line.strip()]
-        if not material:
-            errors.append(f"line {line_number}: empty Mermaid block")
-            continue
-        directive = material[0]
-        if directive != "sequenceDiagram" and not directive.startswith("flowchart "):
-            errors.append(
-                f"line {line_number}: unsupported Mermaid directive {directive!r}"
-            )
-        if directive.startswith("flowchart "):
-            subgraphs = sum(1 for line in material[1:] if line.startswith("subgraph "))
-            ends = sum(1 for line in material[1:] if line == "end")
-            if subgraphs != ends:
-                errors.append(
-                    f"line {line_number}: Mermaid subgraph/end mismatch "
-                    f"({subgraphs} != {ends})"
-                )
     return errors
 
 
@@ -807,6 +782,7 @@ def verify_package(
     package_directory, ledger_path = resolve_package(path)
     checks: list[Check] = []
     document: JsonObject | None = None
+    ledger_valid = False
     try:
         artifacts = package_files(package_directory)
     except (OSError, ValueError) as exc:
@@ -833,6 +809,7 @@ def verify_package(
             checks.append(make_check("ledger.contract", "fail", str(exc)))
         else:
             errors = validate_document(document)
+            ledger_valid = not errors
             checks.append(
                 make_check(
                     "ledger.contract",
@@ -842,8 +819,14 @@ def verify_package(
                 )
             )
 
-    if document is not None and not validate_document(document):
+    if document is not None and ledger_valid:
         checks.append(lifecycle_check(document, package_directory))
+        if warnings := parallel_flow_warnings(document):
+            checks.append(
+                make_check(
+                    "flows.parallel", "warning", "; ".join(warnings), warnings=warnings
+                )
+            )
         if unresolved := unresolved_count(document):
             checks.append(
                 make_check(
@@ -856,9 +839,9 @@ def verify_package(
                     questions=sorted(unresolved_questions(document)),
                 )
             )
-        expected = render_documents(document, ledger_path.name)
-        parity_failures = compare_documents(
-            expected, package_directory, ledger=document, ledger_name=ledger_path.name
+        report_path = package_directory / REPORT_NAME
+        parity_failures = report_errors(
+            report_path, render_threat_model(document, ledger_path.name)
         )
         checks.append(
             make_check(
@@ -867,27 +850,25 @@ def verify_package(
                 (
                     "; ".join(parity_failures)
                     if parity_failures
-                    else "generated documents match canonical bytes"
+                    else "generated report matches canonical bytes"
                 ),
                 errors=parity_failures,
             )
         )
-        for name in DOCUMENT_NAMES:
-            document_path = package_directory / name
-            errors = markdown_errors(document_path, package_directory)
-            checks.append(
-                make_check(
-                    f"documents.{name}.structure",
-                    "fail" if errors else "pass",
-                    ("; ".join(errors) if errors else "Markdown structure valid"),
-                    errors=errors,
-                )
+        errors = markdown_errors(report_path, package_directory)
+        checks.append(
+            make_check(
+                f"documents.{REPORT_NAME}.structure",
+                "fail" if errors else "pass",
+                "; ".join(errors) if errors else "Markdown structure valid",
+                errors=errors,
             )
+        )
         checks.append(
             make_check(
                 "identifiers-and-counts",
                 "pass",
-                "rendered artifacts derive identifiers and counts from the canonical ledger",
+                "the report derives identifiers and counts from the canonical ledger",
                 inventory=inventory(document),
             )
         )
@@ -951,7 +932,7 @@ def verify_package(
                             display_id_kinds=display_id_kinds,
                         )
                     )
-        if document is not None and not validate_document(document):
+        if document is not None and ledger_valid:
             checks.append(model_inventory_check(document, inventories))
         for model in model_paths:
             checks.append(layout_check(model, ledger_path))
@@ -1008,7 +989,8 @@ def run_self_test() -> int:
         ledger = package_directory / "analysis.json"
         ledger.write_bytes(fixture.read_bytes())
         document = load_document(ledger)
-        write_documents(render_documents(document), package_directory)
+        threat_model = package_directory / REPORT_NAME
+        atomic_write(threat_model, render_threat_model(document))
 
         missing_tm7 = verify_package(package_directory)
         missing_checks = as_object_list(missing_tm7.get("checks")) or []
@@ -1110,7 +1092,7 @@ else:
             scope["lifecycle"] = ledger_state
             scope["baseline"] = baseline
             ledger.write_text(json.dumps(document), encoding="utf-8")
-            write_documents(render_documents(document), package_directory)
+            atomic_write(threat_model, render_threat_model(document))
             sidecar.write_text(
                 json.dumps(
                     {
@@ -1151,9 +1133,8 @@ else:
         sidecar.unlink()
         ledger.write_bytes(fixture.read_bytes())
         document = load_document(ledger)
-        write_documents(render_documents(document), package_directory)
+        atomic_write(threat_model, render_threat_model(document))
 
-        threat_model = package_directory / "threat-model.md"
         original = threat_model.read_text(encoding="utf-8")
         threat_model.write_text(original + "stale\n", encoding="utf-8")
         stale = verify_package(package_directory)
@@ -1166,10 +1147,10 @@ else:
         threat_model.write_text(original, encoding="utf-8")
 
         malformed = package_directory / "malformed.md"
-        malformed.write_text("# Bad\n\n```mermaid\nflowchart LR\n", encoding="utf-8")
+        malformed.write_text("# Bad\n\n```text\nUnclosed block\n", encoding="utf-8")
         errors = markdown_errors(malformed, package_directory)
         if not any("unclosed" in error for error in errors):
-            raise AssertionError("unclosed Mermaid fence was not rejected")
+            raise AssertionError("unclosed code fence was not rejected")
 
         candidate = package_directory.parent / "candidate.bin"
         final = package_directory.parent / "final.bin"

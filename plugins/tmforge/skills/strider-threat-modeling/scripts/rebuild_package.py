@@ -658,7 +658,6 @@ def run_package(
             args.manifest,
             args.model,
             f"{model.stem}.tm.suppressions.json",
-            "data-flow.md",
             "threat-model.md",
         )
         try:

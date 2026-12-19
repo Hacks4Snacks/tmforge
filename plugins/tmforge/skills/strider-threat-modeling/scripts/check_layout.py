@@ -455,6 +455,26 @@ def _check_geometry(
             if _overlaps(elements[alias], elements[other]):
                 failures.append(f"elements {alias} and {other} overlap")
 
+    # A declared parent holds its descendants' members even if a member omits it.
+    reach = {alias: set(members.get(alias, ())) for alias in boundaries}
+    for alias in boundaries:
+        for ancestor in ancestors[alias]:
+            if ancestor in reach:
+                reach[ancestor] |= members.get(alias, set())
+
+    def may_hold(outer: str, inner: str) -> bool:
+        """Whether the ledger lets ``inner`` be drawn inside ``outer``.
+
+        A declared ancestor may, and so may any boundary whose members include all of
+        the inner boundary's, or all of a declared ancestor's that encloses it.
+        """
+        return outer in ancestors[inner] or any(
+            reach.get(item)
+            and reach[item] <= reach[outer]
+            and item not in ancestors[outer]
+            for item in (inner, *ancestors[inner])
+        )
+
     boundary_keys = sorted(boundaries)
     for index, alias in enumerate(boundary_keys):
         for other_alias in boundary_keys[index + 1 :]:
@@ -462,11 +482,9 @@ def _check_geometry(
                 continue
             if not _overlaps(boundaries[alias], boundaries[other_alias]):
                 continue
-            # Nesting is sound when every member of the inner boundary is in the outer.
             if any(
-                _contains(boundaries[outer], boundaries[inner])
-                and members.get(inner)
-                and members[inner] <= members.get(outer, set())
+                may_hold(outer, inner)
+                and _contains(boundaries[outer], boundaries[inner])
                 for inner, outer in ((alias, other_alias), (other_alias, alias))
             ):
                 continue

@@ -1017,8 +1017,7 @@ def main() -> int:
         if args.out is None:
             print(json.dumps(candidate, indent=2))
     elif args.json:
-        result = {"pages": layouts} if ledger.get("pages") else layouts[0]["boxes"]
-        print(json.dumps(result, indent=2, sort_keys=True))
+        print(json.dumps({"pages": layouts}, indent=2, sort_keys=True))
     else:
         for layout in layouts:
             if ledger.get("pages"):
