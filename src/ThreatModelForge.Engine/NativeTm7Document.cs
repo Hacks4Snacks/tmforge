@@ -159,6 +159,62 @@ namespace ThreatModelForge.Engine
             return RestoredCanvas(state?.Model ?? fallback, native, state == null && carriedGuide);
         }
 
+        /// <summary>Restores authored routes before layout and returns a writer for just the resulting geometry changes.</summary>
+        /// <param name="path">The native document to patch.</param>
+        /// <param name="native">The loaded native model prior to layout.</param>
+        /// <param name="arranged">The pages being rearranged, or null for connector-only changes.</param>
+        /// <returns>An atomic save operation that leaves an unchanged document untouched.</returns>
+        internal static Action PrepareLayout(string path, ThreatModel native, IReadOnlyList<DrawingSurfaceModel>? arranged)
+        {
+            using FileStream input = File.OpenRead(path);
+            XDocument document = ReadXml(input);
+            XDocument before = Serialize(native);
+            StudioState? state = ReadState(document, native);
+            if (state?.Model != null)
+            {
+                var routes = ModelDtoMapper.ToModel(state.Model).DrawingSurfaceList
+                    .SelectMany(page => page.Lines.Values).OfType<Connector>().ToDictionary(flow => flow.Guid);
+                foreach (Connector flow in native.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>())
+                {
+                    if (routes.TryGetValue(flow.Guid, out Connector? route))
+                    {
+                        if (route.BendOffset.HasValue)
+                        {
+                            flow.BendOffset = route.BendOffset;
+                        }
+
+                        flow.Waypoints = route.Waypoints;
+                    }
+                }
+            }
+
+            return () =>
+            {
+                XDocument after = Serialize(native);
+                if (XNode.DeepEquals(before, after))
+                {
+                    return;
+                }
+
+                Patch(document.Root!, before.Root!, after.Root!);
+
+                // Never make an already stale view current. Preserve unknown view fields.
+                if (state != null && document.Root!.Element(StudioStateName) is XElement existing)
+                {
+                    JsonNode view = JsonNode.Parse(existing.Value, new JsonNodeOptions { PropertyNameCaseInsensitive = true })!;
+                    view["fingerprint"] = Fingerprint(native);
+                    if (arranged != null && view["model"] is JsonObject model)
+                    {
+                        UpdateLayoutBoxes(model, arranged, state);
+                    }
+
+                    existing.Value = view.ToJsonString();
+                }
+
+                AuthoringSupport.WriteAtomically(path, stream => document.Save(stream, SaveOptions.DisableFormatting));
+            };
+        }
+
         internal static byte[] EmbedGuide(byte[] content, WorkflowGuideDto guide)
         {
             XDocument retained = ReadXml(content);
@@ -207,6 +263,11 @@ namespace ThreatModelForge.Engine
         /// <param name="output">The destination stream.</param>
         internal static void WriteNew(ThreatModel model, TmForgeModelDto canvas, Stream output)
         {
+            foreach (DrawingSurfaceModel page in model.DrawingSurfaceList)
+            {
+                LayoutOperations.RouteExport(page);
+            }
+
             if (model.DrawingSurfaceList.SelectMany(page => page.Lines.Values).OfType<Connector>().Any(flow => flow.BendOffset.HasValue
                 && (flow.HandleX < 10 || flow.HandleX > 1990 || flow.HandleY < 10 || flow.HandleY > 2190)))
             {
@@ -240,6 +301,27 @@ namespace ThreatModelForge.Engine
                 Encoding = new UTF8Encoding(false), OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.None, CloseOutput = false,
             });
             document.Save(writer);
+        }
+
+        private static void UpdateLayoutBoxes(JsonObject model, IReadOnlyList<DrawingSurfaceModel> arranged, StudioState state)
+        {
+            var boxes = arranged.SelectMany(page => page.Borders.Values.OfType<DrawingElement>()
+                .Select(box => (Box: box, Offset: state.Offsets.GetValueOrDefault(page.Guid)))).ToDictionary(entry => entry.Box.Guid);
+            IEnumerable<JsonNode?> pages = model["diagrams"]?.AsArray().AsEnumerable() ?? Enumerable.Empty<JsonNode?>();
+            foreach (JsonNode? page in pages.Append(model))
+            {
+                foreach (JsonObject element in page?["elements"]?.AsArray().OfType<JsonObject>() ?? Enumerable.Empty<JsonObject>())
+                {
+                    if (element["id"]?.GetValue<string>() is string id
+                        && boxes.TryGetValue(Guid.TryParse(id, out Guid guid) ? guid : DeterministicGuid.FromElementId(id), out var entry))
+                    {
+                        element["x"] = entry.Box.Left - (entry.Offset?.X ?? 0);
+                        element["y"] = entry.Box.Top - (entry.Offset?.Y ?? 0);
+                        element["width"] = entry.Box.Width;
+                        element["height"] = entry.Box.Height;
+                    }
+                }
+            }
         }
 
         private static void PreserveAddedDefinitions(ThreatModel target, ThreatModel saved)
@@ -938,6 +1020,11 @@ namespace ThreatModelForge.Engine
         private static XDocument ReadXml(byte[] content)
         {
             using MemoryStream stream = new MemoryStream(content, writable: false);
+            return ReadXml(stream);
+        }
+
+        private static XDocument ReadXml(Stream stream)
+        {
             XmlReaderSettings settings = new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,

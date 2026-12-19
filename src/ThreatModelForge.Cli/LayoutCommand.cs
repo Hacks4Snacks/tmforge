@@ -19,8 +19,7 @@ namespace ThreatModelForge.Cli
     /// to a model's pages, so an author never has to hand-place coordinates. Components are arranged
     /// left-to-right by their data flows inside the trust boundary they already belong to, boundaries
     /// are resized around their members, and flow labels are placed clear of the shapes and of each
-    /// other. <c>--labels</c> restricts it to the labels, which is what a model with hand-placed or
-    /// manifest-declared geometry wants.
+    /// other. <c>--labels</c> restricts changes to automatic connector handles.
     /// </summary>
     internal static class LayoutCommand
     {
@@ -126,43 +125,19 @@ namespace ThreatModelForge.Cli
                 return 1;
             }
 
-            int components = 0;
             int labelled = 0;
             bool persistLabels = format is not TmForgeJsonFormat;
-            List<LabelOverlap> overlaps = new List<LabelOverlap>();
-            if (!check && !labelsOnly && !LayoutOperations.TryApply(targets, options, out labelled, out string? layoutError))
+            if (!check && persistLabels && !LayoutOperations.TryApplyFile(input!, model, format, targets, options, labelsOnly, out labelled, out string? layoutError))
             {
                 Console.Error.WriteLine(layoutError);
                 return 1;
             }
 
-            foreach (DrawingSurfaceModel diagram in targets)
-            {
-                components += diagram.Borders.Values.OfType<DrawingElement>().Count(element => !(element is BorderBoundary));
-                if (check)
-                {
-                    overlaps.AddRange(DiagramLabels.Inspect(diagram, options));
-                    continue;
-                }
-
-                if (labelsOnly && persistLabels)
-                {
-                    labelled += DiagramLabels.Deconflict(diagram, options);
-                }
-
-                overlaps.AddRange(DiagramLabels.Inspect(diagram, options));
-            }
-
+            int components = targets.Sum(page => page.Borders.Values.OfType<DrawingElement>().Count(element => element is not BorderBoundary));
+            List<LabelOverlap> overlaps = targets.SelectMany(page => DiagramLabels.Inspect(page, options)).ToList();
             if (check)
             {
-                return Report(parsed, targets.Count, components, overlaps);
-            }
-
-            // Canonical JSON has no persisted connector handles. Labels-only is a no-op there;
-            // writing through its format provider would discard unrelated author-owned metadata.
-            if (persistLabels)
-            {
-                AuthoringSupport.Save(model, input!, format);
+                return Report(parsed, targets, components, overlaps);
             }
 
             if (parsed.Json)
@@ -321,12 +296,15 @@ namespace ThreatModelForge.Cli
         /// when any remain so a publishing gate can depend on the diagram being legible.
         /// </summary>
         /// <param name="parsed">The parsed arguments.</param>
-        /// <param name="pages">The number of pages inspected.</param>
+        /// <param name="targets">The pages inspected.</param>
         /// <param name="components">The number of components inspected.</param>
         /// <param name="overlaps">The collisions found.</param>
         /// <returns>Zero when the diagram is legible; one when it is not.</returns>
-        private static int Report(CliArgs parsed, int pages, int components, List<LabelOverlap> overlaps)
+        private static int Report(CliArgs parsed, List<DrawingSurfaceModel> targets, int components, List<LabelOverlap> overlaps)
         {
+            int pages = targets.Count;
+            var obstructions = targets.SelectMany(page => LayoutOperations.InspectRoutes(page)
+                .Select(item => new { diagramId = page.Guid, flowId = item.FlowId, shapeIds = item.ShapeIds })).ToArray();
             if (parsed.Json)
             {
                 CliJson.WriteEnvelope("layout", new
@@ -334,6 +312,8 @@ namespace ThreatModelForge.Cli
                     pages,
                     components,
                     labelOverlaps = overlaps.Count,
+                    obstructedRoutes = obstructions.Length,
+                    routeObstructions = obstructions,
                     overlaps = overlaps.Select(overlap => new
                     {
                         flow = overlap.Flow,
@@ -354,6 +334,11 @@ namespace ThreatModelForge.Cli
                 {
                     Console.Error.WriteLine("  '" + overlap.Flow + "' is covered by the " + overlap.Kind + " '" + overlap.ObstructedBy + "'.");
                 }
+            }
+
+            if (!parsed.Json && obstructions.Length > 0)
+            {
+                Console.Error.WriteLine($"{obstructions.Length} connector(s) pass through unrelated components. Inspect the routes with --check --json.");
             }
 
             return overlaps.Count == 0 ? 0 : 1;
@@ -400,8 +385,8 @@ namespace ThreatModelForge.Cli
             Console.Error.WriteLine("Arranges components by their data flows so you need not hand-place coordinates.");
             Console.Error.WriteLine("Components keep the trust boundary they were in; boundaries are resized around them.");
             Console.Error.WriteLine("Refuses layout without writing if any page's boundary memberships or flow crossings would change.");
-            Console.Error.WriteLine("  --labels  Place only the flow labels, leaving hand-placed shapes exactly where they are.");
-            Console.Error.WriteLine("  --check   Report obstructed flow labels without writing; exits 1 when any remain.");
+            Console.Error.WriteLine("  --labels  Route automatic curves and place labels without rearranging shapes.");
+            Console.Error.WriteLine("  --check   Inspect labels and native routes without writing. Obstructed labels exit 1; route obstructions are advisory.");
             Console.Error.WriteLine("  --plan    Plan initial geometry from explicit page topology without writing. Use - for stdin and --json for rectangles.");
         }
 

@@ -129,6 +129,189 @@ namespace ThreatModelForge.Cli.Tests
             Assert.AreEqual(offsetY, afterSecond.Top - afterFirst.Top, "shapes must keep their relative arrangement");
         }
 
+        /// <summary>A label can already be clear while its arrow passes through an unrelated store.</summary>
+        [TestMethod]
+        public void ApplyAndLabelsRouteOpposingFlowsAroundStore()
+        {
+            const string Manifest = """
+                {"elements":[
+                  {"alias":"a","kind":"process","name":"A","x":100,"y":300,"width":100,"height":60},
+                  {"alias":"b","kind":"process","name":"B","x":800,"y":300,"width":100,"height":60},
+                  {"alias":"c","kind":"store","name":"Store","x":320,"y":280,"width":80,"height":100}],
+                 "flows":[{"alias":"send","from":"a","to":"b","name":"Send"},{"alias":"reply","from":"b","to":"a","name":"Reply"}]}
+                """;
+            string manifest = Path.Join(this.WorkingDirectory, "input.tm.json");
+            string generated = Path.Join(this.WorkingDirectory, "generated.tm7");
+            File.WriteAllText(manifest, Manifest);
+            Assert.AreEqual(0, Capture(() => ApplyCommand.Run(new[] { manifest, "--out", generated })).Exit);
+            (ThreatModel model, _) = CliModelLoader.Load(generated);
+            DrawingSurfaceModel page = model.DrawingSurfaceList.Single();
+            Connector[] flows = page.Lines.Values.OfType<Connector>().ToArray();
+            string expected = Geometry(model);
+            Assert.AreEqual(2, flows.Length);
+            Assert.AreEqual(0, DiagramLabels.Inspect(page).Count);
+            Assert.IsTrue(Math.Abs(DiagramLabels.LabelCenter(flows[0]).Y - DiagramLabels.LabelCenter(flows[1]).Y) >= 12);
+            foreach (Connector flow in flows)
+            {
+                Assert.AreEqual((200, 800, 330, 330), (Math.Min(flow.SourceX, flow.TargetX), Math.Max(flow.SourceX, flow.TargetX), flow.SourceY, flow.TargetY));
+                for (int step = 1; step < 100; step++)
+                {
+                    double t = step / 100.0;
+                    double x = ((1 - t) * (1 - t) * flow.SourceX) + (2 * (1 - t) * t * flow.HandleX) + (t * t * flow.TargetX);
+                    double y = 330 + (2 * (1 - t) * t * (flow.HandleY - 330));
+                    Assert.IsFalse(x > 320 && x < 400 && y > 280 && y < 380, "The saved curve must clear the store, not just its midpoint.");
+                }
+
+                flow.BendOffset = null;
+            }
+
+            // Reproduce an older, labels-only model and embed its existing navigation.
+            DiagramLabels.Deconflict(page);
+            string path = this.SaveFixture(model);
+            byte[] guided = WorkflowGuideImport.Embed(File.ReadAllBytes(path), """
+                {"schemaVersion":1,"elements":[{"id":"a"},{"id":"b"},{"id":"c"}],"evidence":[{"id":"E1","type":"source"}],
+                 "flows":[{"id":"send","sourceId":"a","targetId":"b","name":"Send"},{"id":"reply","sourceId":"b","targetId":"a","name":"Reply"}],
+                 "workflowPaths":[{"name":"Deliver","flowIds":["send","reply"],"evidenceIds":["E1"]}]}
+                """u8.ToArray());
+            File.WriteAllBytes(path, guided);
+            (int exit, string output) = Capture(() => LayoutCommand.Run(new[] { path, "--check", "--json" }));
+            Assert.AreEqual(0, exit, "Route warnings alone must not fail the label gate.");
+            using JsonDocument report = JsonDocument.Parse(output);
+            JsonElement data = report.RootElement.GetProperty("data");
+            Assert.AreEqual(2, data.GetProperty("obstructedRoutes").GetInt32());
+            foreach (JsonElement obstruction in data.GetProperty("routeObstructions").EnumerateArray())
+            {
+                Assert.AreEqual(page.Guid, obstruction.GetProperty("diagramId").GetGuid());
+                Assert.IsTrue(page.Lines.ContainsKey(obstruction.GetProperty("flowId").GetGuid()));
+                Assert.AreEqual(FindByName(page, "Store").Guid, obstruction.GetProperty("shapeIds").EnumerateArray().Single().GetGuid());
+            }
+
+            CollectionAssert.AreEqual(guided, File.ReadAllBytes(path));
+            Assert.AreEqual(0, Capture(() => LayoutCommand.Run(new[] { path, "--labels" })).Exit);
+            (ThreatModel routed, _) = CliModelLoader.Load(path);
+            Assert.AreEqual(expected, Geometry(routed));
+            Assert.IsTrue(ModelDiff.Compare(model, routed).IsEmpty);
+            byte[] saved = File.ReadAllBytes(path);
+            Assert.AreEqual("Deliver", EngineService.ReadModel(saved, "tm7").WorkflowGuide?.Paths.Single().Name);
+            Assert.AreEqual(0, Capture(() => LayoutCommand.Run(new[] { path, "--labels" })).Exit);
+            CollectionAssert.AreEqual(saved, File.ReadAllBytes(path));
+        }
+
+        /// <summary>A boxed-in arrow must not detour outside the zone or across a trust line to look clear.</summary>
+        /// <param name="lineBoundary">Use horizontal trust lines instead of a rectangular region.</param>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public void RoutingKeepsBlockedArrowWhenNoSafeDetourExists(bool lineBoundary)
+        {
+            ThreatModel model = LayoutFixture(overlapping: false);
+            DrawingSurfaceModel page = model.DrawingSurfaceList.Single();
+            Connector flow = page.Lines.Values.OfType<Connector>().Single();
+            DiagramEditor editor = new DiagramEditor(model);
+            int y = flow.SourceY;
+            Guid store = editor.AddElement(page, StencilKind.DataStore, flow.SourceX + 30, y - 60);
+            editor.ResizeElement(page, store, flow.SourceX + 30, y - 60, 50, 120);
+            if (lineBoundary)
+            {
+                foreach (int height in new[] { y - 40, y + 40 })
+                {
+                    LineBoundary boundary = new LineBoundary { Guid = Guid.NewGuid(), SourceX = 10, TargetX = 1990, SourceY = height, TargetY = height };
+                    page.Lines.Add(boundary.Guid, boundary);
+                }
+            }
+            else
+            {
+                AddFixtureBoundary(page, 100, y - 40, 1000, 80, "Zone");
+            }
+
+            string before = Geometry(model);
+            Assert.AreEqual(0, LayoutOperations.RouteConnectors(page));
+            Assert.AreEqual(before, Geometry(model));
+            Assert.AreEqual(store, LayoutOperations.InspectRoutes(page).Single().ShapeIds.Single());
+        }
+
+        /// <summary>An intended boundary crossing is not permission to exit, re-enter and exit again.</summary>
+        [TestMethod]
+        public void RoutingRejectsExtraVisitsToAnAlreadyCrossedZone()
+        {
+            ThreatModel model = LayoutFixture(overlapping: false);
+            DrawingSurfaceModel page = model.DrawingSurfaceList.Single();
+            Connector flow = page.Lines.Values.OfType<Connector>().Single();
+            DiagramEditor editor = new DiagramEditor(model);
+            editor.ResizeElement(page, flow.SourceGuid, 1730, 140, 100, 60);
+            editor.ResizeElement(page, flow.TargetGuid, 1730, 800, 100, 60);
+            DiagramGeometry.RerouteConnectors(page);
+            Guid store = editor.AddElement(page, StencilKind.DataStore, 100, 370);
+            editor.ResizeElement(page, store, 100, 370, 1770, 70);
+            Assert.AreEqual(1, LayoutOperations.RouteConnectors(page));
+            Assert.IsEmpty(LayoutOperations.InspectRoutes(page));
+
+            flow.BendOffset = null;
+            AddFixtureBoundary(page, 100, 80, 1770, 670, "Zone");
+            Assert.AreEqual(0, LayoutOperations.RouteConnectors(page));
+            Assert.IsTrue(flow.HandleIsAtMidpoint, "A detour around the store would visit the zone twice.");
+        }
+
+        /// <summary>The shorter of two detours would write through a boundary caption.</summary>
+        [TestMethod]
+        public void RoutingClearsTitleAndPreservesAuthoredNativeBend()
+        {
+            ThreatModel model = LayoutFixture(overlapping: false);
+            DrawingSurfaceModel page = model.DrawingSurfaceList.Single();
+            Connector flow = page.Lines.Values.OfType<Connector>().Single();
+            DiagramEditor editor = new DiagramEditor(model);
+            int y = flow.SourceY;
+            Guid store = editor.AddElement(page, StencilKind.DataStore, flow.SourceX + 30, y - 30);
+            editor.ResizeElement(page, store, flow.SourceX + 30, y - 30, 50, 90);
+            AddFixtureBoundary(page, 100, y - 52, 1000, 440, new string('Z', 100));
+            flow.HandleY = y + 7;
+            Assert.AreEqual(0, LayoutOperations.RouteConnectors(page));
+            Assert.AreEqual(y + 7, flow.HandleY, "An unrecognized stored bend is not an automatic placement.");
+
+            flow.BendOffset = null;
+            Assert.AreEqual(1, LayoutOperations.RouteConnectors(page));
+            Assert.IsTrue(flow.HandleY > y, "The upper corridor is occupied by the zone title.");
+            Assert.IsEmpty(LayoutOperations.InspectRoutes(page));
+            Assert.IsEmpty(DiagramLabels.Inspect(page));
+        }
+
+        /// <summary>Explicit straight bends and Studio waypoint paths must not be treated as unplaced on reopening.</summary>
+        [TestMethod]
+        public void LayoutLabelsRespectsAuthoredStudioRoutes()
+        {
+            TmForgeModelDto input = new TmForgeModelDto
+            {
+                Elements = new[]
+                {
+                    new TmForgeElementDto { Id = "a", Name = "A", Kind = "process", X = 100, Y = 300, Width = 100, Height = 60 },
+                    new TmForgeElementDto { Id = "b", Name = "B", Kind = "process", X = 800, Y = 300, Width = 100, Height = 60 },
+                    new TmForgeElementDto { Id = "c", Name = "C", Kind = "process", X = 320, Y = 280, Width = 80, Height = 100 },
+                },
+                Flows = new[]
+                {
+                    new TmForgeFlowDto { Id = "straight", Source = "a", Target = "b", Name = "Send", BendOffset = new TmForgePointDto() },
+                    new TmForgeFlowDto { Id = "corners", Source = "b", Target = "a", Name = "Reply", Waypoints = new[] { new TmForgePointDto { X = 380, Y = 170 } } },
+                    new TmForgeFlowDto { Id = "automatic", Source = "a", Target = "b", Name = "Cancel" },
+                },
+            };
+            string path = Path.Join(this.WorkingDirectory, "studio.tm7");
+            byte[] before = EngineService.ExportTm7(input);
+            File.WriteAllBytes(path, before);
+            (ThreatModel exported, _) = CliModelLoader.Load(path);
+            DrawingSurfaceModel page = exported.DrawingSurfaceList.Single();
+            CollectionAssert.AreEquivalent(
+                new[] { AuthoringSupport.DeterministicId("straight"), AuthoringSupport.DeterministicId("corners") },
+                LayoutOperations.InspectRoutes(page).Select(item => item.FlowId).ToArray());
+            Assert.AreEqual(0, Capture(() => LayoutCommand.Run(new[] { path, "--labels" })).Exit);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(path));
+
+            Assert.AreEqual(0, Capture(() => LayoutCommand.Run(new[] { path })).Exit);
+            TmForgeModelDto arranged = EngineService.ReadModel(File.ReadAllBytes(path), "tm7");
+            Assert.IsNotNull(arranged.Flows!.Single(flow => flow.Id == "straight").BendOffset);
+            Assert.AreEqual(380, arranged.Flows!.Single(flow => flow.Id == "corners").Waypoints!.Single().X);
+            Assert.AreNotEqual(800, arranged.Elements!.Single(element => element.Id == "b").X);
+        }
+
         /// <summary>
         /// <c>tmforge layout --check</c> fails and writes nothing when a label cannot be placed clear.
         /// Placement can move a name but not shorten it, so a name with nowhere to go stays covered,

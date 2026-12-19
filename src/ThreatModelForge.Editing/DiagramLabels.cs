@@ -160,9 +160,10 @@ namespace ThreatModelForge.Editing
             var parallel = connectors.GroupBy(EndpointPair)
                 .Where(group => group.Count() > 1 && effective.LabelLanes > 0 && effective.LabelLaneSpacing > 0)
                 .ToDictionary(group => group.Key, group => new ParallelLanes(group.Count(), effective));
-            bool Positioned(Connector connector) => connector.BendOffset.HasValue || (onlyUnplaced && !connector.HandleIsAtMidpoint)
+            bool Authored(Connector connector) => connector.BendOffset.HasValue || connector.Waypoints is { Count: > 0 };
+            bool Positioned(Connector connector) => Authored(connector) || (onlyUnplaced && !connector.HandleIsAtMidpoint)
                 || (connectorIds != null && !connectorIds.Contains(connector.Guid));
-            if (onlyUnplaced || connectors.Any(connector => connector.BendOffset.HasValue))
+            if (onlyUnplaced || connectors.Any(Authored))
             {
                 // A label somebody moved keeps its place, but still occupies it: a label being placed
                 // now has to avoid it, or honouring that choice would just move the collision. A handle

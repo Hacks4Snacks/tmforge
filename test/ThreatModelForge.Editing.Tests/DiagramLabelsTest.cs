@@ -72,6 +72,21 @@ namespace ThreatModelForge.Editing.Tests
             Assert.AreNotEqual(neighbor.HandleY, selected.HandleY);
         }
 
+        /// <summary>Reattaching after layout must carry the authored bend relative to the new endpoints.</summary>
+        [TestMethod]
+        public void ReattachmentPreservesManualBend()
+        {
+            DrawingSurfaceModel diagram = BuildPair();
+            Connector flow = AddConnector(diagram, "11111111-0000-0000-0000-000000000001", NodeA, NodeB, "Send");
+            flow.BendOffset = (12, -24);
+            ((DrawingElement)diagram.Borders[NodeB]).Left += 100;
+
+            DiagramGeometry.RerouteConnectors(diagram);
+            DiagramLabels.Deconflict(diagram);
+
+            Assert.AreEqual((((flow.SourceX + flow.TargetX) / 2) + 12, ((flow.SourceY + flow.TargetY) / 2) - 24), DiagramLabels.LabelCenter(flow));
+        }
+
         /// <summary>New transfers near the canvas edge use valid handles without moving an author's existing curve.</summary>
         [TestMethod]
         public void CrowdedPairUsesAvailableCanvasAndKeepsPositionedRoute()

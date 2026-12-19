@@ -234,8 +234,11 @@ Consequences for authoring:
   covered. When the installed version has no `--check`, use
   the layout checker provided by the loaded `strider-threat-modeling` skill instead.
 - **Check the line as well as the label.** Neither a clear label nor a low connector-crossing count rules out a
-  line through a resource. For headless review, use `read_geometry` from the core skill's `check_layout.py` on
-  the candidate. On each page, compare the native curve (source, curve handle, target) with non-endpoint shapes,
+  line through a resource. `apply` tries to route around unrelated components without moving the boxes.
+  When available, inspect `data.obstructedRoutes` and `data.routeObstructions` in `layout --check --json`:
+  these are advisory, so exit `0` alone does not mean the routes are clear. Resolve each `diagramId`, `flowId`
+  and blocking `shapeIds` against the native inventory. If these fields are absent, use `read_geometry` from
+  the core skill's `check_layout.py`. Compare the native curve (source, curve handle, target) with non-endpoint shapes,
   excluding its source and target by GUID. Boundary interiors are not obstacles: allow the intended crossing,
   but keep the line off the boundary title. After moving a shape or bending a line, recheck all affected routes
   in the saved candidate; inspect Studio separately when relying on waypoints.
@@ -282,7 +285,7 @@ canvas — but older ones move elements while leaving boundaries where they are,
 boundary they belong to and is a semantic regression, not a cosmetic one. Do not assume which you have: run
 `tmforge layout --help` and treat the presence of `--labels` as the signal, and compare rendered membership before
 and after whenever you rearrange. On a model with deliberate placement, prefer `tmforge layout --labels`, which
-places the labels and leaves every shape exactly where the manifest put it.
+adjusts automatic routes and labels without moving shapes or endpoints.
 
 Carry geometry in the manifest, where it is reviewable and reproducible. Use `x`, `y`, `width`, and
 `height`; current manifest preflight rejects unknown fields such as `left`, `top`, `posX`, `posY`, and nested

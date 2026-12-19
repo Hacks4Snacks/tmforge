@@ -45,7 +45,7 @@ tmforge <command> [options] <file>
 | [`rename`](#rename) | Author | Rename an element. |
 | [`set`](#set) | Author | Set an element/flow's name or properties. |
 | [`page`](#page) | Author | List, add, rename, reorder, or remove pages (diagrams). |
-| [`layout`](#layout) | Author | Auto-lay-out the diagram (layered, boundary aware; places flow labels). |
+| [`layout`](#layout) | Author | Arrange a diagram, route connectors, or check flow labels and routes. |
 | [`rules`](#rules) | Analyze | Compile an MTMT `.tb7` template into a versioned rule pack. |
 | [`analyze`](#analyze) | Analyze | Evaluate the analysis rules against a model. |
 | [`analysis`](#analysis) | Analyze | Validate a stored analysis document (and check whether it is stale), or compare two of them. |
@@ -548,6 +548,12 @@ Apply a deterministic **layered auto-layout** so you never hand-place coordinate
 arranged left-to-right by their data flows, connectors are re-routed, and flow labels are placed
 clear of the shapes and of one another.
 
+`apply`, new native engine exports, and explicit layout try to bend automatic connectors around
+unrelated components. The router checks the entire native curve, not just its label. It adjusts
+the single control point available in `.tm7` without moving the attachment points, adding shapes
+or splitting flows. It avoids new obstructions, boundary titles and extra trips through trust zones,
+and weighs detours against crossings with other arrows. Some routes cannot be cleared this way.
+
 Layout is **trust-boundary aware**. Every component keeps the boundary it was inside, each boundary
 is resized around exactly the members it holds, and the boundaries are then arranged by the flows
 between them. That matters because boundary membership is what the analysis is derived from: an
@@ -579,16 +585,22 @@ tmforge layout [--page <name|index>] [--node-spacing <n>] [--layer-spacing <n>] 
 
 | Option | Meaning |
 | --- | --- |
-| `--labels` | Place only the flow labels and leave every shape exactly where it is. Use this when the geometry is hand-placed or comes from a manifest and only the labels need sorting out. |
-| `--check` | Report obstructed flow labels and write nothing. Exits `1` when any remain, so a publishing gate can require a legible diagram. |
+| `--labels` | Place labels and reroute automatic curves without moving shapes or endpoints. Use this for hand-placed or manifest-declared geometry. Explicit Studio bends and waypoints are retained. |
+| `--check` | Report label overlaps and obstructed native routes without writing. Label overlaps exit `1`; route warnings alone do not fail the check. |
 | `--page` | Arrange one page by name or one-based index. Omitted means every page; refusal is atomic across the selected pages. |
 
 ```bash
 tmforge layout payments.tm7
 tmforge layout payments.tm7 --node-spacing 60 --layer-spacing 120
-tmforge layout payments.tm7 --labels          # keep the authored geometry, fix the labels
-tmforge layout payments.tm7 --check --json    # gate on legibility
+tmforge layout payments.tm7 --labels          # keep shapes fixed, tidy routes and labels
+tmforge layout payments.tm7 --check --json    # gate on labels and inspect remaining routes
 ```
+
+`--check --json` counts affected flows in `data.obstructedRoutes`. Each entry in
+`data.routeObstructions` gives the `diagramId`, `flowId` and `shapeIds` of the unrelated component
+boxes intersected by that curve. Trust-boundary interiors and the two endpoints are excluded.
+This checks native handles, not Studio-only waypoint paths. If a route still looks like a handoff
+to a third component, adjust the placement in the source manifest and reapply.
 
 #### Initial placement from topology
 

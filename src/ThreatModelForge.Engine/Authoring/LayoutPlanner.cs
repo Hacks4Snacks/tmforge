@@ -934,7 +934,8 @@ namespace ThreatModelForge.Engine
                 var link = this.links[index];
                 foreach (Node node in this.elements)
                 {
-                    if (node != link.Source && node != link.Target && node.Intersects(line))
+                    if (node != link.Source && node != link.Target
+                        && LayoutOperations.CurveIntersects(line, node.X, node.Y, node.X + node.Width, node.Y + node.Height))
                     {
                         count++;
                     }
@@ -1275,50 +1276,6 @@ namespace ThreatModelForge.Engine
                 {
                     child.Translate(dx, dy);
                 }
-            }
-
-            public bool Intersects(Connector line)
-            {
-                // A quadratic lies within the hull of its endpoints and handle. Only
-                // solve for edge intersections where that hull can touch the shape.
-                double right = this.X + this.Width;
-                double bottom = this.Y + this.Height;
-                double x0 = line.SourceX, x1 = line.HandleX, x2 = line.TargetX;
-                double y0 = line.SourceY, y1 = line.HandleY, y2 = line.TargetY;
-                if (Math.Max(x0, Math.Max(x1, x2)) <= this.X || Math.Min(x0, Math.Min(x1, x2)) >= right
-                    || Math.Max(y0, Math.Max(y1, y2)) <= this.Y || Math.Min(y0, Math.Min(y1, y2)) >= bottom)
-                {
-                    return false;
-                }
-
-                return CutsEdge(x0, x1, x2, y0, y1, y2, this.X, this.Y, bottom) || CutsEdge(x0, x1, x2, y0, y1, y2, right, this.Y, bottom)
-                    || CutsEdge(y0, y1, y2, x0, x1, x2, this.Y, this.X, right) || CutsEdge(y0, y1, y2, x0, x1, x2, bottom, this.X, right);
-            }
-
-            private static bool CutsEdge(double x0, double x1, double x2, double y0, double y1, double y2, double edge, double min, double max)
-            {
-                bool Within(double t)
-                {
-                    double y = ((1 - t) * (1 - t) * y0) + (2 * (1 - t) * t * y1) + (t * t * y2);
-                    return t > 0 && t < 1 && y >= min && y <= max;
-                }
-
-                double a = x0 - (2 * x1) + x2;
-                double b = x1 - x0;
-                double c = x0 - edge;
-                if (a == 0)
-                {
-                    return b != 0 && Within(-c / (2 * b));
-                }
-
-                double discriminant = (b * b) - (a * c);
-                if (discriminant < 0)
-                {
-                    return false;
-                }
-
-                double root = Math.Sqrt(discriminant);
-                return Within((-b - root) / a) || Within((-b + root) / a);
             }
         }
 
