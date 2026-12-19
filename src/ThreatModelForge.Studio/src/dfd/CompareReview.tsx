@@ -13,6 +13,7 @@ interface ReviewInput {
   name: string;
   model: TmForgeModel;
   diagnostics: DocumentDiagnostic[];
+  canvas?: boolean;
 }
 
 interface CompareReviewProps {
@@ -22,6 +23,7 @@ interface CompareReviewProps {
   currentName: string | null;
   accept: string;
   theme: 'light' | 'dark';
+  onCanvasComparison?: (baseline: string, result: ModelCompareResult) => void;
   onClose: () => void;
 }
 
@@ -34,7 +36,7 @@ const sections = [
 ] as const;
 
 function canvasInput(model: TmForgeModel, name: string | null): ReviewInput {
-  return { name: name ? `Canvas snapshot: ${name}` : 'Canvas snapshot', model: JSON.parse(JSON.stringify(model)) as TmForgeModel, diagnostics: [] };
+  return { name: name ? `Canvas snapshot: ${name}` : 'Canvas snapshot', model: JSON.parse(JSON.stringify(model)) as TmForgeModel, diagnostics: [], canvas: true };
 }
 
 function diagramPages(input: ReviewInput | null, result: ModelCompareResult | null) {
@@ -55,7 +57,7 @@ function InputDiagnostics({ label, input }: { label: string; input: ReviewInput 
   );
 }
 
-export function CompareReview({ engine, current, currentName, accept, theme, onClose, example }: CompareReviewProps) {
+export function CompareReview({ engine, current, currentName, accept, theme, onClose, onCanvasComparison, example }: CompareReviewProps) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -156,6 +158,7 @@ export function CompareReview({ engine, current, currentName, accept, theme, onC
       if (version.current === request) {
         setResult(comparison);
         setSelectedId(comparison.changes[0]?.id ?? null);
+        if (proposed.canvas && !example && comparison.success) onCanvasComparison?.(baseline.name, comparison);
       }
     } catch (failure) {
       if (version.current === request) {

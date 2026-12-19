@@ -18,10 +18,10 @@ from urllib.parse import unquote
 import check_layout
 from generate_suppressions import artifact_stream
 from render_analysis import (
-    DOCUMENT_NAMES,
-    compare_documents,
-    render_documents,
-    write_documents,
+    REPORT_NAME,
+    atomic_write,
+    render_threat_model,
+    report_errors,
 )
 from validate_analysis import (
     JsonObject,
@@ -29,6 +29,8 @@ from validate_analysis import (
     as_object_list,
     display_id,
     load_document,
+    native_model_action,
+    parallel_flow_warnings,
     unresolved_count,
     unresolved_questions,
     uses_name_labels,
@@ -77,7 +79,7 @@ def package_relative(path: Path, package_directory: Path) -> str:
 
 
 def markdown_errors(path: Path, package_directory: Path) -> list[str]:
-    """Validate dependency-free Markdown, Mermaid, and local-link structure."""
+    """Validate Markdown structure and package-local links."""
     try:
         with artifact_stream(path) as stream:
             content = stream.read().decode("utf-8")
@@ -87,31 +89,23 @@ def markdown_errors(path: Path, package_directory: Path) -> list[str]:
     errors: list[str] = []
     fence_language: str | None = None
     fence_line = 0
-    fence_content: list[str] = []
-    mermaid_blocks: list[tuple[int, list[str]]] = []
     heading_count = 0
 
     for line_number, line in enumerate(content.splitlines(), start=1):
         if line.startswith("# "):
             heading_count += 1
         if not line.startswith("```"):
-            if fence_language is not None:
-                fence_content.append(line)
             continue
         marker = line[3:].strip()
         if fence_language is None:
             fence_language = marker
             fence_line = line_number
-            fence_content = []
         else:
             if marker:
                 errors.append(
                     f"line {line_number}: closing code fence must not name a language"
                 )
-            if fence_language == "mermaid":
-                mermaid_blocks.append((fence_line, list(fence_content)))
             fence_language = None
-            fence_content = []
 
     if fence_language is not None:
         errors.append(f"line {fence_line}: unclosed {fence_language or 'code'} fence")
@@ -135,24 +129,6 @@ def markdown_errors(path: Path, package_directory: Path) -> list[str]:
         if not target.exists():
             errors.append(f"broken local link: {destination}")
 
-    for line_number, block in mermaid_blocks:
-        material = [line.strip() for line in block if line.strip()]
-        if not material:
-            errors.append(f"line {line_number}: empty Mermaid block")
-            continue
-        directive = material[0]
-        if directive != "sequenceDiagram" and not directive.startswith("flowchart "):
-            errors.append(
-                f"line {line_number}: unsupported Mermaid directive {directive!r}"
-            )
-        if directive.startswith("flowchart "):
-            subgraphs = sum(1 for line in material[1:] if line.startswith("subgraph "))
-            ends = sum(1 for line in material[1:] if line == "end")
-            if subgraphs != ends:
-                errors.append(
-                    f"line {line_number}: Mermaid subgraph/end mismatch "
-                    f"({subgraphs} != {ends})"
-                )
     return errors
 
 
@@ -217,10 +193,61 @@ def object_ids(data: JsonObject, collection_name: str = "items") -> set[str]:
     }
 
 
+def native_objects(
+    model: Path, invocation: list[str], timeout: int
+) -> dict[str, dict[str, JsonObject]]:
+    """Read all native properties in one invocation, indexed by kind and GUID."""
+    with tempfile.TemporaryDirectory(prefix="tmforge-readback-") as directory:
+        path = Path(directory) / "objects.tmforge.json"
+        stdout, failure = run_process(
+            invocation
+            + [
+                "convert",
+                str(model),
+                "--to",
+                "tmforge-json",
+                "--out",
+                str(path),
+                "--json",
+            ],
+            {0},
+            timeout,
+        )
+        if failure is not None:
+            raise ValueError(failure)
+        if get_case_insensitive(data_object(stdout or ""), "format") != "tmforge-json":
+            raise ValueError("unexpected native readback format")
+        projection = load_document(path)
+
+    # When diagrams are present the top-level arrays mirror the first page.
+    pages = as_object_list(projection.get("diagrams", [projection]))
+    if projection.get("schema") != "tmforge-json" or not pages:
+        raise ValueError("invalid tmforge-json readback")
+    objects: dict[str, dict[str, JsonObject]] = {kind: {} for kind in NATIVE_ALIAS_KEYS}
+    seen: set[str] = set()
+    for page in pages:
+        for field, kind in (("elements", "components"), ("flows", "flows")):
+            items = as_object_list(page.get(field))
+            if items is None:
+                raise ValueError(f"missing or malformed {field} in native readback")
+            for item in items:
+                raw_id = item.get("id")
+                identifier = normalize_guid(raw_id) if isinstance(raw_id, str) else None
+                if identifier is None or identifier in seen:
+                    raise ValueError(
+                        f"missing or duplicate native identifier: {identifier}"
+                    )
+                seen.add(identifier)
+                boundary = field == "elements" and item.get("kind") == "boundary"
+                group = "boundaries" if boundary else kind
+                objects[group][identifier] = item
+    return objects
+
+
 def native_aliases(
-    model: Path, inventory: JsonObject, invocation: list[str], timeout: int
+    inventory: JsonObject, objects: dict[str, JsonObject]
 ) -> tuple[JsonObject, list[str]]:
-    """Read stable aliases by native GUID, never infer them from local labels."""
+    """Match the independent list inventory by GUID, never by label or position."""
     aliases: JsonObject = {}
     errors: list[str] = []
     items = as_object_list(get_case_insensitive(inventory, "items"))
@@ -231,31 +258,19 @@ def native_aliases(
         if identifier is None:
             errors.append("object has no native identifier for alias readback")
             continue
-        stdout, failure = run_process(
-            invocation + ["show", str(model), "--id", identifier, "--json"],
-            {0},
-            timeout,
-        )
-        if failure is not None:
-            errors.append(f"{identifier}: {failure}")
-            continue
-        try:
-            detail = data_object(stdout or "")
-        except ValueError as exc:
-            errors.append(f"{identifier}: invalid alias readback: {exc}")
-            continue
-        properties = as_object(get_case_insensitive(detail, "properties")) or {}
+        detail = objects.get(identifier, {})
+        properties = as_object(detail.get("properties")) or {}
         alias = get_case_insensitive(properties, "Alias")
         if (
-            normalize_guid(get_case_insensitive(detail, "id")) != identifier
-            or get_case_insensitive(detail, "name")
-            != get_case_insensitive(item, "name")
+            detail.get("name") != get_case_insensitive(item, "name")
             or not isinstance(alias, str)
             or not alias.strip()
         ):
             errors.append(f"{identifier}: missing Alias or mismatched native readback")
             continue
         aliases[identifier] = alias
+    if not errors and (len(aliases) != len(items) or aliases.keys() != objects.keys()):
+        errors.append("native identifiers differ between inventory and readback")
     return aliases, errors
 
 
@@ -302,20 +317,28 @@ def tmforge_model_checks(
                 continue
         checks.append(make_check(check_name, "pass", "command completed"))
 
-    for kind in sorted(display_id_kinds or ()):
-        aliases, errors = native_aliases(
-            model, outputs.get(kind, {}), invocation, timeout
-        )
-        alias_key = NATIVE_ALIAS_KEYS[kind]
-        outputs[alias_key] = aliases
-        checks.append(
-            make_check(
-                f"tmforge.{relative_model}.{alias_key}",
-                "fail" if errors else "pass",
-                "; ".join(errors) if errors else f"stable {kind} aliases read by GUID",
-                errors=errors,
+    if display_id_kinds:
+        try:
+            objects = native_objects(model, invocation, timeout)
+        except (OSError, ValueError) as exc:
+            checks.append(
+                make_check(f"tmforge.{relative_model}.alias-readback", "fail", str(exc))
             )
-        )
+        else:
+            for kind in sorted(display_id_kinds):
+                aliases, errors = native_aliases(outputs.get(kind, {}), objects[kind])
+                alias_key = NATIVE_ALIAS_KEYS[kind]
+                outputs[alias_key] = aliases
+                checks.append(
+                    make_check(
+                        f"tmforge.{relative_model}.{alias_key}",
+                        "fail" if errors else "pass",
+                        "; ".join(errors)
+                        if errors
+                        else f"stable {kind} aliases read by GUID",
+                        errors=errors,
+                    )
+                )
     if inventories is not None:
         inventories[relative_model] = outputs
 
@@ -611,12 +634,12 @@ def lifecycle_check(document: JsonObject, package_directory: Path) -> Check:
     scope = as_object(document.get("scope")) or {}
     sidecar_paths = sorted(package_directory.glob("*.tm.evidence.json"))
     if not sidecar_paths:
-        required = scope.get("mode") == "formal-package"
+        required = native_model_action(document) == "create"
         return make_check(
             "lifecycle.parity",
             "fail" if required else "skipped",
             (
-                "formal-package requires a lifecycle evidence sidecar"
+                "creating a model requires a lifecycle evidence sidecar"
                 if required
                 else "no lifecycle sidecar present"
             ),
@@ -807,6 +830,7 @@ def verify_package(
     package_directory, ledger_path = resolve_package(path)
     checks: list[Check] = []
     document: JsonObject | None = None
+    ledger_valid = False
     try:
         artifacts = package_files(package_directory)
     except (OSError, ValueError) as exc:
@@ -833,6 +857,7 @@ def verify_package(
             checks.append(make_check("ledger.contract", "fail", str(exc)))
         else:
             errors = validate_document(document)
+            ledger_valid = not errors
             checks.append(
                 make_check(
                     "ledger.contract",
@@ -842,8 +867,14 @@ def verify_package(
                 )
             )
 
-    if document is not None and not validate_document(document):
+    if document is not None and ledger_valid:
         checks.append(lifecycle_check(document, package_directory))
+        if warnings := parallel_flow_warnings(document):
+            checks.append(
+                make_check(
+                    "flows.parallel", "warning", "; ".join(warnings), warnings=warnings
+                )
+            )
         if unresolved := unresolved_count(document):
             checks.append(
                 make_check(
@@ -856,9 +887,9 @@ def verify_package(
                     questions=sorted(unresolved_questions(document)),
                 )
             )
-        expected = render_documents(document, ledger_path.name)
-        parity_failures = compare_documents(
-            expected, package_directory, ledger=document, ledger_name=ledger_path.name
+        report_path = package_directory / REPORT_NAME
+        parity_failures = report_errors(
+            report_path, render_threat_model(document, ledger_path.name)
         )
         checks.append(
             make_check(
@@ -867,27 +898,25 @@ def verify_package(
                 (
                     "; ".join(parity_failures)
                     if parity_failures
-                    else "generated documents match canonical bytes"
+                    else "generated report matches canonical bytes"
                 ),
                 errors=parity_failures,
             )
         )
-        for name in DOCUMENT_NAMES:
-            document_path = package_directory / name
-            errors = markdown_errors(document_path, package_directory)
-            checks.append(
-                make_check(
-                    f"documents.{name}.structure",
-                    "fail" if errors else "pass",
-                    ("; ".join(errors) if errors else "Markdown structure valid"),
-                    errors=errors,
-                )
+        errors = markdown_errors(report_path, package_directory)
+        checks.append(
+            make_check(
+                f"documents.{REPORT_NAME}.structure",
+                "fail" if errors else "pass",
+                "; ".join(errors) if errors else "Markdown structure valid",
+                errors=errors,
             )
+        )
         checks.append(
             make_check(
                 "identifiers-and-counts",
                 "pass",
-                "rendered artifacts derive identifiers and counts from the canonical ledger",
+                "the report derives identifiers and counts from the canonical ledger",
                 inventory=inventory(document),
             )
         )
@@ -901,8 +930,6 @@ def verify_package(
         )
 
     model_paths = [artifact for artifact in artifacts if artifact.name.endswith(".tm7")]
-    scope = as_object(document.get("scope")) if document is not None else None
-    mode = scope.get("mode") if scope is not None else None
     invocation = tmforge_invocation
     if model_paths:
         inventories: dict[str, dict[str, JsonObject]] = {}
@@ -951,18 +978,19 @@ def verify_package(
                             display_id_kinds=display_id_kinds,
                         )
                     )
-        if document is not None and not validate_document(document):
+        if document is not None and ledger_valid:
             checks.append(model_inventory_check(document, inventories))
         for model in model_paths:
             checks.append(layout_check(model, ledger_path))
     else:
+        action = native_model_action(document)
         checks.append(
             make_check(
                 "tmforge.artifacts",
-                "fail" if mode in {"formal-package", "update"} else "skipped",
+                "fail" if action else "skipped",
                 (
-                    f"{mode} package requires a retained .tm7 artifact"
-                    if mode in {"formal-package", "update"}
+                    f"ownership action {action!r} requires a retained .tm7 artifact"
+                    if action
                     else "package contains no .tm7 artifact"
                 ),
             )
@@ -1008,7 +1036,8 @@ def run_self_test() -> int:
         ledger = package_directory / "analysis.json"
         ledger.write_bytes(fixture.read_bytes())
         document = load_document(ledger)
-        write_documents(render_documents(document), package_directory)
+        threat_model = package_directory / REPORT_NAME
+        atomic_write(threat_model, render_threat_model(document))
 
         missing_tm7 = verify_package(package_directory)
         missing_checks = as_object_list(missing_tm7.get("checks")) or []
@@ -1035,12 +1064,16 @@ elif arguments[:2] == [\"list\", \"threats\"]:
     print(json.dumps({\"data\": {\"items\": []}}))
 elif arguments and arguments[0] == \"threats\":
     print(json.dumps({\"data\": {\"threats\": []}}))
-elif arguments and arguments[0] == "show":
+elif arguments and arguments[0] == "convert":
     document = json.loads((Path(arguments[1]).parent / "analysis.json").read_text())
-    alias = arguments[arguments.index("--id") + 1].upper()
-    item = next(item for kind in ("boundaries", "elements", "flows")
-                for item in document[kind] if item["id"] == alias)
-    print(json.dumps({"data": {"id": alias, "name": item["name"], "properties": {"Alias": alias}}}))
+    def detail(item):
+        return {"id": item["id"], "name": item["name"], "properties": {"Alias": item["id"]}}
+    projection = {"schema": "tmforge-json",
+                  "elements": [dict(detail(item), kind="boundary") for item in document["boundaries"]]
+                              + [detail(item) for item in document["elements"]],
+                  "flows": [detail(item) for item in document["flows"]]}
+    Path(arguments[arguments.index("--out") + 1]).write_text(json.dumps(projection))
+    print(json.dumps({"data": {"format": "tmforge-json"}}))
 elif arguments and arguments[0] == \"list\":
     document = json.loads((Path(arguments[2]).parent / \"analysis.json\").read_text())
     kind = arguments[1]
@@ -1110,7 +1143,7 @@ else:
             scope["lifecycle"] = ledger_state
             scope["baseline"] = baseline
             ledger.write_text(json.dumps(document), encoding="utf-8")
-            write_documents(render_documents(document), package_directory)
+            atomic_write(threat_model, render_threat_model(document))
             sidecar.write_text(
                 json.dumps(
                     {
@@ -1151,9 +1184,8 @@ else:
         sidecar.unlink()
         ledger.write_bytes(fixture.read_bytes())
         document = load_document(ledger)
-        write_documents(render_documents(document), package_directory)
+        atomic_write(threat_model, render_threat_model(document))
 
-        threat_model = package_directory / "threat-model.md"
         original = threat_model.read_text(encoding="utf-8")
         threat_model.write_text(original + "stale\n", encoding="utf-8")
         stale = verify_package(package_directory)
@@ -1166,10 +1198,10 @@ else:
         threat_model.write_text(original, encoding="utf-8")
 
         malformed = package_directory / "malformed.md"
-        malformed.write_text("# Bad\n\n```mermaid\nflowchart LR\n", encoding="utf-8")
+        malformed.write_text("# Bad\n\n```text\nUnclosed block\n", encoding="utf-8")
         errors = markdown_errors(malformed, package_directory)
         if not any("unclosed" in error for error in errors):
-            raise AssertionError("unclosed Mermaid fence was not rejected")
+            raise AssertionError("unclosed code fence was not rejected")
 
         candidate = package_directory.parent / "candidate.bin"
         final = package_directory.parent / "final.bin"

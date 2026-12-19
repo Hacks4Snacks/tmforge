@@ -4,16 +4,15 @@
   "scope": {
     "name": "Example request workflow",
     "slug": "example-request-workflow",
-    "mode": "formal-package",
     "lifecycle": "draft",
     "inputs": [
       {
         "id": "SI001",
         "kind": "user-request",
         "role": "primary",
-        "reference": "Create a formal threat-model package for the example request workflow.",
+        "reference": "Create a threat model for the example request workflow.",
         "status": "resolved",
-        "rationale": "The explicit user request defines the workflow and deliverable mode."
+        "rationale": "The request defines the workflow. New threat models include a native diagram by default."
       },
       {
         "id": "SI002",

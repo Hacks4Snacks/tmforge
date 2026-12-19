@@ -177,7 +177,7 @@ function inspector(): HTMLElement {
 }
 
 function undoButton(): HTMLButtonElement {
-  return screen.getByTitle(/Undo/i) as HTMLButtonElement;
+  return screen.getByRole<HTMLButtonElement>('button', { name: 'Undo' });
 }
 
 function toolbarAction(menu: 'Document' | 'Review', name: string) {
@@ -225,6 +225,145 @@ describe('Contextual review controls', () => {
     workflowPaths: [{ name: 'Delivery', flowIds: ['ab', 'bc'], evidenceIds: ['E001'] }] };
   const attach = (contents: string) => fireEvent.change(screen.getByLabelText('Open workflow ledger'), {
     target: { files: [{ name: 'analysis.json', size: contents.length, text: async () => contents }] },
+  });
+
+  it('records connected flows and a shared note in one undoable guide, then plays the saved order', async () => {
+    await mountEditor(chain());
+    toolbarAction('Review', 'Record workflow');
+    const draft = within(screen.getByRole('dialog', { name: 'Record workflow' }));
+    const options = within(draft.getByRole('group', { name: 'Available flows' }));
+    const save = draft.getByRole('button', { name: 'Save workflow' });
+    expect(save).toBeDisabled();
+    fireEvent.change(draft.getByLabelText('Workflow name'), { target: { value: 'Fulfillment' } });
+    fireEvent.click(options.getByText('a to b'));
+    expect(options.queryByText('a to b')).toBeNull();
+    fireEvent.click(options.getByText('b to c'));
+    expect(draft.getByText('No outgoing flows.')).toBeVisible();
+    fireEvent.click(draft.getByRole('button', { name: 'Undo step' }));
+    expect(options.getByText('b to c')).toBeVisible();
+    fireEvent.click(draft.getByRole('button', { name: 'Redo step' }));
+    fireEvent.click(draft.getByText(/Flow note/));
+    fireEvent.change(draft.getByLabelText('Review context for b to c'), { target: { value: 'Orders accepted' } });
+    fireEvent.click(draft.getByRole('button', { name: 'Preview' }));
+    fireEvent.click(draft.getByRole('button', { name: 'Next walkthrough step' }));
+    expect(draft.getByText('Orders accepted', { selector: '.walk-note' })).toBeVisible();
+    fireEvent.click(draft.getByRole('button', { name: 'Close walkthrough' }));
+    expect(undoButton()).toBeDisabled();
+    fireEvent.click(save);
+    expect(screen.getByLabelText('Declared workflow')).toHaveDisplayValue(/Fulfillment/);
+    fireEvent.click(screen.getByRole('button', { name: 'Play workflow' }));
+    expect(screen.getByRole('region', { name: 'Flow walkthrough' })).toHaveTextContent('Step 1 of 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Next walkthrough step' }));
+    expect(screen.getByRole('region', { name: 'Flow walkthrough' })).toHaveTextContent('Orders accepted');
+    fireEvent.click(screen.getByRole('button', { name: 'Close walkthrough' }));
+    fireEvent.click(undoButton());
+    expect(screen.queryByRole('button', { name: 'Workflows' })).toBeNull();
+    expect(flow!.getEdge('bc')?.data?.properties).not.toEqual(expect.objectContaining({ ReviewContext: 'Orders accepted' }));
+    expect(undoButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+    expect(screen.getByRole('button', { name: 'Workflows' })).toBeVisible();
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!).model.workflowGuide?.paths).toEqual([
+      { name: 'Fulfillment', flowIds: ['ab', 'bc'] },
+    ]));
+  });
+
+  it('edits a path from an empty sheet and restores the source, sheet and shared note together on Undo and Redo', async () => {
+    await mountEditor(chain());
+    fireEvent.click(screen.getByRole('button', { name: 'Add page' }));
+    attach(JSON.stringify(ledger));
+    fireEvent.click(await screen.findByRole('button', { name: 'Workflows' }));
+    expect(screen.queryByRole('button', { name: 'New workflow' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit workflow' }));
+    const draft = within(screen.getByRole('dialog', { name: 'Edit workflow' }));
+    fireEvent.change(draft.getByLabelText('Workflow name'), { target: { value: 'Transfer' } });
+    fireEvent.click(draft.getByText(/Flow note/));
+    fireEvent.change(draft.getByLabelText('Review context for b to c'), { target: { value: 'Accepted' } });
+    const save = draft.getByRole('button', { name: 'Save workflow' });
+    expect(save).toBeDisabled();
+    fireEvent.click(draft.getByRole('checkbox', { name: /detach the ledger/ }));
+    fireEvent.click(save);
+    expect(screen.getByLabelText('Declared workflow')).toHaveDisplayValue(/Transfer/);
+    expect(screen.getByText('Embedded in model')).toBeVisible();
+    expect(flow!.getEdge('bc')?.data?.properties).toMatchObject({ ReviewContext: 'Accepted' });
+    fireEvent.click(undoButton());
+    expect(screen.getByRole('tab', { name: /Page 2/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText('Declared workflow')).toHaveDisplayValue(/Delivery/);
+    expect(screen.getByRole('button', { name: 'Replace ledger' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+    expect(screen.getByLabelText('Declared workflow')).toHaveDisplayValue(/Transfer/);
+    expect(screen.getByText('Embedded in model')).toBeVisible();
+    expect(flow!.getEdge('bc')?.data?.properties).toMatchObject({ ReviewContext: 'Accepted' });
+  });
+
+  it('starts at the inspected arrow and discards the draft and note on Escape', async () => {
+    await mountEditor(chain());
+    fireEvent.click(screen.getByTitle(/List this page's flows/));
+    fireEvent.click(screen.getByText('a to b'));
+    fireEvent.click(screen.getByRole('button', { name: 'Start workflow here' }));
+    const dialog = screen.getByRole('dialog', { name: 'Record workflow' });
+    const draft = within(dialog);
+    expect(draft.getByRole('list', { name: 'Recorded steps' })).toHaveTextContent('a to b');
+    fireEvent.click(draft.getByText(/Flow note/));
+    fireEvent.change(draft.getByLabelText('Review context for a to b'), { target: { value: 'Not saved' } });
+    fireEvent.click(within(draft.getByRole('group', { name: 'Available flows' })).getByText('b to c'));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(dialog).not.toBeInTheDocument();
+    expect(within(inspector()).getByLabelText('Label')).toHaveValue('a to b');
+    expect(screen.queryByRole('button', { name: 'Workflows' })).toBeNull();
+    expect(flow!.getEdge('ab')?.data?.properties).not.toHaveProperty('ReviewContext');
+    expect(undoButton()).toBeDisabled();
+  });
+
+  it('trims a path, confirms removal of the final workflow and leaves all arrows intact', async () => {
+    await mountEditor({ ...chain(), workflowGuide: { version: 1, paths: [{ name: 'Delivery', flowIds: ['ab', 'bc'] }],
+      bindings: { ab: { source: 'a', target: 'b' }, bc: { source: 'b', target: 'c' } } } } as TmForgeModel);
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    click('Workflows');
+    click('Edit workflow');
+    const steps = within(screen.getByRole('list', { name: 'Recorded steps' }));
+    fireEvent.click(steps.getByText('a to b'));
+    click('End at step 1');
+    expect(steps.queryByText('b to c')).toBeNull();
+    click('Save workflow');
+    expect(screen.queryByRole('button', { name: /^Step 2:/ })).toBeNull();
+    click('Edit workflow');
+    click('Delete workflow');
+    click('Keep workflow');
+    click('Delete workflow');
+    click('Confirm removal');
+    expect(screen.queryByRole('button', { name: 'Workflows' })).toBeNull();
+    expect(flow!.getEdges().map(edge => edge.id)).toEqual(['ab', 'bc']);
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!).model.workflowGuide).toEqual({ version: 1, paths: [], bindings: {} }));
+    fireEvent.click(undoButton());
+    click('Workflows');
+    expect(screen.getByLabelText('Declared workflow')).toHaveDisplayValue(/Delivery/);
+    expect(screen.queryByRole('button', { name: /^Step 2:/ })).toBeNull();
+  });
+
+  it('switches and filters architectural lenses on a flat sheet without changing selection or history', async () => {
+    const input = chain();
+    input.elements[0].properties = { AuthenticationScheme: 'OAuth' };
+    input.elements[1].properties = { AuthenticationScheme: 'None' };
+    await mountEditor(input);
+    selectNodes('c');
+    const picker = screen.getByLabelText('Architectural lens');
+    expect(picker).toHaveValue('Architecture');
+    fireEvent.change(picker, { target: { value: 'Identity' } });
+    expect(nodeEl('a').querySelector('.dfd-node')).toHaveAttribute('data-lens-status', 'Identity');
+    expect(nodeEl('b').querySelector('.dfd-node')).toHaveAttribute('data-lens-status', 'Explicit absence');
+    expect(flow!.getNode('c')?.selected).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Identity lens details, 5 matches' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Identity lens details' }));
+    fireEvent.click(dialog.getByRole('button', { name: /Explicit absence 1/ }));
+    expect(nodeEl('a').querySelector('[data-lens-status]')).toBeNull();
+    expect(flow!.getNode('c')?.selected).toBe(true);
+    fireEvent.click(dialog.getByText('Bravo'));
+    expect(flow!.getNode('b')?.selected).toBe(true);
+    expect(within(inspector()).getByDisplayValue('Bravo')).toBeVisible();
+    fireEvent.change(picker, { target: { value: 'Architecture' } });
+    expect(document.querySelector('[data-lens-status]')).toBeNull();
+    expect(undoButton()).toBeDisabled();
+    expect(document.querySelector('.save-status')).toHaveClass('clean');
   });
 
   it('explores nested diagram detail and workflow steps without editing the saved graph', async () => {
@@ -317,6 +456,8 @@ describe('Contextual review controls', () => {
     ], elements: ledger.elements.map(item => ({ ...item, evidenceIds: item.id === 'a' ? ['E002'] : ['E003'] })),
     flows: ledger.flows.map(item => ({ ...item, evidenceIds: item.id === 'ab' ? ['E002'] : ['E003'] })) }));
     await screen.findByRole('button', { name: 'Workflows' });
+    fireEvent.change(screen.getByLabelText('Architectural lens'), { target: { value: 'Evidence' } });
+    expect(nodeEl('a').querySelector('.dfd-node')).toHaveAttribute('data-lens-status', 'Cited');
     selectNodes('a');
     fireEvent.click(await screen.findByRole('button', { name: 'Explore' }));
     expect(inspector()).toHaveTextContent('Delivery verified');
@@ -332,6 +473,8 @@ describe('Contextual review controls', () => {
     expect(inspector()).toHaveTextContent('Needs refresh');
     expect(inspector()).not.toHaveTextContent('Delivery verified');
     expect(inspector()).not.toHaveTextContent('Intake verified');
+    expect(screen.getByRole('button', { name: 'Evidence lens details, unavailable' })).toBeVisible();
+    expect(nodeEl('a').querySelector('[data-lens-status]')).toBeNull();
     expect(window.localStorage.getItem(STORAGE_KEY)).not.toContain('entry.ts');
   });
 
@@ -346,6 +489,13 @@ describe('Contextual review controls', () => {
       { id: 'manual:global', manual: true, title: 'Entire model', state: 'Open' },
     ];
     await mountEditor(model);
+    fireEvent.change(screen.getByLabelText('Architectural lens'), { target: { value: 'Decisions' } });
+    await waitFor(() => expect(nodeEl('audit').querySelector('.dfd-node')).toHaveAttribute('data-lens-status', 'Accepted'));
+    fireEvent.click(screen.getByRole('button', { name: 'Decisions lens details, 4 matches' }));
+    const decisions = within(screen.getByRole('dialog', { name: 'Decisions lens details' }));
+    expect(decisions.getByText('Saved decisions only')).toBeVisible();
+    expect(decisions.queryByRole('button', { name: /Entire model/ })).toBeNull();
+    fireEvent.click(decisions.getByRole('button', { name: 'Close lens details' }));
     selectNodes('audit');
     fireEvent.click(await screen.findByRole('button', { name: 'Explore' }));
     await waitFor(() => expect(inspector()).toHaveTextContent('Scoped decision'));
@@ -384,9 +534,14 @@ describe('Contextual review controls', () => {
     await mountEditor(grouped);
     const card = () => screen.queryByRole('button', { name: /Intake.*2 components/ });
     expect(card()).toBeInTheDocument();
+    const lens = screen.getByLabelText('Architectural lens');
+    fireEvent.change(lens, { target: { value: 'Identity' } });
+    expect(card()).toHaveAttribute('data-lens-count', '3');
     attach(JSON.stringify(ledger));
     fireEvent.click(await screen.findByRole('button', { name: 'Workflows' }));
     fireEvent.click(screen.getByRole('button', { name: 'Play workflow' }));
+    expect(lens).toBeDisabled();
+    expect(document.querySelector('[data-lens-status]')).toBeNull();
     const bar = within(screen.getByRole('region', { name: 'Flow walkthrough' }));
     expect(bar.getByRole('status')).toHaveTextContent('Alpha → Bravo');
     expect(card()).toBeNull();
@@ -399,6 +554,8 @@ describe('Contextual review controls', () => {
     expect(screen.getByRole('button', { name: 'Step 2: b to c, Bravo → Charlie' })).toHaveAttribute('aria-current', 'step');
     fireEvent.click(bar.getByRole('button', { name: 'Close walkthrough' }));
     expect(card()).toBeInTheDocument();
+    expect(lens).toBeEnabled();
+    expect(card()).toHaveAttribute('data-lens-count', '3');
     expect(undoButton()).toBeDisabled();
     await expectPersisted({ elements: ['a', 'b', 'c'], flows: ['ab', 'bc'] });
   });
@@ -1644,6 +1801,8 @@ describe('Analysis result freshness', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Explore' }));
     fireEvent.click(within(inspector()).getByRole('button', { name: 'Analyze model' }));
     await waitFor(() => expect(inspector()).toHaveTextContent('Direct transfer'));
+    fireEvent.change(screen.getByLabelText('Architectural lens'), { target: { value: 'Decisions' } });
+    expect(nodeEl('a').querySelector('.dfd-node')).toHaveAttribute('data-lens-status', 'Open');
     expect(inspector()).toHaveTextContent('Caller identity');
     expect(inspector()).toHaveTextContent('Verify sender');
     expect(within(inspector()).getByRole('link', { name: 'CWE-287' })).toHaveAttribute('href', 'https://cwe.mitre.org/data/definitions/287.html');
@@ -1656,6 +1815,7 @@ describe('Analysis result freshness', () => {
     expect(inspector()).toHaveTextContent('Results out of date');
     expect(inspector()).not.toHaveTextContent('Direct transfer');
     expect(inspector()).not.toHaveTextContent('Caller identity');
+    expect(nodeEl('a').querySelector('[data-lens-status]')).toBeNull();
     expect(run).toHaveBeenCalledOnce();
   });
 
@@ -1994,6 +2154,36 @@ describe('Editor comparison review', () => {
     Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes.buffer });
     fireEvent.change(screen.getByLabelText(`${side} file`), { target: { files: [file] } });
   }
+
+  it('only shows comparison marks from the current canvas revision, never an imported proposal', async () => {
+    const { dialog } = await openReview();
+    const review = within(dialog);
+    upload('baseline', 'baseline.json');
+    await review.findByText('baseline.json');
+    upload('proposed', 'foreign.json');
+    await review.findByText('foreign.json');
+    fireEvent.click(review.getByRole('button', { name: 'Compare' }));
+    await review.findByRole('button', { name: /Gateway/ });
+    fireEvent.click(review.getByRole('button', { name: 'Close review' }));
+    fireEvent.change(screen.getByLabelText('Architectural lens'), { target: { value: 'Changes' } });
+    expect(screen.getByText('No comparison for the current canvas.')).toBeVisible();
+    expect(nodeEl('a').querySelector('[data-lens-status]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Compare with baseline' }));
+    const current = within(screen.getByRole('dialog', { name: 'Model Review' }));
+    upload('baseline', 'prior.json');
+    await current.findByText('prior.json');
+    fireEvent.click(current.getByRole('button', { name: 'Compare' }));
+    await current.findByRole('button', { name: /Gateway/ });
+    fireEvent.click(current.getByRole('button', { name: 'Close review' }));
+    expect(nodeEl('a').querySelector('.dfd-node')).toHaveAttribute('data-lens-status', 'Modified');
+    fireEvent.click(screen.getByRole('button', { name: /Changes lens details/ }));
+    expect(screen.getByText('Baseline: prior.json')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Close lens details' }));
+    fireEvent.click(undoButton());
+    expect(nodeEl('a').querySelector('[data-lens-status]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Changes lens details/ }));
+    expect(screen.getByText('Comparison out of date.')).toBeVisible();
+  });
 
   it('reviews a frozen snapshot without editing, saving, or consuming undo history', async () => {
     const { compare, dialog } = await openReview();
@@ -2988,6 +3178,28 @@ describe('Editor URL sharing', () => {
     expect(undoButton()).toBeDisabled();
   });
 
+  it.each([false, true])('checks the embedded workflow in a shared link without hiding other warnings (stale: %s)', async stale => {
+    await localEngine(async () => ({ success: true, format: 'tmforge-json', diagnostics: [
+      { code: 'input.unknown-field', severity: 'warning', path: '$.workflowGuide', message: 'Unknown workflow guide.' },
+      { code: 'input.unknown-field', severity: 'warning', path: '$.other', message: 'Unknown other field.' },
+    ] }));
+    await mountEditor(chain());
+    const dialog = within(await navigateToShare(JSON.stringify({ ...chain(), other: true, workflowGuide: {
+      version: 1, stale, paths: [{ name: 'Delivery', flowIds: ['ab'] }], bindings: { ab: { source: 'a', target: 'b' } },
+    } })));
+    await dialog.findByText('Unknown other field.');
+    expect(dialog.getByText(/replaces the current workspace/)).toBeVisible();
+    expect(dialog.queryByText('Unknown workflow guide.')).toBeNull();
+    expect(Boolean(dialog.queryByText(/could not resolve the embedded workflow guide/))).toBe(stale);
+    fireEvent.click(dialog.getByRole('button', { name: 'Open model' }));
+    if (stale) {
+      expect(screen.getByRole('button', { name: 'Workflows: Needs refresh' })).toBeVisible();
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Workflows' }));
+      expect(screen.getByLabelText('Declared workflow')).toHaveDisplayValue(/Delivery/);
+    }
+  });
+
   it('keeps dirty edits, metadata and undo when a received link is cancelled', async () => {
     await localEngine();
     await mountEditor(sharedModel());
@@ -3563,7 +3775,7 @@ describe('Editor native TM7 saves', () => {
 });
 
 describe('Editor preflight review', () => {
-  async function prepare(result: Awaited<ReturnType<IEngineClient['preflight']>>) {
+  async function prepare(result: Awaited<ReturnType<IEngineClient['preflight']>>, contents = '') {
     const { offlineEngine } = await import('./engineClient');
     const model = await offlineEngine.read(JSON.stringify(chain()));
     model.elements[0].name = 'Imported Alpha';
@@ -3577,13 +3789,30 @@ describe('Editor preflight review', () => {
     });
     Object.defineProperty(window, 'showOpenFilePicker', {
       configurable: true,
-      value: async () => [{ name: result.format === 'tm7' ? 'source.tm7' : 'source.json', createWritable, getFile: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }) }],
+      value: async () => [{ name: result.format === 'tm7' ? 'source.tm7' : 'source.json', createWritable, getFile: async () => ({ arrayBuffer: async () => new TextEncoder().encode(contents).buffer }) }],
     });
     await mountEditor(chain());
     await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('preflight test engine'));
     fireEvent.click(screen.getByRole('button', { name: 'Open File' }));
     return { readFile, preflight, recoverTm7, createWritable };
   }
+
+  it.each([false, true])('only recognizes a resolvable Studio JSON guide and preserves other warnings (stale: %s)', async stale => {
+    try {
+      await prepare({ success: true, format: 'tmforge-json', diagnostics: [
+        { code: 'input.unknown-field', severity: 'warning', path: '$.workflowGuide', message: 'Unknown workflow guide.' },
+        { code: 'input.unknown-field', severity: 'warning', path: '$.other', message: 'Unknown other field.' },
+      ] }, JSON.stringify({ ...chain(), other: true, workflowGuide: { version: 1, stale,
+        paths: [{ name: 'Delivery', flowIds: ['ab'] }], bindings: { ab: { source: 'a', target: 'b' } } } }));
+      const review = within(await screen.findByRole('dialog', { name: 'Review import' }));
+      expect(review.getByText('Unknown other field.')).toBeVisible();
+      expect(review.queryByText('Unknown workflow guide.')).toBeNull();
+      expect(Boolean(review.queryByText(/could not resolve the embedded workflow guide/))).toBe(stale);
+      fireEvent.click(review.getByRole('button', { name: 'Cancel' }));
+    } finally {
+      Reflect.deleteProperty(window, 'showOpenFilePicker');
+    }
+  });
 
   it('opens ordinary native files without requiring a conversion acknowledgement', async () => {
     try {

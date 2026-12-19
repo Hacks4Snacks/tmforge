@@ -86,18 +86,19 @@ namespace ThreatModelForge.Editing
             LayoutOptions effective = options ?? new LayoutOptions();
             List<Connector> connectors = NamedConnectors(diagram).ToList();
             List<Rect> labels = connectors.Select(connector => LabelBox(connector, effective)).ToList();
+            var shapes = Shapes(diagram).Select(shape => (Element: shape, Bounds: Rect.Of(shape))).ToArray();
             List<LabelOverlap> overlaps = new List<LabelOverlap>();
 
             for (int index = 0; index < connectors.Count; index++)
             {
-                foreach (DrawingElement shape in Shapes(diagram))
+                foreach (var shape in shapes)
                 {
-                    int area = labels[index].Overlap(Rect.Of(shape));
+                    int area = labels[index].Overlap(shape.Bounds);
                     if (area > 0)
                     {
                         overlaps.Add(new LabelOverlap(
                             DiagramElementHelper.GetName(connectors[index]),
-                            DiagramElementHelper.GetName(shape),
+                            DiagramElementHelper.GetName(shape.Element),
                             "element",
                             area));
                     }
@@ -159,9 +160,10 @@ namespace ThreatModelForge.Editing
             var parallel = connectors.GroupBy(EndpointPair)
                 .Where(group => group.Count() > 1 && effective.LabelLanes > 0 && effective.LabelLaneSpacing > 0)
                 .ToDictionary(group => group.Key, group => new ParallelLanes(group.Count(), effective));
-            bool Positioned(Connector connector) => connector.BendOffset.HasValue || (onlyUnplaced && !connector.HandleIsAtMidpoint)
+            bool Authored(Connector connector) => connector.BendOffset.HasValue || connector.Waypoints is { Count: > 0 };
+            bool Positioned(Connector connector) => Authored(connector) || (onlyUnplaced && !connector.HandleIsAtMidpoint)
                 || (connectorIds != null && !connectorIds.Contains(connector.Guid));
-            if (onlyUnplaced || connectors.Any(connector => connector.BendOffset.HasValue))
+            if (onlyUnplaced || connectors.Any(Authored))
             {
                 // A label somebody moved keeps its place, but still occupies it: a label being placed
                 // now has to avoid it, or honouring that choice would just move the collision. A handle
@@ -193,7 +195,7 @@ namespace ThreatModelForge.Editing
                 foreach ((int X, int Y, double Offset) candidate in Candidates(connector, effective, lanes))
                 {
                     Rect option = label.CenteredOn(candidate.X, candidate.Y);
-                    long cost = Cost(option, obstacles, placed);
+                    long cost = Cost(option, obstacles, placed, best);
                     if (cost < best)
                     {
                         best = cost;
@@ -304,18 +306,27 @@ namespace ThreatModelForge.Editing
         /// <param name="candidate">The label rectangle being scored.</param>
         /// <param name="obstacles">The shapes on the diagram.</param>
         /// <param name="placed">The labels already positioned.</param>
-        /// <returns>The total covered area.</returns>
-        private static long Cost(Rect candidate, List<Rect> obstacles, List<Rect> placed)
+        /// <param name="limit">Stop when this placement can no longer beat the incumbent.</param>
+        /// <returns>The covered area, or a lower bound for a rejected placement.</returns>
+        private static long Cost(Rect candidate, List<Rect> obstacles, List<Rect> placed, long limit)
         {
             long cost = 0;
             foreach (Rect obstacle in obstacles)
             {
                 cost += candidate.Overlap(obstacle);
+                if (cost >= limit)
+                {
+                    return cost;
+                }
             }
 
             foreach (Rect label in placed)
             {
                 cost += candidate.Overlap(label);
+                if (cost >= limit)
+                {
+                    return cost;
+                }
             }
 
             return cost;
@@ -401,9 +412,14 @@ namespace ThreatModelForge.Editing
 
             public int Overlap(Rect other)
             {
-                int width = Math.Min(this.X + this.Width, other.X + other.Width) - Math.Max(this.X, other.X);
                 int height = Math.Min(this.Y + this.Height, other.Y + other.Height) - Math.Max(this.Y, other.Y);
-                return width > 0 && height > 0 ? width * height : 0;
+                if (height <= 0)
+                {
+                    return 0;
+                }
+
+                int width = Math.Min(this.X + this.Width, other.X + other.Width) - Math.Max(this.X, other.X);
+                return width > 0 ? width * height : 0;
             }
         }
 

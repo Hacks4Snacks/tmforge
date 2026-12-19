@@ -33,7 +33,7 @@ HEAD = re.compile(
 )
 # Aliases are the ledger ids rendered into the element name by the manifest.
 NAMED = re.compile(
-    r"^(?:DS|TB|P|F|X|A)\d+(?::\s*|\s+)(?P<name>.+) "
+    r"^(?:DS|TB|P|F|X|A)\d+:\s*(?P<name>.+) "
     r"\([^()\r\n]+\) ID=[0-9a-fA-F-]{36}$"
 )
 
@@ -88,7 +88,7 @@ def build_document(
                 f"{finding['target']!r}"
                 if named
                 else f"{finding['rule']}: target name must start with a diagram ID "
-                f"('ID: Name' or 'ID Name'): {finding['target']!r}; pass "
+                f"('ID: Name'): {finding['target']!r}; pass "
                 "--label-style name when the ledger sets labelStyle to name"
             )
             continue

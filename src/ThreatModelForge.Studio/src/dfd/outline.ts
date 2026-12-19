@@ -1,4 +1,5 @@
 import { boundaryParents, declaredBoundary, rectOf, resolveBoundary } from './autosize';
+import type { DocumentDiagnostic } from './engineClient';
 import type { PageGraph } from './mapping';
 import type { DfdEdge, DfdNode, TmForgeModel } from './types';
 
@@ -243,7 +244,7 @@ export function buildReviewIndex(pages: PageGraph[]) {
   return { items, flows };
 }
 
-type WorkflowLink = { kind: 'continues-on' | 'related-view'; path: string };
+export type WorkflowLink = { kind: 'continues-on' | 'related-view'; path: string };
 interface LedgerFlow { id: string; name: string; display: string; source: string; target: string; sheet?: string }
 export interface LedgerCitation { id: string; type: string; reference?: string; locator?: string; claim?: string }
 export interface WorkflowLedger {
@@ -256,6 +257,41 @@ export interface WorkflowLedger {
   };
 }
 export interface ReviewPath { name: string; steps: ReviewFlow[]; links: WorkflowLink[] }
+
+export function nextWorkflowFlows(nodes: DfdNode[], edges: DfdEdge[], lastId?: string) {
+  const participants = new Set(nodes.filter(node => node.type !== 'boundary').map(node => node.id));
+  const next = lastId === undefined ? undefined : edges.find(edge => edge.id === lastId)?.target;
+  return edges.filter(edge => (lastId === undefined || edge.source === next)
+    && participants.has(edge.source) && participants.has(edge.target));
+}
+
+export type WorkflowEdit = { remove: number } | {
+  index?: number;
+  name: string;
+  flowIds: string[];
+  links: WorkflowLink[];
+  relatedFrom?: number;
+};
+
+export function updateWorkflowGuide(paths: ReviewPath[], flows: ReviewFlow[], edit: WorkflowEdit) {
+  const index = 'remove' in edit ? edit.remove : edit.index;
+  const original = index === undefined ? undefined : paths[index];
+  if (index !== undefined && !original) throw new Error('The workflow no longer exists.');
+  const name = 'remove' in edit ? undefined : edit.name.trim();
+  if (name !== undefined && !name) throw new Error('Enter a workflow name.');
+  if (name && paths.some((path, position) => position !== index && path.name.trim().toLowerCase() === name.toLowerCase())) {
+    throw new Error('A workflow with this name already exists.');
+  }
+  const updated = paths.map(path => ({ name: path.name, flowIds: path.steps.map(step => step.id),
+    links: path.links.flatMap(link => link.path !== original?.name ? [link] : name ? [{ ...link, path: name }] : []) }));
+  if ('remove' in edit) {
+    updated.splice(edit.remove, 1);
+  } else {
+    updated[edit.index ?? updated.length] = { name: edit.name.trim(), flowIds: edit.flowIds, links: edit.links };
+    if (edit.relatedFrom !== undefined) updated[edit.relatedFrom].links.push({ kind: 'related-view', path: edit.name.trim() });
+  }
+  return bindWorkflowPaths(updated, flows);
+}
 
 function rows(value: unknown, field: string): Record<string, unknown>[] {
   if (!Array.isArray(value) || !value.every(entry => entry && typeof entry === 'object' && !Array.isArray(entry))) {
@@ -374,6 +410,21 @@ export function bindWorkflowPaths(value: unknown, flows: ReviewFlow[]) {
   const guide = compactWorkflowGuide(resolveSteps(paths, byId));
   resolveEmbeddedPaths(guide, flows);
   return guide;
+}
+
+export function isWorkflowGuideWarning(item: DocumentDiagnostic) {
+  return item.code === 'input.unknown-field' && item.path === '$.workflowGuide' && item.severity === 'warning';
+}
+
+export function workflowDiagnostics(diagnostics: DocumentDiagnostic[], guide: TmForgeModel['workflowGuide'], pages: PageGraph[]) {
+  if (!guide || !diagnostics.some(isWorkflowGuideWarning)) return diagnostics;
+  try {
+    resolveEmbeddedPaths(guide, buildReviewIndex(pages).flows);
+    return diagnostics.filter(item => !isWorkflowGuideWarning(item));
+  } catch {
+    return diagnostics.map(item => isWorkflowGuideWarning(item) ? { ...item, code: 'workflow.unresolved-guide',
+      message: 'Studio could not resolve the embedded workflow guide. Open Workflows to see what needs refreshing.' } : item);
+  }
 }
 
 export function resolveEmbeddedPaths(guide: NonNullable<TmForgeModel['workflowGuide']>, flows: ReviewFlow[]): ReviewPath[] {

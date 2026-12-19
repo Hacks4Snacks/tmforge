@@ -10,8 +10,8 @@ Use this workflow for every threat-modeling task. It defines the canonical reaso
 diagrams from that contract rather than reasoning independently in each artifact.
 
 Resolve resources relative to this installed skill directory, never the analyzed repository's skills directory.
-The scripts require Python 3.10+ and only its standard library. Markdown analysis works without tmforge; load the
-`threat-modeling-tmforge` skill by name for `.tm7` work and its approved managed launcher or user-selected CLI. Select the skill
+The scripts require Python 3.10+ and only its standard library. For every model creation or update and all
+`.tm7` work, load the `threat-modeling-tmforge` skill by name for its managed launcher or user-selected CLI. Select the skill
 provided by the `tmforge` plugin through the client's skill discovery, not a relative path outside this skill.
 
 ## When to load references
@@ -21,7 +21,7 @@ Read only the procedures needed for the task, **before** the work they cover. Ex
 | Trigger | Required guide |
 | --- | --- |
 | Creating, updating or verifying a retained package, before the first edit | [Package workflow, layout and verification](./references/packages.md) |
-| Reconciling architecture, tracing handoffs, writing or checking a ledger, or rendering a standalone report | [Authoring and examples](./references/authoring.md) |
+| Recording the first evidence, reconciling architecture, tracing handoffs, writing or checking a ledger, or rendering a standalone report | [Authoring and examples](./references/authoring.md) |
 | Recording or checking review decisions, resolving comments or removing findings | [Review dispositions](./references/triage.md) |
 
 If a required guide is unavailable, report the affected step as incomplete. Do not substitute a similarly
@@ -29,14 +29,21 @@ named file from the system under review.
 
 ## 1. Freeze Scope and Mode
 
-Select exactly one mode before discovery:
+Select exactly one mode before discovery. This is a runtime choice, not a field in `analysis.json`:
 
-- `analyze`: create one Markdown report; validate the canonical ledger in a temporary file and then remove it.
-- `formal-package`: retain `analysis.json`, `data-flow.md`, `threat-model.md`, a
+- `formal-package` is the default for a new threat model, even when the prompt names no output format.
+  Retain `analysis.json`, one `threat-model.md`, a
   [lifecycle sidecar](./references/packages.md#lifecycle-sidecar), and a
   tmforge-generated `.tm7`. Prefer a declarative manifest as the authoritative source.
+- `analyze` is opt-in for a standalone report only. Use it only if the user explicitly requests that mode,
+  asks for a report alone or excludes native output. The verb "analyze" alone does not select this mode.
+  Validate a temporary ledger, render one Markdown report and remove the temporary ledger.
 - `verify`: inspect existing artifacts and issue a lifecycle verdict without rewriting them unless requested.
 - `update`: update the canonical ledger and affected artifacts while preserving stable IDs and the local convention.
+
+For a generation benchmark or comparison, use `formal-package` for each trial and follow the
+[native review procedure](./references/packages.md#comparison-trials). If the requested mode or unavailable
+tooling prevents native review, report the trial as incomplete, not as a successful comparison.
 
 Before any retained-package edits, preserve the previous ledger and run `validate_changed_packages.py snapshot`
 with `--root` set to the analyzed repository. Use the same root for `verify` after all edits.
@@ -65,7 +72,7 @@ When a Feature, User Story, Bug, issue, pull request, branch, or commit is refer
   mitigation, or ownership. Do not expand to every linked record.
 - If the reference cannot be read, retain it as an unavailable scope input and state what access or artifact is needed.
 
-Record the selected mode, workflow boundary, entry points, excluded adjacent systems, output location, artifact
+Record the workflow boundary, entry points, excluded adjacent systems, output location, artifact
 convention, baseline revision when available, and lifecycle target before enumerating threats.
 
 Read the sources' own account of the workflow first: README, design and architecture documents, diagrams, and API
@@ -108,7 +115,8 @@ affected architecture, coverage, guarantees and scores. In `verify` report the o
 Models are owned by a bounded workflow or trust boundary, not an individual change record. Record exactly one
 `scope.ownershipDecision`:
 
-- `analysis-only` for a nonpersistent analysis and `verify-only` for verification without mutation.
+- `analysis-only` for a nonpersistent analysis and `verify-only` for a verification-only assessment.
+  When inspecting a retained ledger, leave its original ownership decision unchanged.
 - `update` when actors, entry points, boundaries, lifecycle, and ownership remain within an existing model.
 - `append` for a tightly coupled subflow that shares that context but needs a separate diagram or view.
 - `create` for materially distinct actors, entry points, boundaries, lifecycle, or ownership.
@@ -121,6 +129,10 @@ Before `verify` or `update`, compare scope, metadata, boundaries, elements, flow
 - **Agent reconciliation:** account for removed or combined resources against the original using existing scope rationale, evidence, and unknowns. Resolve this yourself; retain uncertain distinctions without requesting approval or adding artifacts, schema fields, or gates. Counts are a signal, not a target.
 
 ## 2. Build the Evidence Ledger
+
+Unless in `verify`, [work incrementally](./references/authoring.md#work-incrementally) in a private working copy.
+Save source claims and locators as you discover them, then the reconciled architecture and paths before STRIDE.
+On resumption check the revision and use `validate_analysis.py --progress` to find unfinished work.
 
 Assign evidence IDs `E001`, `E002`, and so on. Preserve existing IDs and append monotonically. Sort new evidence by
 normalized reference and locator before allocation.
@@ -158,20 +170,22 @@ must reference at least one evidence ID. For unavailable evidence, create an `un
 
 ## 3. Build the Canonical Analysis Ledger
 
-Create `analysis.json` from the [schema](./assets/analysis.schema.json) before writing prose or diagrams. Use a
-temporary ledger in `analyze`; retain it in `formal-package` and `update`. In `verify`, inspect the original.
+Use `validate_analysis.py --assemble` to produce [schema-compliant](./assets/analysis.schema.json) `analysis.json`
+before writing prose or diagrams. Use a temporary ledger in `analyze`; retain it in `formal-package` and
+`update`. In `verify`, inspect the original without assembly.
 
 The ledger contains:
 
-- scope inputs, mode, lifecycle, baseline, exclusions, and the ownership decision;
-- evidence, discovery inventory, boundaries, elements, flows, assets, security guarantees and threat actors;
+- scope inputs, lifecycle, baseline, exclusions, and the ownership decision;
+- evidence, `inventory`, boundaries, elements, flows, `workflowPaths`, assets, `guarantees` and threat actors;
 - STRIDE decisions, with each unresolved cell linked to the evidence question that decides it;
 - classified threats with independent origin and lifecycle status, implementation status for current controls,
   mitigations, verification steps, assumptions, and unknowns;
 - the review disposition trail recorded against each reviewed threat; and
 - canonical risk counts generated from the threat array.
 
-Do not hand-maintain duplicate counts or inventories in rendered documents.
+Declare `labelStyle`, `inventory`, `guarantees` and `workflowPaths` explicitly. Never fill missing
+evidence with invented claims or hand-maintain duplicate counts in the report.
 
 ### Reconcile architecture before assessing threats
 
@@ -195,16 +209,19 @@ inferred promise needs confirmation, not control credit. Trace normal paths befo
   element is documented and not verified, and record an unknown for its identity and authorization.
 - Draw a directed flow for each handoff that changes participants, data exposed or stored, authority, protection
   or the risk under review, even within a boundary. Assess the return independently.
-- A flow is an architectural handoff, not one request. Requests from the same source to the same target that
-  differ only in verb, field, timing or result are operations on one flow: name each in the path's `operations`
-  at the step where it happens. Keep a second flow between the same two elements only when its STRIDE
-  assessment differs, such as another credential or asset with its own finding or evidence question. Each
-  flow adds a diagram label and six coverage decisions, so each must add a decision.
+- Distinguish handoffs **before** assessing STRIDE. Keep different assets, privileges, protection,
+  enforcement points or lifecycle effects separate, even for the same endpoints and identical assessments.
+  Only reuse a flow for evidenced equivalent transfers. Record their individual `operations` on the path
+  in source order, including a read before a change that depends on it. A parallel-flow warning prompts
+  review, not a merge. Never change materiality, invent a finding or drop a flow to clear a warning.
 - An element is a deployed unit, identity, store or outside party. Describe a function, loop or library inside
-  one process as part of that process unless it has its own identity, entry point or stored data.
+  one process as part of that process unless it has its own identity, entry point or stored data. Keep a store
+  that holds an asset as its own `data-store` even when a service such as an API server or database engine
+  fronts it: connect it to the components that read or write it and name that service in `reviewContext`.
+  Draw the service too where it decides or calls something itself; a store never starts a call.
 - Draw arrows in payload direction. For a receiver-initiated read, name the initiator in `reviewContext` with
   evidence. If it is unclear, say so. A separate request needs its own material security effect.
-- New ledgers declare `workflowPaths` in evidenced order, primary outcome first. Reuse IDs, including within a
+- Declare `workflowPaths` in evidenced order, primary outcome first. Reuse IDs, including within a
   path; each target is the next source. Record missing handoffs as unknowns or exclusions, not guessed
   connections. Use `[]` when no path is evidenced. Keep flow endpoints on the same page.
 
@@ -212,9 +229,10 @@ inferred promise needs confirmation, not control credit. Trace normal paths befo
 
 Draw first the trust tiers a cited source establishes: the parts that different parties operate and can change,
 such as a cloud control plane, a site cluster or a device management network. Inside a tier, draw a boundary
-around components that act under their own identity when a verified control, such as a role binding, sets their
-authority apart from their neighbours. Do not draw a boundary around every component: that makes every flow a
-crossing and hides the tiers.
+around components that act under their own identity when a control in the implementation or its deployment
+manifests, such as a service account with a role binding, sets their authority apart from their neighbours.
+Say in `reviewContext` when only the manifest, not a deployed instance, was seen. Do not draw a boundary
+around every component: that makes every flow a crossing and hides the tiers.
 
 Every boundary must have members and declare the trust change as `axis`: `authority`, `host`,
 `network-segment`, `network-namespace`, or `process-isolation`.
@@ -242,7 +260,7 @@ adding a placeholder source. Check the evidence for each store independently.
 ### Derive boundary crossings, do not assert them
 
 A flow crosses every boundary containing exactly one of its endpoints. Sharing one axis does not cancel a
-crossing on another. Record `crossesTrustBoundary` accordingly. Each exception requires a `crossingExemptions`
+crossing on another. Assembly derives `crossesTrustBoundary`. Each exception requires a `crossingExemptions`
 entry naming the specific boundary, rationale and supporting evidence.
 
 ## 4. Allocate Stable IDs and Ordering
@@ -253,7 +271,7 @@ ledger with `validate_analysis.py --baseline`.
 
 Follow the [allocation and labeling rules](./references/authoring.md#allocate-ids) for new entries. IDs are
 global even when visible labels are local to a page. Append above the highest historical suffix per prefix.
-Sort coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
+Assembly sorts coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
 
 IDs are references, not labels. A new ledger sets the top-level `labelStyle` to `name`, so diagrams show names
 and tables show the ID after the name; each boundary, element and flow name is then unique on its page. On
@@ -322,7 +340,7 @@ Choose the highest applicable impact anchor:
 | 4     | Broad sensitive-data exposure, high-impact privileged action, significant isolation failure, or prolonged outage. |
 | 5     | Systemic compromise, irreversible critical-data loss, catastrophic isolation failure, or safety-critical impact.  |
 
-Calculate `score = likelihood * impact` and map it exactly:
+Choose likelihood and impact explicitly. Assembly calculates `score = likelihood * impact` and maps it exactly:
 
 | Score | Level      |
 |-------|------------|
@@ -377,7 +395,9 @@ a model `verified` without both a recorded baseline and explicit human approval 
 Validate the reviewed ledger with [validate_analysis.py](./scripts/validate_analysis.py) before rendering.
 Use the [bundled renderer](./scripts/render_analysis.py), never hand-edit or format its generated Markdown.
 In `analyze`, follow the [standalone procedure](./references/authoring.md#standalone-markdown) and remove the
-temporary ledger after rendering. For retained packages follow the [package workflow](./references/packages.md).
+temporary ledger after rendering. For `formal-package` and `update`, follow the [package workflow](./references/packages.md)
+and generate or refresh the sibling `.tm7`. If preflight leaves no approved CLI available, report the
+package as incomplete; never fall back to `analyze`.
 In `verify`, report discrepancies without rendering replacements.
 
 The threat-model report covers document information and lifecycle; scope, exclusions, evidence baseline, assumptions and unknowns;
@@ -385,10 +405,11 @@ architecture, boundaries, elements, enumerated flows, assets and evidence-backed
 with current controls, residual risk, status, mitigation and verification; prioritized recommendations; and validation results.
 Include a separate controls inventory only when it adds information not already present in the register.
 
-Keep the full topology aligned with the ledger. Use Markdown tables for membership, boundary transitions and
-ordered handoffs; do not create Mermaid diagrams. The `.tm7` is the diagram for native packages. Numbered
-workflow steps describe one outcome at a time, not stable IDs or an ordering between branches. Keep
-intentionally excluded or absent flows in scope and unknowns.
+Keep the full topology aligned with the ledger. Use the report's **Architecture and Data Flows** section
+for all memberships, boundary transitions, exemptions and ordered handoffs. Do not create a separate
+architecture document or a second diagram. The `.tm7` is the diagram for native packages. Numbered
+workflow steps describe one outcome at a time, not stable IDs or an ordering between branches.
+Keep intentionally excluded or absent flows in scope and unknowns.
 
 Select attack scenarios from open or unknown high/critical threats, ordered by score descending and then natural
 threat ID. Include at most five distinct end-to-end paths and omit the section when no plausible high-impact path

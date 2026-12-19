@@ -298,7 +298,7 @@ export async function checkDiagramDetail(page, origin = 'http://localhost:5199/'
     { id: 'store', kind: 'datastore', name: 'Records', x: 1110, y: 200, width: 150, height: 80 },
   ], flows: [
     { id: 'enter', name: 'Submit', source: 'user', target: 'api' },
-    { id: 'call', name: 'Order', source: 'api', target: 'orders' },
+    { id: 'call', name: 'Order', source: 'api', target: 'orders', properties: { DataType: 'Customer Content' } },
     { id: 'reply', name: 'Status', source: 'worker', target: 'api' },
     { id: 'internal', name: 'Dispatch', source: 'orders', target: 'worker' },
     { id: 'write', name: 'Save order', source: 'worker', target: 'store' },
@@ -314,6 +314,49 @@ export async function checkDiagramDetail(page, origin = 'http://localhost:5199/'
   assert.equal(await page.locator('.canvas .outer-boundary').count(), 1);
   assert.equal(await page.locator('.canvas .react-flow__edge-path[marker-start][marker-end]').count(), 1);
   assert.equal(await button('2 flows').getAttribute('title'), 'Crosses Frontends, Backends');
+  const lens = page.getByRole('combobox', { name: 'Architectural lens' });
+  const camera = () => page.locator('.canvas .react-flow__viewport').evaluate(view => view.style.transform);
+  await page.locator('.canvas .react-flow__controls-fitview').click();
+  await page.waitForFunction(() => {
+    const pane = document.querySelector('.canvas-flow').getBoundingClientRect();
+    const nodes = [...document.querySelectorAll('.canvas .react-flow__node')].map(node => node.getBoundingClientRect());
+    const top = Math.min(...nodes.map(node => node.top)), bottom = Math.max(...nodes.map(node => node.bottom));
+    return Math.abs(top + bottom - pane.top - pane.bottom) < 4;
+  });
+  const originalCamera = await camera();
+  await lens.selectOption('Trust');
+  const bundle = page.locator('.edge-label-wrap[data-flow-id="call"]');
+  assert.equal(await bundle.getAttribute('data-lens-count'), '2');
+  assert.equal(await page.locator('.edge-label-wrap[data-lens-tone]').count(), 3);
+  assert(await page.locator('.detail-card').evaluateAll(cards => cards.every(card => getComputedStyle(card).opacity === '1')));
+  assert(await page.locator('.diagram-detail').evaluate(bar => bar.scrollWidth <= bar.clientWidth && bar.offsetHeight < 50));
+  await lens.selectOption('Data');
+  assert.equal(await bundle.getAttribute('data-lens-status'), 'Mixed');
+  await page.getByRole('button', { name: /Data lens details/ }).click();
+  const dataPanel = page.getByRole('dialog', { name: 'Data lens details' });
+  await dataPanel.getByRole('searchbox').fill('Customer Content');
+  assert.equal(await dataPanel.locator('.detail-row').count(), 1);
+  assert.equal(await bundle.getAttribute('data-lens-status'), 'Classified');
+  assert(await dataPanel.evaluate(panel => panel.scrollWidth <= panel.clientWidth));
+  await page.keyboard.press('Escape');
+  assert(await page.locator('.lens-tally').evaluate(button => button === document.activeElement));
+  await lens.selectOption('Architecture');
+  assert.equal(await page.locator('.canvas [data-lens-tone]').count(), 0);
+  assert.equal(await camera(), originalCamera);
+  if (page.viewportSize().width === 1400) {
+    const baseline = { ...model, elements: model.elements.map(item => item.id === 'api' ? { ...item, name: 'Old gateway' } : item) };
+    await lens.selectOption('Changes');
+    await button('Compare with baseline').click();
+    const review = page.getByRole('dialog', { name: 'Model Review' });
+    await review.getByLabel('baseline file').setInputFiles({
+      name: 'prior.tmforge.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(baseline)),
+    });
+    await review.getByRole('button', { name: 'Compare', exact: true }).click();
+    await review.locator('.review-change').first().waitFor();
+    await button('Close review').click();
+    assert.equal(await page.locator('.canvas [data-id="api"] .detail-card').getAttribute('data-lens-status'), 'Modified');
+    await lens.selectOption('Architecture');
+  }
   const totals = page.getByRole('group', { name: 'Sheet totals and zoom' });
   assert.deepEqual(await totals.locator(':scope > span').allTextContents(), ['5components', '5flows', '3boundaries']);
   await button('2 flows').click();
@@ -388,7 +431,6 @@ export async function checkDiagramDetail(page, origin = 'http://localhost:5199/'
   assert.match(await explorer.innerText(), /2 in · 1 out/);
   assert.equal(await explorer.getByRole('button', { name: /^Play Order retry from step/ }).count(), 4);
   assert(await explorer.evaluate(element => element.scrollWidth <= element.clientWidth), 'Component Explorer overflows horizontally');
-  const camera = () => page.locator('.canvas .react-flow__viewport').evaluate(view => view.style.transform);
   const framing = await camera();
   const peer = explorer.locator('.explorer-hops button').filter({ hasText: 'Records' });
   await peer.focus();
@@ -498,6 +540,125 @@ export async function checkWalkthrough(page, origin = 'http://localhost:5199/') 
   assert(await button('Undo').isDisabled());
 }
 
+export async function checkWorkflowAuthor(browser, origin = 'http://localhost:5199/') {
+  const dir = await mkdtemp(join(tmpdir(), 'tmforge-workflow-'));
+  const context = await browser.newContext({ viewport: { width: 1400, height: 800 } });
+  context.setDefaultTimeout(8000);
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const button = name => page.getByRole('button', { name, exact: true });
+  const item = name => page.getByRole('menuitem', { name, exact: true });
+  const open = async path => {
+    await page.goto(origin);
+    await page.locator('.engine-pill.online').waitFor();
+    await page.locator('input[type=file][accept*=".tm7"]').setInputFiles(path);
+    await page.waitForFunction(() => document.querySelectorAll('.canvas .edge-label').length === 4);
+  };
+  const download = async (label, name) => {
+    await button('Export').click();
+    const event = page.waitForEvent('download');
+    if (label === 'Interactive threat model HTML') {
+      await item(label).click();
+      await button('Download HTML').click();
+    } else {
+      await item('Model formats').click();
+      await item(label).click();
+      if (label === 'TMForge JSON') {
+        const review = page.getByRole('dialog', { name: 'Review export' });
+        await Promise.race([event, review.waitFor()]);
+        if (await review.isVisible()) {
+          assert.match(await review.innerText(), /template|register/i);
+          await review.getByRole('button', { name: 'Continue', exact: true }).click();
+        }
+      }
+    }
+    const path = join(dir, name);
+    await (await event).saveAs(path);
+    return path;
+  };
+  try {
+    await open(sample);
+    await button('Review').click();
+    await item('Record workflow').click();
+    const draft = page.getByRole('dialog', { name: 'Record workflow' });
+    await draft.getByLabel('Workflow name').fill('Checkout audit');
+    const first = draft.getByRole('button', { name: 'Add step: Browse & checkout' });
+    await first.waitFor();
+    const id = await first.evaluate(label => label.closest('[data-flow-id]').dataset.flowId);
+    const point = await draft.locator(`.react-flow__edge[data-id="${id}"] .react-flow__edge-path`).evaluate(path => {
+      const position = path.getPointAtLength(path.getTotalLength() * 0.25).matrixTransform(path.getScreenCTM());
+      return { x: position.x, y: position.y };
+    });
+    await page.mouse.click(point.x, point.y);
+    await draft.getByText('Next from Web App').waitFor();
+    assert(await draft.getByRole('button', { name: 'Flow: Write audit events' }).isDisabled());
+    await button('Add step: Place order').click();
+    assert.equal(await draft.locator('.record-choices button').count(), 2);
+    await button('Add step: Write audit events').click();
+    assert.deepEqual(await draft.locator('.workflow-steps .outline-name').allTextContents(), ['Browse & checkout', 'Place order', 'Write audit events']);
+    await draft.getByText('Flow note', { exact: false }).click();
+    await draft.getByRole('textbox', { name: /Review context/ }).fill('Checkout audit recorded');
+    for (const [width, height] of [[1400, 800], [390, 844], [700, 400], [320, 660]]) {
+      await page.setViewportSize({ width, height });
+      assert(await draft.evaluate(dialog => [...dialog.querySelectorAll('.review-header,.record-rail,.record-body,.record-key')]
+        .every(el => el.scrollWidth <= el.clientWidth)), `Workflow author overflow at ${width}x${height}`);
+      assert(await draft.locator('.canvas-flow').evaluate(el => el.clientHeight > 100 && el.clientWidth > 200));
+    }
+    await button('Preview').click();
+    await draft.locator('.walk-packet').waitFor();
+    await button('Pause walkthrough').click();
+    await button('Next walkthrough step').click();
+    assert.match(await draft.locator('.walk-caption').innerText(), /Place order/);
+    await page.keyboard.press('Escape');
+    assert(await button('Preview').evaluate(control => control === document.activeElement));
+    await button('Save workflow').click();
+    await page.setViewportSize({ width: 1400, height: 800 });
+    await button('Play workflow').waitFor();
+    assert(await button('Undo').isEnabled());
+    await page.getByRole('button', { name: /^Step 2: Place order/ }).click();
+    await button('Branch from step 2').click();
+    const branch = page.getByRole('dialog', { name: 'Branch workflow' });
+    assert.deepEqual(await branch.locator('.workflow-steps .outline-name').allTextContents(), ['Browse & checkout', 'Place order']);
+    await branch.getByLabel('Workflow name').fill('Checkout storage');
+    await branch.getByRole('group', { name: 'Available flows' }).getByRole('button', { name: /Read\/write orders/ }).press('Enter');
+    await button('Save workflow').click();
+    assert.equal(await page.getByLabel('Declared workflow').inputValue(), '1');
+    const json = await download('TMForge JSON', 'recording.tmforge.json');
+    const native = await download('Microsoft TMT TM7', 'recording.tm7');
+    const html = await download('Interactive threat model HTML', 'recording.html');
+    for (const path of [json, native, html]) {
+      const viewer = await browser.newPage({ viewport: { width: 1400, height: 800 }, offline: path === html });
+      viewer.setDefaultTimeout(8000);
+      viewer.on('pageerror', error => errors.push(error.message));
+      try {
+        if (path === html) {
+          await viewer.goto(pathToFileURL(path).href);
+          assert.equal(await viewer.getByRole('button', { name: /Edit workflow|New workflow|Record workflow/ }).count(), 0);
+        } else {
+          await viewer.goto(origin);
+          await viewer.locator('.engine-pill.online').waitFor();
+          await viewer.locator('input[type=file][accept*=".tm7"]').setInputFiles(path);
+          await viewer.getByRole('button', { name: 'Workflows', exact: true }).click();
+        }
+        await viewer.getByRole('button', { name: 'Play workflow' }).click();
+        await viewer.getByRole('button', { name: 'Pause walkthrough' }).click();
+        await viewer.getByRole('button', { name: 'Next walkthrough step' }).click();
+        await viewer.getByRole('button', { name: 'Next walkthrough step' }).click();
+        assert.match(await viewer.locator('.walk-caption').innerText(), /Step 3 of 3.*Write audit events/s);
+        assert.equal(await viewer.locator('.walk-note').innerText(), 'Checkout audit recorded');
+        await viewer.getByRole('button', { name: 'Close walkthrough' }).click();
+        await viewer.getByRole('button', { name: /^Related view: .*Checkout storage/ }).click();
+        assert.deepEqual(await viewer.locator('.workflow-steps .outline-name').allTextContents(), ['Browse & checkout', 'Place order', 'Read/write orders']);
+      } finally { await viewer.close(); }
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function checkInteractiveExport(browser, origin = 'http://localhost:5199/') {
   const dir = await mkdtemp(join(tmpdir(), 'tmforge-reader-'));
   const path = join(dir, 'model.interactive.html');
@@ -518,7 +679,8 @@ export async function checkInteractiveExport(browser, origin = 'http://localhost
     notes: [{ id: 1, message: 'Private author note', date: '2026-12-18' }],
     diagrams: [{ id: 'main', name: 'Runtime', elements, flows }, { id: 'other', name: 'Storage', flows: [],
       elements: [{ id: 'db', kind: 'datastore', name: 'History store', x: 100, y: 100 }] }] };
-  const ledger = { schemaVersion: 1, elements, evidence: [{ id: 'E001', type: 'source', reference: 'orders.ts' }],
+  const ledger = { schemaVersion: 1, elements: elements.map(item => ({ ...item, evidenceIds: item.id === 'api' ? ['E001'] : [] })),
+    evidence: [{ id: 'E001', type: 'source', reference: 'orders.ts' }],
     flows: flows.map(({ id, source, target, name }) => ({ id, name, sourceId: source, targetId: target })),
     workflowPaths: [{ name: 'Retry', flowIds: ['send', 'dispatch', 'reply', 'dispatch'], evidenceIds: ['E001'] }] };
   const author = await browser.newPage({ viewport: { width: 1400, height: 800 } });
@@ -556,6 +718,18 @@ export async function checkInteractiveExport(browser, origin = 'http://localhost
       assert.equal(await page.locator('.outer-boundary').count(), 1);
       assert.equal(await page.locator('script[src],link,input[type=file],[contenteditable=true],.react-flow__node.draggable').count(), 0);
       assert(!(await page.locator('#tmforge-snapshot').textContent()).includes('Private author note'));
+      const lens = page.getByLabel('Architectural lens');
+      assert.equal(await lens.locator('option').count(), 7);
+      assert.equal(await lens.getByText('Changes').count(), 0);
+      await lens.selectOption('Evidence');
+      await page.getByRole('button', { name: /Evidence lens details/ }).click();
+      const details = page.getByRole('dialog', { name: 'Evidence lens details' });
+      await details.getByRole('button', { name: /^Cited/ }).click();
+      assert.equal(await details.locator('.detail-row').count(), 1);
+      assert.match(await details.innerText(), /orders\.ts/);
+      await button('Close lens details').click();
+      assert.equal(await page.locator('.detail-card[data-summary="Service"]').getAttribute('data-lens-status'), 'Cited');
+      await lens.selectOption('Architecture');
       await page.locator('.detail-card[data-summary="Service"]').click();
       await button('Gateway Delivery').click();
       await page.locator('.component-explorer').waitFor();
@@ -595,6 +769,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { chromium } = createRequire(import.meta.url)('playwright-core');
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
+    await checkWorkflowAuthor(browser, process.argv[2]);
+    console.log('Visual workflow authoring: passed');
     await checkInteractiveExport(browser, process.argv[2]);
     console.log('Offline interactive HTML: passed');
     for (const colorScheme of ['light', 'dark']) {

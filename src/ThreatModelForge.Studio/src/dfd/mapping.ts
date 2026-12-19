@@ -1,4 +1,5 @@
 import { MarkerType } from '@xyflow/react';
+import type { Threat } from './engineClient';
 import type { DfdEdge, DfdKind, DfdNode, ThreatTriage, TmForgeElement, TmForgeFlow, TmForgeModel, TmForgeAnalysis } from './types';
 
 function num(value: unknown, fallback: number): number {
@@ -159,6 +160,12 @@ export async function analysisScope(objectIds: readonly string[], pageId?: strin
     scopes.set(guidByteOrder.map(index => bytes[index].toString(16).padStart(2, '0')).join(''), id);
   }));
   return scopes;
+}
+
+export function reviewRegister(triage: ThreatTriage[], current: Threat[] = []) {
+  const register = new Map<string, ThreatTriage & Partial<Threat>>(triage.map(entry => [entry.id, entry]));
+  for (const entry of current) register.set(entry.id, { ...register.get(entry.id), ...entry });
+  return [...register.values()];
 }
 
 export function threatTargets(threat: Pick<ThreatTriage, 'id' | 'manual' | 'elementIds'>) {

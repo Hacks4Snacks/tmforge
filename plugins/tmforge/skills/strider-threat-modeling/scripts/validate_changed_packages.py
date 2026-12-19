@@ -47,7 +47,7 @@ SKIP_DIRECTORIES = {
 }
 
 JsonObject = dict[str, object]
-PACKAGE_DOCUMENTS = ("analysis.json", "data-flow.md", "threat-model.md")
+PACKAGE_DOCUMENTS = ("analysis.json", "threat-model.md")
 
 
 def resolve_root(explicit_root: Path | None) -> Path:
@@ -379,7 +379,8 @@ def validate_paths(
         sidecars = sum(
             artifact.name.endswith(".tm.suppressions.json") for artifact in artifacts
         )
-        deadline = 30 + timeout * (1 + models * (9 + sidecars))
+        # Version, then nine native checks, at most one bulk readback and sidecar checks.
+        deadline = 30 + timeout * (1 + models * (10 + sidecars))
         try:
             result = subprocess.run(
                 command,
@@ -510,7 +511,6 @@ def self_test() -> int:
 
         def write_verify_fixture() -> None:
             document = json.loads(example.read_text(encoding="utf-8"))
-            document["scope"]["mode"] = "verify"
             document["scope"]["ownershipDecision"] = {
                 "action": "verify-only",
                 "modelReference": "existing-model.tm7",

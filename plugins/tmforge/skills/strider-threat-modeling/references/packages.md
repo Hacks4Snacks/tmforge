@@ -8,6 +8,10 @@ the interpreter, quoted launcher path and trailing `--` for the managed launcher
 In `verify` mode inspect the existing artifacts in place. Run applicable read-only checks, including
 `validate_package.py` for a retained package, but do not regenerate, promote or repair anything.
 
+Package checks use `scope.ownershipDecision.action`, not the workflow selected for the current run.
+`create`, `update`, `append` and `replace` require a retained `.tm7`. `analysis-only` and `verify-only`
+do not require a new diagram. Any native artifacts present are still checked.
+
 ## Before editing
 
 Record the original inventory and revision. Keep the original ledger available for `--baseline`. Snapshot
@@ -24,8 +28,9 @@ commands to isolate parallel sessions; the default is `~/.copilot-threat-model-v
 
 ## Render from the reviewed ledger
 
-Validate the ledger first. `--root` checks that cited source files exist; repeat it for each reviewed
-repository. Omit `--baseline` only when there is no previous ledger:
+[Assembling the working copy](./authoring.md#work-incrementally) validates the ledger before writing it.
+To check an already assembled ledger, use the read-only invocation below. `--root` checks that cited source
+files exist; repeat it for each reviewed repository. Omit `--baseline` only when there is no previous ledger:
 
 ```bash
 python3 <skill-directory>/scripts/validate_analysis.py <package-directory>/analysis.json \
@@ -33,25 +38,44 @@ python3 <skill-directory>/scripts/validate_analysis.py <package-directory>/analy
 python3 <skill-directory>/scripts/render_analysis.py <package-directory>/analysis.json
 ```
 
-The [renderer](../scripts/render_analysis.py) owns `data-flow.md` (architecture) and `threat-model.md` (review).
-It uses stable ordering, writes atomically and leaves unchanged files alone. Never hand-edit or reformat the
-generated tables; their padding is deliberate. Change the ledger and rerender. Check links to `analysis.json`
-and keep the `.tm7` aligned 1:1 with ledger IDs and flows.
+The [renderer](../scripts/render_analysis.py) writes only `threat-model.md`. It does not complete model
+generation. Every new threat model also requires a `.tm7`, even when the prompt does not mention a diagram.
+Use the native skill's candidate workflow or the [rebuild driver](#layout-and-rebuilds). Use the `.tm7` for
+the diagram and **Architecture and Data Flows** for source reconciliation, page and ID mappings, boundary
+hierarchy, all membership axes, transitions, exemptions and ordered operations. Each `Path.step` link
+goes to an occurrence of that flow. Steps link back to flows and evidence, including when a flow recurs.
+Keep native aliases and endpoints aligned with the ledger. Link to `threat-model.md#workflow-paths`
+from a package index rather than copying those steps.
 
-The `.tm7` is the diagram. Markdown lists the parent hierarchy, all membership axes, effective trust
-transitions and evidenced exceptions, then the ordered handoffs. Do not add Mermaid blocks. `--check` and
-package verification also recognize exact pre-change reports for legacy ledgers without rewriting them;
-the next render replaces those diagrams with tables. A hand-edited diagram is still stale.
+`render_analysis.py --check` and package verification require an exact match to the current renderer.
+They never rewrite the report. Fix the ledger and rerender; never hand-edit or reformat the tables.
 
 For a declarative package keep the authoritative manifest and generated sibling together. Refresh the native
 candidate on creation or when topology, manifest, embedded paths or mapped properties change. Preserve direct
 mode where established. Reconcile generated and persisted entries separately with the ledger. Any material
 correction requires another evidence review of the affected claims and regeneration of dependent artifacts.
 
+## Comparison trials
+
+Generate a real `.tm7` from each trial's own ledger and manifest using the same approved CLI. Retain the
+original package, including the ledger, workflow paths and native file. Keep layout repairs separate.
+Record any failed creation, missing tool or failed verification; never replace a failed run with a retry.
+
+Reopen the saved file, compare its inventory, directed endpoints and boundary memberships to the ledger,
+and run native label and geometry checks. Have a reviewer open that exact file in the intended viewer.
+Record viewer, viewport, zoom and observations. Check text at reading size, follow the primary path and a
+failure or retirement path, and trace remaining connectors to their arrowheads. Flag routes that disappear
+behind unrelated objects, ambiguous directions and misleading crossings. A preview, a clean layout check
+or a readable companion report cannot establish native readability.
+
+Grade readability separately from source accuracy. Check the order of dependent operations, not just
+whether both arrows exist. Compare decisions for matched roles and transfers; account for omissions,
+materiality changes and unsupported control credit. Do not use size or fewer unresolved cells as a score.
+
 ## Lifecycle sidecar
 
-A formal package keeps a `*.tm.evidence.json` file beside the ledger, for example `model.tm.evidence.json`.
-The package verifier fails `lifecycle.parity` without it. Its `state` must equal `scope.lifecycle`:
+New models (`create`) require a `*.tm.evidence.json` file beside the ledger, for example `model.tm.evidence.json`.
+For existing models preserve the local sidecar convention. Every sidecar's `state` must equal `scope.lifecycle`:
 
 ```json
 {"state": "draft"}
@@ -75,15 +99,19 @@ Lay out the primary path in one direction, side branches nearby, with clear labe
 pages only where no material connector would be cut. Inspect each affected native view at normal reading size.
 Do not rename, merge, remove or flatten semantic content to fix geometry. Record reasons for exceptions.
 
-The [layout generator](../scripts/layout.py) packs page-local rows and columns including nested boundary titles
-and padding. It draws a boundary inside another when all its members belong to both, on any axis, and each
-element in its innermost boundary. Set each manifest element's `boundary` to that innermost boundary; the
+The [layout adapter](../scripts/layout.py) sends the selected pages' IDs, displayed labels, containment and
+directed endpoints to `tmforge layout --plan`. Pass the complete approved `--tmforge` command for **every**
+preview and refresh. A CLI without `--plan` cannot generate layout. Do not fall back to a Python search.
+The engine packs nested boundaries with title space and padding. The adapter nests a boundary inside
+another when all its members belong to both, on any axis, and assigns each element to its innermost
+boundary. Set each manifest element's `boundary` to that innermost boundary; the
 refresh names it when they differ. Where two boundaries share only some members the generator warns which
 memberships it cannot draw, and fails if a boundary would be left empty.
 `--manifest model.tm.json --out candidate.tm.json` preserves controls, stencils and direction;
 `--page PG1` selects a preview. Prefer compact rectangles; 3:1 is a soft preference, not an architectural rule.
-Preview and unseeded generation need no CLI. Restarts with manifest output require `--tmforge`; native comparison
-keeps the unseeded layout on worse crossings, labels, dimensions or per-page soft proportion/routing cost.
+`--restarts` selects up to 64 additional seeded starting layouts. One planning call returns the best preview
+and the unseeded baseline. Manifest refresh checks the serialized candidate; on a restart it keeps the baseline
+on worse crossings, labels, dimensions or per-page soft proportion/routing cost.
 Previews can invert after serialization. Check with the [layout checker](../scripts/check_layout.py). Preview
 warnings exit `0`; `--strict` exits `1` without writing `--out`; input/evaluation errors exit `2`. For correct
 shape placement use the native skill's labels-only workflow.
@@ -116,7 +144,7 @@ python3 <skill-directory>/scripts/validate_package.py <package-directory> --tmfo
 python3 <skill-directory>/scripts/validate_changed_packages.py verify --root <repository-root> --tmforge '<complete command>'
 ```
 
-The verifier checks deterministic documents, links, IDs/counts, native validity, stale references and
+The verifier checks the deterministic report, links, IDs/counts, native validity, stale references and
 geometry. Missing ancestors, misplaced elements (including unbounded actors inside a trust zone), a boundary
 with none of its members inside it and overlaps fail. A member drawn outside one of its other boundaries,
 single-column stacking, connector crossings and aspect ratios warn; regenerate the layout to nest a

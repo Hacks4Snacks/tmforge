@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { buildOutline, buildReviewIndex, compactWorkflowGuide, compareNatural, componentConnections, NO_BOUNDARY_GROUP, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, zoneTree } from './outline';
+import { bindWorkflowPaths, buildOutline, buildReviewIndex, compactWorkflowGuide, compareNatural, componentConnections, nextWorkflowFlows, NO_BOUNDARY_GROUP, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, updateWorkflowGuide, zoneTree } from './outline';
 import { atLevel, projectDetail, setZoneLevel } from './detail';
+import { buildLens } from './lens';
 import { routeBounds, routeScene } from './Walkthrough';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
@@ -41,6 +42,88 @@ describe('diagram detail', () => {
   const edges = [edge('send', 'x1', 'p1', 'Send'), edge('reply', 'p2', 'x1', 'Reply'),
     edge('invoke', 'p1', 'p2', 'Invoke'), edge('save', 'p2', 'ds1', 'Save')];
   const { groups } = buildOutline(nodes, edges);
+
+  it('keeps trust crossings tied to the authored flows when services bundle both directions', () => {
+    const before = JSON.stringify({ nodes, edges });
+    const outline = buildOutline(nodes, edges);
+    const projection = projectDetail(nodes, edges, groups, atLevel('Services'));
+    const trust = buildLens('Trust', { nodes, edges, outline, projection });
+    expect(trust.entries.map(item => item.id)).toEqual(['send', 'reply', 'save']);
+    expect(trust.entries[0].detail).toContain('TB2: Cluster');
+    expect(trust.entries[0].detail).not.toContain('Platform');
+    expect(trust.entries[2].detail).toContain('Platform');
+    expect(trust.edges.get('send')?.count).toBe(2);
+    expect(trust.edges.has('invoke')).toBe(false);
+    expect(JSON.stringify({ nodes, edges })).toBe(before);
+  });
+
+  it('filters original property values before grouping and never treats missing values as explicit negatives', () => {
+    const input = structuredClone({ nodes, edges });
+    Object.assign(input.nodes[2].data.properties!, { RunningAs: 'Service Account', Isolation: 'None' });
+    Object.assign(input.nodes[6].data.properties!, { AuthenticationScheme: ' Unknown ', SanitizesInput: 'Yes' });
+    input.edges[0].data = { properties: { Identity: 'Gateway', TokenScope: 'orders', DataType: 'Account Data', Cached: 'Unknown', Protocol: 'HTTPS' } };
+    input.edges[1].data = { properties: { DataType: 'Unknown', Algorithm: 'Unknown' } };
+    input.edges[2].data = { properties: { Cached: 'No' } };
+    const graph = { ...input, outline: buildOutline(input.nodes, input.edges), projection: projectDetail(input.nodes, input.edges, groups, atLevel('Services')) };
+    const card = [...graph.projection.cards.keys()][0];
+    expect(buildLens('Architecture', graph).entries).toEqual([]);
+    const identity = buildLens('Identity', graph);
+    expect(identity.nodes.get(card)).toMatchObject({ status: 'Mixed', count: 3 });
+    expect(identity.entries.find(item => item.id === 'send')?.detail).toContain('TokenScope: orders');
+    const data = buildLens('Data', graph);
+    expect(data.edges.get('send')).toMatchObject({ status: 'Mixed', count: 2 });
+    expect(data.nodes.get('ds1')?.status).toBe('Storage');
+    expect(data.nodes.get(card)?.status).toBe('Not recorded');
+    expect(buildLens('Data', graph, 'Classified').edges.get('send')).toMatchObject({ count: 1, status: 'Classified' });
+    const protection = buildLens('Protection', graph, 'Explicit absence');
+    expect(protection.entries.map(item => item.id)).toEqual(['p1']);
+    expect(protection.counts.get('Unknown')).toBe(1);
+    expect(protection.nodes.get(card)?.description).toContain('Isolation: None');
+    expect(protection.edges.size).toBe(0);
+  });
+
+  it('uses direct ledger citations, not workflow membership or review text, for evidence', () => {
+    const input = structuredClone({ nodes, edges });
+    input.nodes[2].data.properties = { Alias: 'P1' };
+    input.edges[0].data = { properties: { Alias: 'F1' } };
+    input.edges[1].data = { properties: { ReviewContext: 'Reviewed' } };
+    const graph = { ...input, outline: buildOutline(input.nodes, input.edges) };
+    const source = { id: 'E2', type: 'source', reference: 'orders.ts' };
+    const citations = { elements: new Map([['P1', [{ id: 'E1', type: 'assumption' }]]]), flows: new Map([['F1', [source]]]), paths: [[source]] };
+    expect(buildLens('Evidence', graph).entries).toHaveLength(0);
+    const evidence = buildLens('Evidence', { ...graph, citations });
+    expect(evidence.nodes.get('p1')?.status).toBe('Assumption only');
+    expect(evidence.edges.get('send')?.description).toContain('E2: orders.ts');
+    expect(evidence.edges.get('reply')?.status).toBe('No citation');
+    expect(evidence.nodes.has('tb2')).toBe(false);
+  });
+
+  it('maps saved scopes without double counting one decision on a single folded card', () => {
+    const graph = { nodes, edges, outline: buildOutline(nodes, edges), projection: projectDetail(nodes, edges, groups, atLevel('Services')) };
+    const view = buildLens('Decisions', { ...graph, scopes: new Map([['scope', 'p1']]), decisions: [
+      { id: 'scope:TM1001', state: 'Accepted', elementIds: ['p1', 'p2', 'invoke'], justification: 'Reviewed' },
+      { id: 'manual:other', state: 'Open', elementIds: ['other-page'] },
+      { id: 'manual:model', state: 'NeedsInvestigation' },
+    ] });
+    expect(view.entries.map(entry => entry.targets)).toEqual([['p1', 'p2', 'invoke'], []]);
+    expect([...view.nodes.values()]).toMatchObject([{ count: 1, status: 'Accepted' }]);
+    expect(view.entries[1].detail).toBe('Model-wide');
+  });
+
+  it('shows baseline-only removals without lighting up unrelated objects or other pages', () => {
+    const graph = { nodes, edges, outline: buildOutline(nodes, edges), pageId: 'one' };
+    const removed = { id: 'old', kind: 'removed' as const, section: 'structure' as const, title: 'Old flow',
+      baselinePageId: 'one', baselineElementIds: ['p2'], proposedElementIds: [], properties: [] };
+    const comparison = { success: true, findingsAvailable: false, unchangedFindings: 0, warnings: [], diagnostics: [], changes: [
+      removed, { ...removed, id: 'other', baselinePageId: 'two' },
+      { ...removed, id: 'new', title: 'Added Send', kind: 'added' as const, proposedElementIds: ['send'] },
+    ] };
+    const changes = buildLens('Changes', { ...graph, comparison });
+    expect(changes.entries.map(item => item.id)).toEqual(['old', 'new']);
+    expect(changes.nodes.size).toBe(0);
+    expect(changes.edges.get('send')?.status).toBe('Added');
+    expect(buildLens('Changes', { ...graph, comparison: { ...comparison, success: false } }).entries).toHaveLength(0);
+  });
 
   it('explores shortest directed hops without conflating neighbors and individual incident flows', () => {
     const links = [...edges, edge('retry', 'p1', 'p2', 'Retry'), edge('missing', 'p1', 'unknown', 'Missing')];
@@ -139,6 +222,9 @@ describe('diagram detail', () => {
     expect([...view.cards.values()].map(summary => summary.members.length)).toEqual([3]);
     expect(view.nodes).toHaveLength(2);
     expect(view.edges.map(flow => flow.id)).toEqual(['save']);
+    const decision = buildLens('Decisions', { nodes, edges, outline: buildOutline(nodes, edges), projection: view,
+      decisions: [{ id: 'manual:child', state: 'Accepted', elementIds: ['tb2'] }] });
+    expect(decision.nodes.get([...view.cards.keys()][0])?.status).toBe('Accepted');
     const focused = projectDetail(nodes, edges, groups, collapsed, new Set(['tb2']));
     expect(focused.nodes.map(item => item.id)).toEqual(expect.arrayContaining(['parent', 'tb2']));
     expect(projectDetail(nodes, edges, groups, collapsed).nodes).toHaveLength(2);
@@ -147,6 +233,46 @@ describe('diagram detail', () => {
 });
 
 describe('workflow navigation', () => {
+  it('offers connected original flows, including parallel and repeated steps, for visual authoring', () => {
+    const nodes = sampleNodes();
+    const edges = [edge('submit', 'x1', 'p1', 'Submit'), edge('reply', 'p1', 'x1', 'Reply'),
+      edge('store', 'p1', 'ds1', 'Record'), edge('retry', 'p1', 'ds1', 'Retry')];
+    const page = [...edges, edge('missing', 'p1', 'unknown', 'Missing'), edge('zone', 'tb1', 'p1', 'Zone')];
+    expect(nextWorkflowFlows(nodes, page)).toEqual(edges);
+    expect(nextWorkflowFlows(nodes, page, 'submit')).toEqual(edges.slice(1));
+    expect(nextWorkflowFlows(nodes, page, 'reply')).toEqual([edges[0]]);
+    expect(nextWorkflowFlows(nodes, page, 'removed')).toEqual([]);
+    const { flows } = buildReviewIndex([{ id: 'one', name: 'Site', nodes, edges }]);
+    const ids = ['submit', 'reply', 'submit', 'store'];
+    const guide = bindWorkflowPaths([{ name: 'Order', flowIds: ids }], flows);
+    expect(resolveEmbeddedPaths(guide, flows)[0].steps.map(step => step.id)).toEqual(ids);
+  });
+
+  it('saves named alternatives by alias and retargets or removes links without changing the original paths', () => {
+    const send = edge('submit', 'x1', 'p1', 'Submit');
+    send.data = { properties: { Alias: 'F17' } };
+    const { flows } = buildReviewIndex([{ id: 'one', name: 'Site', nodes: sampleNodes(),
+      edges: [send, edge('record', 'p1', 'ds1', 'Record'), edge('reply', 'p1', 'x1', 'Reply')] }]);
+    const first = updateWorkflowGuide([], flows, { name: ' Main ', flowIds: ['submit', 'record'], links: [] });
+    expect(first.paths?.[0]).toEqual({ name: 'Main', flowIds: ['F17', 'record'] });
+    const base = resolveEmbeddedPaths(first, flows);
+    const branch = { name: 'Retry', flowIds: ['submit', 'reply'], relatedFrom: 0, links: [] };
+    const guide = updateWorkflowGuide(base, flows, branch);
+    expect(base[0].links).toEqual([]);
+    const paths = resolveEmbeddedPaths(guide, flows);
+    expect(paths[0].links).toEqual([{ kind: 'related-view', path: 'Retry' }]);
+    const renamed = updateWorkflowGuide(paths, flows, { index: 1, name: 'Repeat', flowIds: ['submit', 'reply'],
+      links: [{ kind: 'continues-on', path: 'Main' }] });
+    expect(renamed.paths?.[0].links?.[0].path).toBe('Repeat');
+    expect(renamed.paths?.[1].links?.[0].path).toBe('Main');
+    expect(updateWorkflowGuide(paths, flows, { remove: 1 })).toEqual(first);
+    expect(updateWorkflowGuide(base, flows, { remove: 0 })).toEqual({ version: 1, paths: [], bindings: {} });
+    expect(() => updateWorkflowGuide(base, flows, { ...branch, name: ' main ' })).toThrow(/already exists/);
+    expect(() => updateWorkflowGuide(base, flows, { ...branch, name: '  ' })).toThrow(/name/);
+    expect(() => updateWorkflowGuide(base, flows, { ...branch, flowIds: ['reply', 'record'] })).toThrow(/Disconnected/);
+    expect(() => updateWorkflowGuide(base, [...flows, { ...flows[0], id: 'other' }], branch)).toThrow(/Ambiguous/);
+  });
+
   it('binds only declared steps by stable identity and refuses a stale or disconnected ledger', () => {
     const nodes = sampleNodes();
     const edges = [edge('F96', 'p1', 'ds1', 'F3: Route'), edge('F2', 'x1', 'p1', 'F1: Submit')];

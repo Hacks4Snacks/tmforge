@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Finding, Threat } from './engineClient';
 import { StencilIcon, StudioIcon } from './icons';
-import { analysisScope, scopeKey, threatTargets } from './mapping';
+import { analysisScope, reviewRegister, scopeKey, threatTargets } from './mapping';
 import type { componentConnections, LedgerCitation, ModelOutline, ReachDirection, ReviewPath, WorkflowLedger } from './outline';
 import { referenceUrl, STATE_BADGE, STRIDE_LABEL } from './ThreatsPanel';
 import type { DfdEdge, DfdKind, DfdNode, ThreatTriage } from './types';
@@ -71,11 +71,7 @@ function ComponentReview({ node, connections, outline, review }: Pick<ExplorerPr
     const key = scopeKey(id);
     return subjects.get(key) ?? subjects.get(aliases?.get(key) ?? '') ?? [];
   }))].join(', ');
-  const register = new Map<string, ThreatTriage & Partial<Threat>>(triage.map(entry => [entry.id, entry]));
-  if (current) {
-    for (const entry of review.threats) register.set(entry.id, { ...register.get(entry.id), ...entry });
-  }
-  const threats = [...register.values()].filter(entry => subject(threatTargets(entry)));
+  const threats = reviewRegister(triage, current ? review.threats : undefined).filter(entry => subject(threatTargets(entry)));
   const findings = current ? review.findings.filter(entry => subject(entry.elementIds)) : [];
   return <>
     {!current && <div className="explorer-analysis">

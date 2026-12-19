@@ -8,13 +8,13 @@ import math
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date
 from functools import cache
 from pathlib import Path
 from typing import cast
 
-from generate_suppressions import artifact_stream
+from generate_suppressions import artifact_stream, require_distinct_output, write_sidecar
 
 JsonObject = dict[str, object]
 
@@ -32,7 +32,6 @@ TRIAGE_DECISIONS = {
     "resolved",
 }
 TRIAGE_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-MODES = {"analyze", "formal-package", "verify", "update"}
 LIFECYCLES = {"draft", "verified", "stale", "not-verified", "unvalidated"}
 SCOPE_INPUT_KINDS = {
     "user-request",
@@ -51,14 +50,8 @@ SCOPE_INPUT_KINDS = {
 }
 SCOPE_INPUT_ROLES = {"primary", "supporting", "excluded"}
 SCOPE_INPUT_STATUSES = {"resolved", "unavailable"}
-OWNERSHIP_ACTIONS = {
-    "analysis-only",
-    "verify-only",
-    "create",
-    "update",
-    "append",
-    "replace",
-}
+NATIVE_MODEL_ACTIONS = {"create", "update", "append", "replace"}
+OWNERSHIP_ACTIONS = NATIVE_MODEL_ACTIONS | {"analysis-only", "verify-only"}
 FINDING_TYPES = {
     "design-gap",
     "implementation-defect",
@@ -137,9 +130,25 @@ def risk_level(score: int) -> str:
     return "low"
 
 
+def risk_counts(threats: Iterable[JsonObject]) -> dict[str, int]:
+    counts = Counter(str(threat.get("level")) for threat in threats)
+    return {level: counts[level] for level in LEVELS}
+
+
 def as_object(value: object) -> JsonObject | None:
     """Narrow a JSON value to an object."""
     return cast(JsonObject, value) if isinstance(value, dict) else None
+
+
+def native_model_action(document: object) -> str | None:
+    """Identify model authoring even during rebuild preflight, before validation."""
+    root = as_object(document) or {}
+    scope = as_object(root.get("scope")) or {}
+    ownership = as_object(scope.get("ownershipDecision")) or {}
+    action = ownership.get("action")
+    return (
+        action if isinstance(action, str) and action in NATIVE_MODEL_ACTIONS else None
+    )
 
 
 def as_object_list(value: object) -> list[JsonObject] | None:
@@ -242,6 +251,39 @@ def check_producer_provenance(
             )
 
 
+def coverage_targets(document: JsonObject) -> set[str]:
+    return {
+        str(item["id"])
+        for kind in ("elements", "flows")
+        for item in as_object_list(document.get(kind)) or []
+        if isinstance(item.get("id"), str)
+        and item.get("material") is True
+        and (kind == "elements" or item.get("crossesTrustBoundary") is True)
+    }
+
+
+def ordered_coverage(coverage: list[JsonObject]) -> list[JsonObject]:
+    return sorted(
+        coverage,
+        key=lambda item: (
+            natural_key(str(item.get("targetId", ""))),
+            CATEGORY_ORDER.get(str(item.get("category", "")), len(CATEGORIES)),
+        ),
+    )
+
+
+def threats_by_cell(threats: Iterable[JsonObject]) -> dict[tuple[str, str], list[str]]:
+    claimed: dict[tuple[str, str], list[str]] = {}
+    for threat in threats:
+        category = threat.get("category")
+        threat_id = threat.get("id")
+        if not isinstance(category, str) or not isinstance(threat_id, str):
+            continue
+        for target_id in as_string_list(threat.get("targetIds")) or []:
+            claimed.setdefault((target_id, category), []).append(threat_id)
+    return claimed
+
+
 def check_coverage_threat_agreement(
     coverage: list[JsonObject],
     threat_index: dict[str, JsonObject],
@@ -255,15 +297,7 @@ def check_coverage_threat_agreement(
     argues against itself. Every conflict is reported together so one pass resolves
     them all rather than one per run.
     """
-    claimed: dict[tuple[str, str], list[str]] = {}
-    for threat_id in sorted(threat_index, key=natural_key):
-        threat = threat_index[threat_id]
-        category = threat.get("category")
-        if not isinstance(category, str):
-            continue
-        for target_id in as_string_list(threat.get("targetIds")) or []:
-            claimed.setdefault((target_id, category), []).append(threat_id)
-
+    claimed = threats_by_cell(threat_index.values())
     conflicts: list[str] = []
     for cell in coverage:
         if cell.get("disposition") == "applicable":
@@ -298,26 +332,14 @@ def unresolved_questions(document: JsonObject) -> dict[str, list[JsonObject]]:
     return questions
 
 
-def check_parallel_flows(
-    flows: dict[str, JsonObject],
-    coverage: list[JsonObject],
-    threat_index: dict[str, JsonObject],
-    error: Callable[[str], None],
-) -> None:
-    """Reject flows between the same elements that the analysis does not tell apart.
-
-    A flow is an architectural handoff. Recording each request as its own flow multiplies
-    the diagram and six coverage cells per flow without adding a decision. Two material
-    flows with the same source and target are therefore distinct only when their STRIDE
-    assessment differs: a disposition, a finding or an evidence question. Otherwise they
-    are one flow, and each request is an operation on a workflow path.
-    """
+def parallel_flow_warnings(document: JsonObject) -> list[str]:
+    """Flag possible duplication in a valid ledger, never infer equivalence from coverage."""
     findings: dict[str, list[str]] = {}
-    for threat_id in sorted(threat_index, key=natural_key):
-        for target_id in as_string_list(threat_index[threat_id].get("targetIds")) or []:
-            findings.setdefault(target_id, []).append(threat_id)
+    for threat in as_object_list(document.get("threats")) or []:
+        for target_id in as_string_list(threat.get("targetIds")) or []:
+            findings.setdefault(target_id, []).append(str(threat["id"]))
     cells: dict[str, list[tuple[object, ...]]] = {}
-    for cell in coverage:
+    for cell in as_object_list(document.get("coverage")) or []:
         cells.setdefault(str(cell.get("targetId")), []).append(
             (
                 cell.get("category"),
@@ -327,26 +349,29 @@ def check_parallel_flows(
             )
         )
     groups: dict[tuple[object, ...], list[str]] = {}
-    for flow_id in sorted(flows, key=natural_key):
-        flow = flows[flow_id]
+    for flow in as_object_list(document.get("flows")) or []:
         if flow.get("material") is not True:
             continue
+        flow_id = str(flow["id"])
         assessment = (
             flow.get("sourceId"),
             flow.get("targetId"),
+            frozenset(as_string_list(flow.get("assetIds")) or []),
+            frozenset(
+                item["boundaryId"]
+                for item in as_object_list(flow.get("crossingExemptions")) or []
+            ),
             tuple(cells.get(flow_id, [])),
             tuple(findings.get(flow_id, [])),
         )
         groups.setdefault(assessment, []).append(flow_id)
-    for (source_id, target_id, *_), flow_ids in groups.items():
-        if len(flow_ids) > 1:
-            error(
-                f"flows {', '.join(flow_ids)}: same source {source_id}, target "
-                f"{target_id} and STRIDE assessment. Requests that differ only in verb, "
-                "field, timing or result are one flow: merge them and name each request "
-                "in workflowPaths[].operations, or record the finding or evidence "
-                "question that sets one apart."
-            )
+    return [
+        f"Review parallel flows {', '.join(ids)} ({source} -> {target}). "
+        "Keep distinct authority, protection or lifecycle effects separate. "
+        "Reuse a flow only for evidenced equivalent transfers."
+        for (source, target, *_), ids in groups.items()
+        if len(ids) > 1
+    ]
 
 
 def check_triage(
@@ -1140,7 +1165,7 @@ def page_errors(document: JsonObject) -> list[str]:
 
 
 def page_views(document: JsonObject) -> list[tuple[JsonObject, JsonObject]]:
-    """Return ordered, page-local views of a ledger, retaining the legacy single view."""
+    """Return ordered page-local views, or the whole ledger for a single diagram."""
     errors = page_errors(document)
     if errors:
         raise ValueError("; ".join(errors))
@@ -1208,9 +1233,6 @@ def validate_document(document: object) -> list[str]:
     if not isinstance(scope_slug, str) or SCOPE_SLUG_RE.fullmatch(scope_slug) is None:
         error("scope.slug must be lowercase kebab-case")
 
-    mode = scope.get("mode")
-    if mode not in MODES:
-        error(f"scope.mode must be one of {sorted(MODES)}")
     if scope.get("lifecycle") not in LIFECYCLES:
         error(f"scope.lifecycle must be one of {sorted(LIFECYCLES)}")
     if scope.get("lifecycle") == "verified":
@@ -1301,21 +1323,10 @@ def validate_document(document: object) -> list[str]:
         not isinstance(model_reference, str) or not model_reference.strip()
     ):
         error(f"scope.ownershipDecision action {action!r} requires modelReference")
-    if mode == "analyze" and action != "analysis-only":
-        error("analyze mode requires ownership action 'analysis-only'")
-    elif mode == "verify" and action != "verify-only":
-        error("verify mode requires ownership action 'verify-only'")
-    elif mode in {"formal-package", "update"} and action in {
-        "analysis-only",
-        "verify-only",
-    }:
-        error(
-            f"{mode} mode requires create, update, append, or replace ownership action"
-        )
 
     collections: dict[str, list[JsonObject]] = {}
     for name in ID_PATTERNS:
-        values = as_object_list(root.get(name, []))
+        values = as_object_list(root[name])
         if values is None:
             error(f"{name} must be an array of objects")
             values = []
@@ -1468,23 +1479,22 @@ def validate_document(document: object) -> list[str]:
             error(f"{owner}: unknown architecture targets {missing}")
         return targets
 
-    if "inventory" in root:
-        mapped: set[str] = set()
-        for position, item in enumerate(as_object_list(root["inventory"]) or []):
-            owner = f"inventory[{position}]"
-            mapped.update(check_source_targets(owner, item))
-            if "unknownId" in item:
-                check_unknown(owner, item)
-        unmapped = sorted(
-            (
-                key
-                for key, item in architecture.items()
-                if key not in mapped and (key in boundaries or item.get("material"))
-            ),
-            key=natural_key,
-        )
-        if unmapped:
-            error(f"inventory: missing mappings for material architecture {unmapped}")
+    mapped: set[str] = set()
+    for position, item in enumerate(as_object_list(root["inventory"]) or []):
+        owner = f"inventory[{position}]"
+        mapped.update(check_source_targets(owner, item))
+        if "unknownId" in item:
+            check_unknown(owner, item)
+    unmapped = sorted(
+        (
+            key
+            for key, item in architecture.items()
+            if key not in mapped and (key in boundaries or item.get("material"))
+        ),
+        key=natural_key,
+    )
+    if unmapped:
+        error(f"inventory: missing mappings for material architecture {unmapped}")
 
     for guarantee_id, guarantee in guarantees.items():
         owner = f"guarantees.{guarantee_id}"
@@ -1496,7 +1506,7 @@ def validate_document(document: object) -> list[str]:
             elif targets.isdisjoint(as_string_list(threat.get("targetIds")) or []):
                 error(f"{owner}: {ref} has no target in common with this guarantee")
 
-    paths = as_object_list(root.get("workflowPaths")) or []
+    paths = as_object_list(root["workflowPaths"]) or []
     path_names = [path.get("name") for path in paths]
     for path_index, path in enumerate(paths):
         owner = f"workflowPaths[{path_index}]"
@@ -1775,26 +1785,10 @@ def validate_document(document: object) -> list[str]:
         check_triage(threat_id, threat, evidence, set(threat_index), error)
         check_status(threat_id, threat, evidence, error)
 
-    expected_order = sorted(
-        coverage,
-        key=lambda item: (
-            natural_key(str(item.get("targetId", ""))),
-            CATEGORY_ORDER.get(str(item.get("category", "")), len(CATEGORIES)),
-        ),
-    )
-    if coverage != expected_order:
+    if coverage != ordered_coverage(coverage):
         error("coverage must be sorted by natural target id and STRIDE order")
 
-    required_targets = {
-        element_id
-        for element_id, element in elements.items()
-        if element.get("material") is True
-    }
-    required_targets.update(
-        flow_id
-        for flow_id, flow in flows.items()
-        if flow.get("material") is True and flow.get("crossesTrustBoundary") is True
-    )
+    required_targets = coverage_targets(root)
 
     seen_cells: set[tuple[str, str]] = set()
     open_categories: dict[str, set[str]] = {}
@@ -1896,15 +1890,7 @@ def validate_document(document: object) -> list[str]:
                 "categories references this unknown"
             )
 
-    if "inventory" in root:
-        check_parallel_flows(flows, coverage, threat_index, error)
-
-    counts: Counter[str] = Counter()
-    for threat in threat_index.values():
-        level = threat.get("level")
-        if isinstance(level, str):
-            counts[level] += 1
-    expected_counts = {level: counts[level] for level in LEVELS}
+    expected_counts = risk_counts(threat_index.values())
     summary = as_object(root.get("summary"))
     actual_counts = summary.get("riskCounts") if summary is not None else None
     if actual_counts != expected_counts:
@@ -1950,6 +1936,122 @@ def load_document(path: Path) -> JsonObject:
     if document is None:
         raise ValueError("top level must be a JSON object")
     return document
+
+
+def expand_coverage(
+    decisions: list[JsonObject], threats: list[JsonObject]
+) -> list[JsonObject]:
+    """Expand only explicit decisions; a missing cell is never a default disposition."""
+    claimed = threats_by_cell(threats)
+    cells: list[JsonObject] = []
+    for index, decision in enumerate(decisions):
+        if "targetIds" in decision:
+            targets = as_string_list(decision.get("targetIds"))
+            if "targetId" in decision or not targets:
+                raise ValueError(
+                    f"coverage[{index}]: use targetId or a non-empty targetIds array"
+                )
+            fields = {k: v for k, v in decision.items() if k != "targetIds"}
+            rows = [{**fields, "targetId": target} for target in targets]
+        else:
+            rows = [decision.copy()]
+        for cell in rows:
+            key = (str(cell.get("targetId")), str(cell.get("category")))
+            cell.setdefault(
+                "threatIds",
+                claimed.get(key, []) if cell.get("disposition") == "applicable" else [],
+            )
+            cells.append(cell)
+    return ordered_coverage(cells)
+
+
+def assemble_document(work: JsonObject) -> JsonObject:
+    """Fill omitted bookkeeping in a working copy; keep explicit claims for validation."""
+    document = copy.deepcopy(work)
+
+    def order_ids(section: JsonObject, name: str) -> None:
+        items = as_object_list(section.get(name))
+        if items is not None:
+            section[name] = sorted(
+                items, key=lambda item: natural_key(str(item.get("id")))
+            )
+
+    for name in (*ID_PATTERNS, "threats"):
+        order_ids(document, name)
+    order_ids(as_object(document.get("scope")) or {}, "inputs")
+    elements = {
+        str(item["id"]): item
+        for item in as_object_list(document.get("elements")) or []
+        if "id" in item
+    }
+    for flow in as_object_list(document.get("flows")) or []:
+        source = elements.get(str(flow.get("sourceId")))
+        target = elements.get(str(flow.get("targetId")))
+        if source is not None and target is not None:
+            exempted = {
+                str(entry.get("boundaryId"))
+                for entry in as_object_list(flow.get("crossingExemptions")) or []
+            }
+            crossings = boundary_transitions(source, target).keys() - exempted
+            flow.setdefault("crossesTrustBoundary", bool(crossings))
+    for path in as_object_list(document.get("workflowPaths")) or []:
+        operations = as_object_list(path.get("operations"))
+        if operations:
+            path.setdefault("flowIds", [step.get("flowId") for step in operations])
+
+    threats = as_object_list(document.get("threats")) or []
+    for threat in threats:
+        identifier = THREAT_ID_RE.fullmatch(str(threat.get("id")))
+        if identifier:
+            threat.setdefault("area", identifier.group(1))
+        likelihood, impact = threat.get("likelihood"), threat.get("impact")
+        if type(likelihood) is int and type(impact) is int:
+            score = likelihood * impact
+            threat.setdefault("score", score)
+            threat.setdefault("level", risk_level(score))
+    summary = as_object(document.setdefault("summary", {}))
+    if summary is not None:
+        summary.setdefault("riskCounts", risk_counts(threats))
+    decisions = as_object_list(document.get("coverage"))
+    if decisions is not None:
+        document["coverage"] = expand_coverage(decisions, threats)
+    return document
+
+
+def authoring_progress(document: JsonObject) -> JsonObject:
+    """Report unfinished work without treating an intermediate copy as a valid ledger."""
+    recorded = {
+        (str(cell.get("targetId")), str(cell.get("category")))
+        for cell in as_object_list(document.get("coverage")) or []
+        if cell.get("disposition") in ("applicable", "not-applicable", "unresolved")
+    }
+    remaining = {}
+    for target in sorted(coverage_targets(document), key=natural_key):
+        missing = [key for key in CATEGORIES if (target, key) not in recorded]
+        if missing:
+            remaining[target] = "".join(missing)
+    required = as_string_list(analysis_schema()["required"]) or []
+    return {
+        "stage": "work-in-progress",
+        "missingSections": sorted(set(required) - document.keys()),
+        "counts": {
+            key: len(value)
+            for key, value in document.items()
+            if isinstance(value, list)
+        },
+        "unmappedInventory": [
+            item.get("name")
+            for item in as_object_list(document.get("inventory")) or []
+            if not any(item.get(key) for key in ("targetIds", "excluded", "unknownId"))
+        ],
+        "unassessedGuarantees": [
+            item.get("id")
+            for item in as_object_list(document.get("guarantees")) or []
+            if not item.get("threatIds") and not item.get("rationale")
+        ],
+        "missingCoverage": remaining,
+        "unresolvedCoverageCount": unresolved_count(document),
+    }
 
 
 def run_self_test() -> int:
@@ -2213,19 +2315,38 @@ def main() -> int:
             "exists under no supplied root (repeat for each reviewed repository)"
         ),
     )
-    parser.add_argument("--self-test", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--self-test", action="store_true")
+    mode.add_argument(
+        "--progress",
+        action="store_true",
+        help="list missing sections and STRIDE decisions in a working copy; not validation",
+    )
+    mode.add_argument(
+        "--assemble",
+        type=Path,
+        metavar="OUTPUT",
+        help="expand a working copy and write a separate canonical ledger only if valid",
+    )
     args = parser.parse_args()
 
     if args.self_test:
         return run_self_test()
     if args.ledger is None:
         parser.error("ledger is required unless --self-test is used")
+    if args.progress and (args.root or args.baseline):
+        parser.error("--root and --baseline require validation, not --progress")
     for root in args.root or []:
         if not root.is_dir():
             parser.error(f"--root is not a directory: {root}")
 
     try:
         document = load_document(args.ledger)
+        if args.progress or args.assemble is not None:
+            document = assemble_document(document)
+        if args.progress:
+            print(json.dumps(authoring_progress(document), indent=2))
+            return 0
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"INVALID: {args.ledger}: {exc}", file=sys.stderr)
         return 1
@@ -2246,19 +2367,28 @@ def main() -> int:
         print(f"INVALID: {len(errors)} error(s)", file=sys.stderr)
         return 1
 
+    if args.assemble is not None:
+        try:
+            require_distinct_output(args.assemble, (args.ledger, args.baseline))
+            write_sidecar(args.assemble, document)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {args.assemble}: {exc}", file=sys.stderr)
+            return 1
+
     threats = as_object_list(document.get("threats")) or []
     summary = as_object(document.get("summary")) or {}
     print(
         json.dumps(
             {
                 "valid": True,
-                "ledger": str(args.ledger),
+                "ledger": str(args.assemble or args.ledger),
                 "threatActorCount": len(
                     as_object_list(document.get("threatActors")) or []
                 ),
                 "threatCount": len(threats),
                 "unresolvedCoverageCount": unresolved_count(document),
                 "unresolvedQuestionCount": len(unresolved_questions(document)),
+                "warnings": parallel_flow_warnings(document),
                 "riskCounts": summary.get("riskCounts"),
             },
             indent=2,

@@ -1,7 +1,7 @@
 # tmforge Copilot plugin
 
-Use **Strider** in Copilot to review a system against its code and configuration, produce a STRIDE
-report, or update an existing threat model. Markdown reports do not require the tmforge CLI.
+Use **Strider** in Copilot to create, verify or update a STRIDE threat model from code and configuration.
+New models include a `.tm7` diagram and a Markdown report by default.
 
 ## Included
 
@@ -17,8 +17,8 @@ report, or update an existing threat model. Markdown reports do not require the 
 - A Copilot client supporting Agent Plugins 1.0.
 - **Python 3.10+** for validators and rendering; no third-party Python packages.
 - Git for worktree discovery, or an explicit `--root` for a non-Git directory.
-- **tmforge only for `.tm7` workflows**, through the managed launcher or a selected
-  CLI. Markdown-only analysis needs no binary download.
+- **tmforge** for model creation, updates and native inspection, through the managed launcher or a
+  selected CLI. Standalone Markdown reports need no binary download.
 
 ## Install from a marketplace
 
@@ -43,14 +43,16 @@ setup requires the exact matching release; it never falls back to an older versi
 
 ## Example requests
 
-- "Trace checkout from the client through the queue to the worker. Show the handoffs and rejection path in one Markdown STRIDE report."
-- "Create a formal threat-model package, including a manifest and generated `.tm7`."
+- "Create a threat model for the checkout workflow."
+- "Trace checkout from the client through the queue to the worker. Produce a standalone Markdown STRIDE report only."
 - "Verify this model against the implementation without rewriting it."
 - "Update this model for the change, preserving IDs and review decisions."
 - "Model the order workflow. Ask about material missing references and include an independent architecture review."
 
-Use `analyze` for one Markdown report, `formal-package` for a ledger and diagram, `verify` for a
-read-only check, or `update` to revise an existing model. Review generated drafts before approval.
+Strider defaults to `formal-package` for new models. You do not need to request a package or diagram.
+Use `analyze` explicitly for a standalone report only, `verify` for a read-only check, or `update` to
+revise an existing model and its `.tm7`. These modes apply only to the current run. The ledger records
+`scope.ownershipDecision.action` and `scope.lifecycle`. Review generated drafts before approval.
 
 Start with the primary path from trigger to outcome. Each arrow names a handoff that matters to security, not
 an individual API call. The report shows a separate path when a branch changes the outcome. Missing evidence
@@ -71,14 +73,17 @@ acknowledgement adds no arrow. Paths list flows by stable ID. Both start with `F
 }
 ```
 
-New models label diagram objects by name, and tables give the stable ID after the name, as in `Submit order (F7)`.
-An existing package keeps its `F7: Submit order` labels unless its ledger sets `"labelStyle": "name"`.
-The `.tm7` is the diagram. New Markdown uses tables for membership, trust changes and ordered handoffs.
-Exact legacy reports with Mermaid still pass read-only checks; rerendering removes the diagrams.
+`analysis.json` is the source of truth. Strider [renders one report](skills/strider-threat-modeling/references/packages.md#render-from-the-reviewed-ledger),
+`threat-model.md`, with architecture, trust changes, ordered handoffs and their evidence alongside the STRIDE
+assessment. The `.tm7` is the diagram. New models use `"labelStyle": "name"` so diagram objects show names
+and tables give the stable ID after the name, as in `Submit order (F7)`.
 
-A flow is one architectural handoff. Requests that differ only in verb, field or timing share it, and a
-path names each as an `operations` entry on its step. A boundary whose members all belong to another is
-drawn inside it, on any axis; the layout reports a membership it cannot draw and never leaves a boundary empty.
+A flow is one architectural handoff. Equivalent operations can reuse it. Parallel-flow warnings prompt
+review, not consolidation: identical STRIDE decisions do not make different transfers equivalent.
+A boundary whose members all belong to another is drawn inside it, on any axis. The layout reports any
+membership it cannot draw and never leaves a boundary empty. Both initial layout and previews require a
+tmforge CLI with `layout --plan`. The Python adapter maps evidence-backed membership to the engine and
+checks the resulting manifest; it does not run a second placement algorithm.
 
 ## CLI setup for diagrams
 
@@ -105,6 +110,10 @@ missing reference could change the model, Strider explains where it was mentione
 It asks for a path or excerpt and offers to continue without it. Decline or request uninterrupted work to leave
 the question explicit. A reference alone never grants access.
 
+Strider [saves work incrementally](skills/strider-threat-modeling/references/authoring.md#work-incrementally)
+outside the package. Python derives crossings, coverage links and risk arithmetic from the recorded decisions.
+The working copy stays private. Only the structurally validated `analysis.json` goes into the package.
+
 Strider reconciles the source inventory with the architecture, establishes trust tiers and security guarantees,
 then traces normal workflows before STRIDE assessment. An `unresolved` cell waits on a named evidence
 question. It is neither a finding nor a `not-applicable` decision. The report states each question once, with
@@ -126,6 +135,16 @@ Strider loads procedures by task:
 
 ## Local development
 
+When testing unreleased layout changes, use the CLI built from the same checkout. A cached release
+without `layout --plan` cannot preview the new geometry. From the repository root:
+
+```bash
+dotnet build src/ThreatModelForge.Cli/ThreatModelForge.Cli.csproj -c Release
+python3 -B plugins/tmforge/skills/strider-threat-modeling/scripts/layout.py \
+  plugins/tmforge/skills/strider-threat-modeling/assets/analysis.example.json \
+  --tmforge 'dotnet out/Release-x64/ThreatModelForge.Cli/net10.0/tmforge.dll' --json
+```
+
 To try a checkout in VS Code, add its nested plugin directory to `chat.pluginLocations`
 and start a new session. For local marketplace installation tests, isolate
 `COPILOT_HOME` and `COPILOT_CACHE_HOME`; refresh or reinstall after source changes.
@@ -136,8 +155,9 @@ would settle it. Keep private assessment details out of the plugin.
 
 ### Comparing instruction placement
 
-The repository's `test/plugin/score_accuracy.py` scores **existing** ledgers offline. It does not call a model
-or decide whether a claim is true. Use one case per comparison:
+The repository's `test/plugin/score_accuracy.py` checks **existing** native packages before issuing ballots
+and scores the completed reviews offline. It does not call a model or decide whether a claim is true.
+Use one case per comparison:
 
 1. Freeze an expert-reviewed source snapshot and a private `key.json` mapping finding IDs to specific expected
    claims, for example `{"G1":"..."}`. Include correctly controlled flows and unknowns in the case. Keep the key,
@@ -145,16 +165,23 @@ or decide whether a claim is true. Use one case per comparison:
 2. Repeat the request in fresh sessions on the same revision. Supply the same procedural guidance upfront
    (`--inline`) or load it by task (`--references`). Keep the core rules and review steps identical.
    Alternate run order and record failures separately.
-3. Use a mode that retains `analysis.json`. Save each successful ledger in a randomly named directory. Record
-   `model`, `prompt`, `sources` (snapshot ID), `tools` and `budget` (token limit) in `run.json`. All settings
-   must match. Keep the assignment of directories to variants hidden from the reviewer.
-4. From the repository root, generate one ballot per anonymized ledger. Give the reviewer the source snapshot,
-   key, ledger and ballot. After grading, reveal the assignments and compare equal numbers of runs:
+3. Use `formal-package` and [review the saved `.tm7`](skills/strider-threat-modeling/references/packages.md#comparison-trials)
+   for each trial. Retain the unmodified package in a randomly named directory. Record `model`, `prompt`,
+   `sources` (snapshot ID), `tools` (including native version) and `budget` (token limit) in `run.json`.
+   All settings must match. Keep the assignment of directories to variants hidden from the reviewer.
+4. From the repository root, generate one ballot per package with the same approved CLI invocation used
+   to build it. Give the reviewer the source snapshot, key, package and ballot. After grading, reveal the
+   assignments and compare equal numbers of runs:
 
 ```bash
-python3 -B test/plugin/score_accuracy.py ballot A > A/review.json
+python3 -B test/plugin/score_accuracy.py ballot A --tmforge '<approved CLI command>' > A/review.json
 python3 -B test/plugin/score_accuracy.py compare key.json --inline A D --references B C
 ```
+
+For each `native` file, record `viewer` (including viewport and zoom) and `notes` on paths traced and issues
+seen. Grade `labels`, `routes` and `boundaries` individually as `pass` or `fail`. A failure counts toward
+`unreadableModels`, not against finding precision or recall. Missing or changed native files and ungraded
+reviews cannot be scored. Report blocked trials separately; do not count a repaired copy as the original.
 
 Grade each finding with its matching key ID, `extra` for a distinct, substantiated finding outside the key,
 or `unmatched` for an unsupported or duplicate finding. Each key ID earns credit once per run. Grade each

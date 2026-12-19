@@ -7,12 +7,65 @@ For `source` evidence, `reference` is the file's path relative to its repository
 line range in `locator`. Cite a file outside the reviewed repositories by URL. The validator's `--root` option
 rejects a `source` path that does not exist.
 
+## Work incrementally
+
+In `formal-package`, `analyze` and `update`, edit one private `work.json` in the session directory outside
+the package. On update, start from the existing ledger, preserving its IDs, evidence and review decisions.
+In `verify`, read the original without creating a working copy. Do not write a custom generator or a second
+architecture document.
+
+1. Save scope, revision, evidence claims and locators with the first source batch. Add source inventory items
+   as you find them. Leave unfinished mappings absent rather than inventing exclusions or unknowns.
+2. Save the architecture as each path is traced. Reconcile the inventory, placements, handoffs and guarantees
+   before assessing threats. Assign stable IDs to the sorted inventory; never renumber an established ID.
+3. Record findings and coverage in batches. On resume, confirm the source revisions still match. Revisit
+   changed evidence and dependent decisions. This does not replace the final review against original sources.
+
+```bash
+python3 <skill-directory>/scripts/validate_analysis.py <work.json> --progress
+```
+
+This read-only summary lists missing sections, unmapped source items, unassessed guarantees and missing
+dispositions by target (`"F1": "TR"` means Tampering and Repudiation still need decisions). Recorded
+`unresolved` cells are counted separately. This is a work list, **not** validation.
+
+Use the ledger fields in `work.json`, omitting mechanical values:
+
+- Give endpoint memberships and evidenced exemptions; omit `crossesTrustBoundary`. When a path has
+  `operations`, give each step's `flowId` and omit the duplicate `flowIds` list.
+- Give each finding's ID, category, targets, likelihood and impact. Omit `area`, `score`, `level` and the
+  top-level `summary`. Assembly sorts ID collections without assigning IDs or changing path or page order.
+- Decide each coverage cell explicitly. Omit `coverage[].threatIds`: an `applicable` cell gets all matching
+  findings for that target and category; other cells get `[]`. **Author guarantee links separately.**
+  Shared targets alone do not establish which guarantee a finding affects.
+
+Only in the working copy, use `targetIds` instead of `targetId` when all named targets share the same
+question or the same rationale and evidence for **one** category. For example:
+
+```json
+{"targetIds":["F1","P1"],"category":"S","disposition":"unresolved","unknownId":"U001"}
+```
+
+Assembly expands that row into two cells. It never fills unassessed cells, chooses a disposition, assigns
+control credit or supplies evidence. Conflicting or overlapping rows fail validation. Supplied values are
+checked, not silently corrected. On update, omit obsolete computed values so they can be recalculated.
+
+```bash
+python3 <skill-directory>/scripts/validate_analysis.py <work.json> --assemble <staging-directory>/analysis.json \
+  --root <repository-root> --baseline <previous-analysis.json>
+```
+
+Use an existing private staging directory. Repeat `--root` for each reviewed repository and omit `--baseline`
+for a new model. Only a successful full validation writes the separate ledger. Review the expanded decisions;
+correct the working copy and reassemble if needed. Only `analysis.json` feeds rendering, native generation and
+package checks. Discard `work.json` after delivery; it is not a package artifact.
+
 ## Reconcile sources and guarantees
 
-Use top-level `inventory` and `guarantees` in new ledgers. Older v1 ledgers may omit them; add them when
-reconciling the workflow, not during read-only verification. Start from the sources, not a copy of the model.
-A ledger that declares `inventory` is also checked for flows between the same two elements that the
-assessment does not tell apart; merge those or record what sets one apart.
+Every ledger requires top-level `inventory` and `guarantees`. Start from the sources, not a copy of the model.
+Review parallel-flow warnings against the sources. Matching assessments
+do not prove equivalence, especially for same-zone flows with no required coverage. Use `reviewContext`
+to explain a material distinction. Preserve uncertain distinctions and their stable IDs.
 
 For each material item in a source diagram, document or implementation, record its source `name`,
 `evidenceIds` (including a non-assumption source) and **one** of:
@@ -51,12 +104,17 @@ the writer to the controller. Follow configuration fields into their consumers, 
   is warranted only when security-relevant, for example when it carries a credential. Do not infer push or pull.
 - Reuse equivalent retries and routine polls. Omit an empty HTTP 202 that only confirms receipt; retain a
   scoped token or an acknowledgement that authorizes deletion as a material reverse flow.
-- A controller that adds a finalizer, publishes status and later removes the finalizer makes three requests on
-  one flow, `Controller -> API server: Update keyset state`. Record them as [operations](#paths-and-pages) on
-  the path. Draw a second flow for that pair only when its assessment differs, for example a request that
-  alone carries a credential and so has its own finding. The same applies inside a boundary.
-- A reconcile loop, a worker routine and a logging helper that run in one process under one identity are one
-  process element. A webhook listener in that process is its own element when it has its own entry point.
+- A retry with the same identity, asset, authorization and effect can reuse the same flow. Reserving stock
+  and releasing it have different effects: keep them distinct even when the same worker calls the same
+  service and the same finding covers both. For a read-modify-write, show the read result before the
+  dependent write, reusing flow IDs and citing [operations](#paths-and-pages) in the order they occur.
+- A request handler, a retry loop and a logging helper that run in one process under one identity are one
+  process element. A callback listener in that process is its own element when it has its own entry point.
+- A service reads a signing key and appends audit records through a database engine. Draw both stores:
+  `Key table -> Service: Read signing key` and `Service -> Audit table: Record decision`, saying in
+  `reviewContext` that the engine serves them. Draw the engine as its own element only for what it does itself,
+  such as enforcing a row policy or calling a trigger. Do not add `Engine -> Key table` beside the read: that
+  draws one handoff twice. Folding the tables into the engine instead hides where the key and the record live.
 - A design explicitly says a cloud resource provider writes requests to the API server, but the repository holds
   only the controller that applies them. Draw `Resource provider -> API server: Submit request`, citing the document.
   Say in `reviewContext` that the provider is documented and not verified, and record an unknown for its identity
@@ -72,9 +130,9 @@ responsibility or purpose. Separate observed behavior, design intent and unknown
 Set `"labelStyle": "name"` at the top level of a new ledger. Diagrams then show `Submit order` and tables show
 `Submit order (F1)`. The name is the only label a reader sees on the diagram, so each boundary, element and flow
 name must be unique on its page. Qualify a repeated name by what differs, such as `Read device credentials` and
-`Read signing key`. Refer to objects by name, not ID, in descriptions, rationale and review context. A ledger
-without `labelStyle` shows `F1: Submit order`. On update, keep the ledger's existing style unless asked to
-change it.
+`Read signing key`. Refer to objects by name, not ID, in descriptions, rationale and review context.
+For diagrams using `F1: Submit order`, declare `"labelStyle": "id-and-name"`. On update, keep the
+ledger's explicit style unless asked to change it.
 
 ## Evidence questions
 
@@ -85,12 +143,12 @@ every cell it decides at it:
 {
   "id": "U003",
   "kind": "unknown",
-  "text": "Whether the device API verifies the controller's client certificate.",
-  "evidenceNeeded": "The deployed device TLS settings, or the client configuration that selects the certificate.",
+  "text": "Whether the payment gateway verifies the worker's client certificate.",
+  "evidenceNeeded": "The gateway's deployed TLS settings, or the client configuration that selects the certificate.",
   "evidenceIds": ["E014"],
   "decides": {
-    "S": "With that check only the controller can open a session. Without it any host on the management network can pose as the controller.",
-    "E": "With it account changes carry only the controller's role. Without it a peer inherits that role."
+    "S": "With that check only the worker can submit a capture. Without it any host on the service network can pose as the worker.",
+    "E": "With it captures carry only the worker's role. Without it a peer inherits that role."
   }
 }
 ```
@@ -130,7 +188,7 @@ drawn from it. These examples illustrate reasoning errors, not findings to add t
 
 ## Paths and pages
 
-New ledgers declare `workflowPaths`. Reuse stable flow IDs in traversal order; each target must be the next
+Every ledger declares `workflowPaths`. Reuse stable flow IDs in traversal order; each target must be the next
 source. For example, two outcomes can share their first transfer:
 
 ```json
@@ -144,7 +202,7 @@ source. For example, two outcomes can share their first transfer:
 
 Show the primary path first. Add a branch for a distinct security outcome, not every execution variant. Cite the
 ordering; timing or a shared dependency does not prove a transfer. Use `workflowPaths: []` when no path is
-evidenced; older ledgers may omit it. An optional path `links` entry such as
+evidenced. An optional path `links` entry such as
 `{"kind":"related-view","path":"Publish artifact","evidenceIds":["E003"]}` supplies context. Use `continues-on`
 only when evidence establishes that execution resumes in the named path after the last step.
 
@@ -153,25 +211,25 @@ entry per step in the same order, each restating its `flowId` and citing the evi
 
 ```json
 {
-  "name": "Retire a keyset",
+  "name": "Reserve stock and confirm the order",
   "flowIds": ["F4", "F5", "F6", "F7", "F4"],
   "operations": [
-    {"flowId": "F4", "text": "Mark the keyset as deleting.", "evidenceIds": ["E021"]},
-    {"flowId": "F5", "text": "Deliver the deletion to the controller.", "evidenceIds": ["E021"]},
-    {"flowId": "F6", "text": "Disable the device account.", "evidenceIds": ["E022"]},
-    {"flowId": "F7", "text": "Report the account disabled.", "evidenceIds": ["E022"]},
-    {"flowId": "F4", "text": "Release the finalizer.", "evidenceIds": ["E023"]}
+    {"flowId": "F4", "text": "Read the pending order.", "evidenceIds": ["E021"]},
+    {"flowId": "F5", "text": "Ask inventory to reserve the requested stock.", "evidenceIds": ["E021"]},
+    {"flowId": "F6", "text": "Return the reservation ID.", "evidenceIds": ["E022"]},
+    {"flowId": "F7", "text": "Record the reservation on the order.", "evidenceIds": ["E022"]},
+    {"flowId": "F4", "text": "Read the order again to confirm the update.", "evidenceIds": ["E023"]}
   ],
   "evidenceIds": ["E021", "E023"]
 }
 ```
 
-Here `F4` is the single flow `Controller -> API server: Update keyset state`. The path table shows each
-operation beside its handoff and quotes each source the first time the path cites it.
+Here `F4` is the single flow `Order store -> Worker: Read order state`. The report links each operation
+to its flow and supporting evidence. The flow links back to both visits, `1.1` and `1.5`.
 
 For multi-page diagrams, declare ordered `pages: [{"id":"PG1","name":"Runtime"}, ...]` with unique names and a
 `pageId` on every boundary and element. Flow endpoints must share a page. Use named paths within a connected
-topology, never cross-page connectors, proxy nodes or skipped hops. Legacy ledgers may omit `pages`.
+topology, never cross-page connectors, proxy nodes or skipped hops. Omit `pages` for a single diagram.
 
 A ledger that keeps ID labels can use `displayId` for page-local labels:
 `{"id":"F68","displayId":"F1","name":"Action results"}` shows

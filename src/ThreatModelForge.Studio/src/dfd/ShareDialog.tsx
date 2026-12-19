@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { loadWasmEngine, offlineEngine, type PreflightResult } from './engineClient';
 import { pagesFromModel } from './mapping';
+import { workflowDiagnostics } from './outline';
 import { createShareUrl, readShareFragment } from './shareLink';
 import type { InteractiveOptions, InteractiveRequest } from './interactive';
 import type { TmForgeModel } from './types';
@@ -68,8 +69,8 @@ export function ShareDialog({ request, onClose, onOpen, onDownload }: ShareDialo
         if (model.version !== '0.1' || !Array.isArray(model.elements) || !Array.isArray(model.flows)) {
           throw new Error('This link does not contain a supported Studio model. Ask the sender for a model file.');
         }
-        pagesFromModel(model);
-        if (active) setResult({ pending: false, model, preflight });
+        const diagnostics = workflowDiagnostics(preflight.diagnostics, model.workflowGuide, pagesFromModel(model));
+        if (active) setResult({ pending: false, model, preflight: { ...preflight, diagnostics } });
       } catch (error) {
         if (active) setResult({ pending: false, error: error instanceof Error ? error.message : 'Could not read the share link.' });
       }

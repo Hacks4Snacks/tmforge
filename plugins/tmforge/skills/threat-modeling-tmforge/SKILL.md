@@ -30,15 +30,15 @@ core skill's source review before delivery; native validation cannot confirm tha
 3. **Model the evidenced posture.** Always select the value supported by implementation or deployed configuration.
    A value marked `*` is an analyzer finding, not a prohibited value. Never substitute an unflagged value merely to
    obtain clean analysis output.
-4. **Keep semantic parity.** Every material boundary, element, store, and flow must map to the canonical ledger and
-   data-flow document. Update those sources before adding a new diagram object or connector.
+4. **Keep semantic parity.** Every material boundary, element, store, and flow must map to the canonical ledger
+   and the architecture in `threat-model.md`. Update the ledger before adding a diagram object or connector.
 5. **Exclude nonmaterial nodes.** Do not add probes, schedulers, observers, or convenience nodes unless they create a
    material flow, privileged action, or trust-boundary effect represented in the ledger.
    This is not permission to collapse distinct resources already evidenced in scope.
 6. **Use a candidate workflow.** Create or update a temporary candidate first. Do not replace the owned artifact until
    the candidate opens, inventories, renders, analyzes, and threat-lists successfully.
-7. **Read mutations back.** After every property change, removal, connection, layout, apply, or threat operation, use
-   `show`, `list`, or `threats` to verify the serialized result.
+7. **Read mutations back.** Use [bulk property readback](./references/cli-workflow.md#bulk-property-readback)
+   after an apply or layout, `show` for individual changes, and `list` or `threats` for removals and threat operations.
 8. **Keep threat sets distinct.** Reconcile generated analyzer instances, persisted triage/register entries, and
    manual STRIDE findings. Never infer that one set contains the others.
 9. **No stale triage.** Persisted entries must reference objects in the final topology. Regenerate cleanly or remove
@@ -113,6 +113,7 @@ In `verify` mode, inspect the existing model and report discrepancies. Do not cr
 candidate unless the user requests an update.
 
 1. **Preflight**: record tool version; query stencils and properties; inspect local artifact convention.
+   Before generating geometry, confirm `layout --help` lists `--plan`. Use the selected CLI for previews too.
 2. **Baseline existing artifacts**: capture metadata, page names, boundaries, elements, flows, generated threats,
    persisted threats, stable IDs, and rendered boundary membership before mutation. Keep the original as the comparison
    source when recovery or conversion is needed; account for conversion losses separately from intended model changes.
@@ -121,7 +122,8 @@ candidate unless the user requests an update.
    in the ledger, not the native manifest; do not encode order by renumbering aliases. Preserve stable IDs as
    aliases, using bare ledger names when `labelStyle` is `name`. Set each element's `boundary` to the innermost
    boundary the layout generator draws it in, preserve nested containment, and check any membership the
-   generator reports as undrawn in `data-flow.md`. Keep `inventory`, `guarantees`, coverage and path
+   generator reports as undrawn in **Architecture and Data Flows** in `threat-model.md`.
+   Keep `inventory`, `guarantees`, coverage and path
    `operations` in the ledger, not in the native manifest. Set properties only from
    evidence; encode unknown or weak values honestly. Copy any ledger `reviewContext` verbatim to `props.ReviewContext` on the corresponding boundary, element, or flow by alias; do not make it a label or a control.
 4. **Create the candidate**: prefer declarative apply when the convention supports it; otherwise use tmforge verbs by
@@ -129,7 +131,7 @@ candidate unless the user requests an update.
    a summary. Keep the candidate outside the owned artifact path. For a ledger with declared paths, use `apply --workflow-ledger <analysis.json>` (automatic in the package rebuild driver). After any separate native mutations, use `import-workflows` with the final candidate and matching ledger to produce a new guided candidate. Verify and promote the guided file, not its pre-import source. Never infer a workflow when no path is declared.
 5. **Analyze and reconcile**: inspect rule reports and generated instances separately; mirror every accepted or open
    material finding in the canonical STRIDE ledger. Recheck any new or changed claim against its source before promotion.
-6. **Validate**: open, list, show material properties, render, analyze, list generated threats, and list persisted
+6. **Validate**: open, list, read back material properties, render, analyze, list generated threats, and list persisted
    threats. Compare the candidate with the original by resource, page, endpoint, properties, and boundary membership,
    applying the core skill's removal and consolidation rules. On each rendered page, walk the declared paths, then
    trace any remaining connectors from source to arrowhead at normal reading size. Check the whole line, not just

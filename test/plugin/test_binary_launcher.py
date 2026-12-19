@@ -1592,7 +1592,8 @@ class WrapperIntegrationTests(unittest.TestCase):
             ):
                 package = Path(directory).resolve()
                 (package / "analysis.json").write_text(
-                    '{"scope":{"mode":"formal-package"}}', encoding="utf-8"
+                    '{"scope":{"ownershipDecision":{"action":"create"}}}',
+                    encoding="utf-8",
                 )
                 (package / "threat-model.tm.json").write_text("{}", encoding="utf-8")
                 before = {path.name: path.read_bytes() for path in package.iterdir()}
@@ -1829,14 +1830,14 @@ class WrapperIntegrationTests(unittest.TestCase):
         script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_rebuild_label_style_test", script)
         cli = ["dotnet", "/absolute/tools path/tmforge.dll"]
-        for ledger, expected in (({}, False), ({"labelStyle": "name"}, True)):
+        for style, expected in (("id-and-name", False), ("name", True)):
             with (
-                self.subTest(ledger=ledger),
+                self.subTest(style=style),
                 tempfile.TemporaryDirectory() as directory,
             ):
                 package = Path(directory).resolve()
                 (package / "analysis.json").write_text(
-                    json.dumps(ledger), encoding="utf-8"
+                    json.dumps({"labelStyle": style}), encoding="utf-8"
                 )
                 (package / "model.tm.json").write_text("{}", encoding="utf-8")
                 calls: list[list[str]] = []
@@ -2037,7 +2038,6 @@ class WrapperIntegrationTests(unittest.TestCase):
                     "model.tm.json",
                     "model.tm7",
                     "model.tm.suppressions.json",
-                    "data-flow.md",
                     "threat-model.md",
                 )
                 for name in files:
@@ -2135,7 +2135,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                 before: dict[str, bytes | None] = {
                     "model.tm.suppressions.json": b"original sidecar",
                     "analysis.json": b"original ledger",
-                    "data-flow.md": None,
+                    "threat-model.md": None,
                     "model.tm7": b"original model",
                 }
                 for name, content in before.items():
@@ -2385,7 +2385,6 @@ class WrapperIntegrationTests(unittest.TestCase):
                 PLUGIN / "skills/strider-threat-modeling/assets/analysis.example.json"
             ).read_text()
         )
-        example["scope"]["mode"] = "verify"
         example["scope"]["ownershipDecision"] = {
             "action": "verify-only",
             "modelReference": "existing.tm7",
@@ -2403,7 +2402,6 @@ class WrapperIntegrationTests(unittest.TestCase):
                     package.mkdir(parents=True)
                     before = {
                         "analysis.json": json.dumps(example).encode(),
-                        "data-flow.md": b"old data flow",
                         "threat-model.md": b"old report",
                     }
                     for name, content in before.items():
@@ -2447,6 +2445,7 @@ class WrapperIntegrationTests(unittest.TestCase):
                                 ".rebuild-" in source.path.name
                                 and name == "threat-model.md"
                             ):
+                                original_replace(destination, source, name)
                                 raise OSError("injected promotion failure")
                             if ".rollback-" in source.path.name:
                                 swap()
@@ -2682,7 +2681,6 @@ class WrapperIntegrationTests(unittest.TestCase):
                 PLUGIN / "skills/strider-threat-modeling/assets/analysis.example.json"
             )
             document = json.loads(example.read_text(encoding="utf-8"))
-            document["scope"]["mode"] = "verify"
             document["scope"]["ownershipDecision"] = {
                 "action": "verify-only",
                 "modelReference": "existing-model.tm7",
@@ -2704,20 +2702,13 @@ class WrapperIntegrationTests(unittest.TestCase):
             self.assertTrue(report["valid"])
             self.assertEqual(run.call_count, 3)
             self.assertNotIn("tmforge", [step["step"] for step in report["steps"]])
-            flow = package / "data-flow.md"
-            self.assertFalse(flow.exists())
-            self.assertTrue((package / "threat-model.md").is_file())
-            for extra in (["--include-data-flow"], []):
-                with (
-                    self.subTest(extra=extra),
-                    patch.object(sys, "argv", [*arguments, *extra]),
-                    patch.object(rebuild.shutil, "which", return_value=None),
-                    redirect_stdout(io.StringIO()),
-                ):
-                    self.assertEqual(rebuild.main(), 0)
-                    self.assertIn("## Data Flows", flow.read_text(encoding="utf-8"))
-                if extra:
-                    flow.write_bytes(b"stale export")
+            self.assertEqual(
+                {path.name for path in package.iterdir()},
+                {"analysis.json", "threat-model.md"},
+            )
+            content = (package / "threat-model.md").read_text(encoding="utf-8")
+            self.assertIn("## Architecture and Data Flows", content)
+            self.assertIn("## Threat Register", content)
 
     def test_empty_wrapper_is_rejected(self):
         script = (

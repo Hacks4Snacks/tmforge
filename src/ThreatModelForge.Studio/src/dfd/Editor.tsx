@@ -40,10 +40,12 @@ import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlin
 import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatEdit, type ThreatScopeOption } from './ThreatsPanel';
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline, WorkflowLedgerPicker, WorkflowNavigator, useWorkflowReview } from './ModelOutline';
+import { WorkflowAuthor, type WorkflowCommit, type WorkflowStart } from './WorkflowAuthor';
 import { TraceContext, WalkthroughBar, routeBounds, routeScene, traceRoute, useWalkthrough } from './Walkthrough';
 import { DetailContext, DiagramDetail, DiagramNode, useDiagramDetail } from './DiagramDetail';
+import { LensPicker, useDiagramLens } from './DiagramLens';
 import { atLevel, type Detail } from './detail';
-import { buildOutline, buildReviewIndex, compactWorkflowGuide, componentConnections, resolveEmbeddedPaths, styleBoundaries, zoneTree, type OutlineOrder, type Zone } from './outline';
+import { buildOutline, buildReviewIndex, compactWorkflowGuide, componentConnections, isWorkflowGuideWarning, resolveEmbeddedPaths, styleBoundaries, workflowDiagnostics, zoneTree, type OutlineOrder, type Zone } from './outline';
 import { DEFAULT_NODE_SIZE, analysisModelJson, analysisScope, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, scopeKey, threatTargets, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, nextRouteWaypoints, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
@@ -53,6 +55,7 @@ import { FlowEdge, FlowLanesContext } from './edges/FlowEdge';
 import { PageTabs } from './PageTabs';
 import { MergeResolveModal } from './MergeResolveModal';
 import { CompareReview } from './CompareReview';
+import type { ModelCompareResult } from './engineClient';
 import { webshopReview, type WebshopReview } from './webshop';
 import { PreflightDialog } from './PreflightDialog';
 import { ShareDialog, type ShareRequest } from './ShareDialog';
@@ -763,6 +766,10 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const [clearRecovery, setClearRecovery] = useState(initialWorkspace.beforeClear);
   const documentKey = useRef(Symbol());
   const [compareSnapshot, setCompareSnapshot] = useState<{ model: TmForgeModel; name: string | null; example?: WebshopReview } | null>(null);
+  const [comparison, setComparison] = useState<{ baseline: string; result: ModelCompareResult; json: string; engine: IEngineClient; rules: number }>();
+  const [recording, setRecording] = useState<{ start: WorkflowStart; page: PageGraph; json: string; ledger: ReturnType<typeof useWorkflowReview>['ledger'] }>();
+  const [authored, setAuthored] = useState<{ guide: WorkflowCommit['guide']; index: number }>();
+  const authorOpener = useRef<HTMLElement | null>(null);
   const [loadingExample, setLoadingExample] = useState(false);
   const [shareRequest, setShareRequest] = useState<ShareRequest | null>(null);
   const [pendingShare, setPendingShare] = useState<string | null>(null);
@@ -770,7 +777,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const reviewActiveRef = useRef(false);
   const reviewVersionRef = useRef(0);
   const [preflightReview, setPreflightReview] = useState<{ title: string; result: PreflightResult; operation: 'import' | 'export' } | null>(null);
-  const editorBlocked = Boolean(compareSnapshot || shareRequest || replacement || showMerge || preflightReview);
+  const editorBlocked = Boolean(recording || compareSnapshot || shareRequest || replacement || showMerge || preflightReview);
   reviewActiveRef.current = editorBlocked;
   useLayoutEffect(() => {
     if (!editorBlocked && mergeOpener.current) {
@@ -804,7 +811,12 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     if (!askCopilot) setChat(undefined);
     setCopilotMenu(undefined);
   }, [askCopilot, reviewDocumentKey]);
-  useLayoutEffect(() => { setReviewPanel(null); }, [reviewDocumentKey]);
+  useLayoutEffect(() => {
+    setReviewPanel(null);
+    setComparison(undefined);
+    setRecording(undefined);
+    setAuthored(undefined);
+  }, [reviewDocumentKey]);
   const hasOutline = nodes.length > 0 || edges.length > 0;
   const showOutline = hasOutline && reviewPanel === 'outline';
   useEffect(() => {
@@ -869,13 +881,19 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const reach = walking ? undefined : connections;
   const diagram = useDiagramDetail(reviewDocumentKey, activePageId, scene.outline, scene.nodes, scene.edges, portrait, walking ? player.endpoints : undefined, reach);
   const { projection } = diagram;
+  const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== analysisJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
+  const compared = comparison?.json === currentJson && comparison.engine === engine && comparison.rules === ruleCatalogToken ? comparison : undefined;
+  const lens = useDiagramLens(reviewDocumentKey, { nodes, edges, outline, projection, pageId: activePageId,
+    decisions: threatTriage, citations: workflows.error ? undefined : workflows.ledger?.citations,
+    currentThreats: analysisBasis && !analysisStale ? threats : undefined,
+    comparison: compared?.result, implicit: !currentModel.diagrams?.length });
+  const marks = !walking && lens.view.lens !== 'Architecture' ? lens.view : undefined;
   const readOnly = Boolean(projection || walking || reach);
   const walkFlow = walking ? outline.flows.find(flow => flow.id === player.current.id) : undefined;
   const trace = traceRoute(player, walkFlow, projection?.directions);
   const canvasNodes = useMemo(() => projection?.nodes ?? styleBoundaries(scene.nodes, scene.outline.groups), [projection, scene]);
   const visibleEdges = projection?.edges ?? scene.edges;
   const labelPreview = useLabelPreview(canvasPane, canvasNodes, visibleEdges, Boolean(projection || walking));
-  const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== analysisJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
   const findingCounts = useMemo(() => {
     if (!analysisBasis || analysisStale) return undefined;
     const counts = new Map<string, number>();
@@ -1336,6 +1354,10 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     finishPreflight(false);
     const result = await engine.preflight(bytes, format, target);
     const recovery = operation === 'import' && result.canRecover === true && !result.success;
+    if (result.success && result.format === 'tmforge-json' && !target && result.diagnostics.some(isWorkflowGuideWarning)) {
+      const model = await engine.read(new TextDecoder().decode(bytes));
+      result.diagnostics = workflowDiagnostics(result.diagnostics, model.workflowGuide, pagesFromModel(model));
+    }
     if (preserveNative && !recovery) {
       result.targetFormat = undefined;
       result.diagnostics = result.diagnostics.filter(item => item.code !== 'conversion.generated-register').map(item => {
@@ -2892,6 +2914,47 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     setReviewPanel(null);
     (showOutline ? outlineTrigger : workflowTrigger).current?.focus();
   };
+  const canAuthor = !workflows.error && !walking && !hasThreatDraft;
+  const canRecord = canAuthor && edges.length > 0;
+  const startWorkflow = (start: WorkflowStart = {}) => {
+    if (editorBlocked || !canAuthor) return;
+    const source = start.index === undefined ? undefined : workflows.paths[start.index];
+    const page = allPages.find(item => item.id === (source?.steps[0].pageId ?? activePageId));
+    if (!page?.edges.length) return;
+    authorOpener.current = document.activeElement as HTMLElement | null;
+    interruptEditorWork();
+    setRecording({ start, page, json: currentJson, ledger: workflows.ledger });
+  };
+  const closeWorkflow = () => {
+    const opener = authorOpener.current;
+    setRecording(undefined);
+    requestAnimationFrame(() => opener?.isConnected && opener.focus({ preventScroll: true }));
+  };
+  const saveWorkflow = ({ guide, name, notes: contextEdits }: WorkflowCommit) => {
+    if (!recording || recording.json !== currentJson || recording.ledger !== workflows.ledger || workflows.error) {
+      throw new Error('The model or workflow source changed. Cancel and reopen the workflow.');
+    }
+    if (!workflows.ledger && !contextEdits.size && JSON.stringify(guide) === JSON.stringify(workflowGuide)) {
+      closeWorkflow();
+      return;
+    }
+    if (recording.page.id !== activePageId) switchPage(recording.page.id);
+    takeSnapshot();
+    setWorkflowGuide(guide);
+    if (workflows.ledger) workflows.restoreEmbedded();
+    for (const [id, value] of contextEdits) setEdgeProperty([id], 'ReviewContext', value);
+    const paths = guide.paths ?? [];
+    const index = Math.max(0, paths.findIndex(path => path.name === name));
+    setAuthored({ guide, index });
+    setRecording(undefined);
+    hideCopilot();
+    setExplore(undefined);
+    selectAnalysisPanel(null);
+    clearDiagramFocus();
+    setCompactPanel('canvas');
+    setReviewPanel(paths.length ? 'workflows' : null);
+    requestAnimationFrame(() => (workflowTrigger.current ?? outlineTrigger.current)?.focus({ preventScroll: true }));
+  };
   const applyCopilot = async (proposal: Proposal, signal: AbortSignal) => {
     const before = layoutStateRef.current.workspaceJson;
     const active = allPages.find(page => page.id === activePageId)!;
@@ -2955,6 +3018,10 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     copilotButton.current?.focus();
     dismissCopilotNotice.current = toast(draft ? 'Draft page added.' : 'Changes applied.', 'success');
   };
+  const openCompare = () => {
+    interruptEditorWork();
+    setCompareSnapshot({ model: JSON.parse(currentJson) as TmForgeModel, name: host?.fileName ?? fileName });
+  };
   const searchActions = [
     ...(askCopilot ? [{ name: 'Ask Copilot', run: () => openCopilot() }] : []),
     { name: 'Choose a stencil', run: openStencils },
@@ -2966,6 +3033,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       { name: 'Fit diagram', run: () => fitView(PAGE_FIT) },
     ] : []),
     ...(workflows.visible ? [{ name: 'Show workflows', run: () => showNavigator('workflows') }] : []),
+    ...(canRecord ? [{ name: 'Record workflow', run: startWorkflow }] : []),
     { name: 'Load workflow paths', run: workflows.openPicker },
     { name: 'Analysis rules', run: () => selectAnalysisPanel('rules') },
     ...(hasAnalysisResults ? [{ name: 'Analysis results', run: () => selectAnalysisPanel('results') }] : []),
@@ -2997,16 +3065,14 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
           if (snapshot) beginShare({ mode: 'create', json: snapshot.json, pageUrl: window.location.href });
         }}
         onNotes={() => openRail(true)}
+        onRecordWorkflow={canRecord ? startWorkflow : undefined}
         onLoadWorkflowPaths={workflows.openPicker}
         onMerge={() => {
           mergeOpener.current = document.activeElement as HTMLElement | null;
           interruptEditorWork();
           setShowMerge(true);
         }}
-        onCompare={() => {
-          interruptEditorWork();
-          setCompareSnapshot({ model: JSON.parse(JSON.stringify(currentModel)) as TmForgeModel, name: host?.fileName ?? fileName });
-        }}
+        onCompare={openCompare}
         dirty={dirty}
         fileName={host?.fileName ?? fileName}
         onAnalyze={() => void runAnalyze(true)}
@@ -3157,6 +3223,8 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             <button type="button" className="rail-button" aria-label="Close navigator" title="Close navigator" onClick={closeNavigator}>&times;</button>
           </div>
           <WorkflowNavigator open={showWorkflows} review={workflows}
+            onAuthor={canAuthor ? startWorkflow : undefined} canRecord={canRecord}
+            initialPath={authored && authored.guide === workflowGuide && !workflows.ledger ? authored.index : 0}
             selectedFlowId={selection.edges[0] ?? null} pageId={activePageId} onJump={jumpToSearchItem}
             onPlay={playWorkflow} playback={player.active?.path !== undefined ? {
               path: player.active.path, step: player.step, complete: player.complete, seek: index => player.seek(index, false),
@@ -3177,8 +3245,12 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
           />}
         </aside>
         <div className="canvas">
-          {diagram.enabled && <DiagramDetail view={diagram} outline={outline} edges={edges} onChange={changeDetail} onSelect={selectDetail} />}
-          <div ref={canvasPane} className="canvas-flow" data-summary={projection ? 'true' : undefined} data-exploring={diagram.peer ? 'trace' : reach ? 'true' : undefined}
+          {hasOutline && <DiagramDetail view={diagram} outline={outline} edges={edges} onChange={changeDetail} onSelect={selectDetail}>
+            <LensPicker key={activePageId} controller={lens} paused={walking} onSelect={jumpToElements} onAttach={workflows.openPicker}
+              onCompare={engineOnline ? openCompare : null} baseline={compared?.baseline} stale={!!comparison && !compared}
+              evidenceError={workflows.error} />
+          </DiagramDetail>}
+          <div ref={canvasPane} className="canvas-flow" data-lens={marks?.lens} data-summary={projection ? 'true' : undefined} data-exploring={diagram.peer ? 'trace' : reach ? 'true' : undefined}
             onContextMenu={askCopilot && (event => {
               const id = (event.target as Element).closest<HTMLElement>('.edge-label-wrap')?.dataset.flowId;
               if (id && !event.defaultPrevented && !(event.target instanceof HTMLInputElement)) {
@@ -3190,7 +3262,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             }}
             onDrop={readOnly ? undefined : onDrop} onDragOver={readOnly ? undefined : onDragOver}>
           <TraceContext.Provider value={trace}>
-          <DetailContext.Provider value={diagram.enabled || reach ? { cards: projection?.cards, crossings: projection?.crossings,
+          <DetailContext.Provider value={diagram.enabled || reach || marks ? { lens: marks, cards: projection?.cards, crossings: projection?.crossings,
             distance: diagram.distance, peer: diagram.peer, traversed: diagram.traversed, inspect: diagram.inspect, select: selectDetail } : null}>
           <DfdReadOnlyContext.Provider value={readOnly}>
           <FlowLanesContext.Provider value={projection ? noLanes : canvasLanes}>
@@ -3359,6 +3431,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
           onRenameNode={renameNode}
           onRenameEdge={renameEdge}
           onPlayFlow={!reviewing && !walking ? playFlow : undefined}
+          onRecordFlow={canRecord && !reviewing ? firstFlow => startWorkflow({ firstFlow }) : undefined}
           onResetLabelAnchor={id => setEdgeLabelAnchor(id, undefined)}
           onSetBend={setEdgeBend}
           onAddWaypoint={addEdgeWaypoint}
@@ -3395,9 +3468,12 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
           }}>Save</button>
         </div></div>
     </div>}
+    {recording && <WorkflowAuthor start={recording.start} page={recording.page} flows={reviewFlows} paths={workflows.paths}
+      attached={!!recording.ledger} theme={theme} onSave={saveWorkflow} onClose={closeWorkflow} />}
     {compareSnapshot && <CompareReview key={`${engine.label}:${ruleCatalogToken}`} engine={engine}
       example={compareSnapshot.example}
       current={compareSnapshot.model} currentName={compareSnapshot.name} accept={buildFileAccept(formats)} theme={theme}
+      onCanvasComparison={(baseline, result) => setComparison({ baseline, result, json: JSON.stringify(compareSnapshot.model), engine, rules: ruleCatalogToken })}
       onClose={() => setCompareSnapshot(null)} />}
     {showMerge ? <div hidden={replacement !== null}>
       <MergeResolveModal
