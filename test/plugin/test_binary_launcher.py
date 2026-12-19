@@ -1592,7 +1592,8 @@ class WrapperIntegrationTests(unittest.TestCase):
             ):
                 package = Path(directory).resolve()
                 (package / "analysis.json").write_text(
-                    '{"scope":{"mode":"formal-package"}}', encoding="utf-8"
+                    '{"scope":{"ownershipDecision":{"action":"create"}}}',
+                    encoding="utf-8",
                 )
                 (package / "threat-model.tm.json").write_text("{}", encoding="utf-8")
                 before = {path.name: path.read_bytes() for path in package.iterdir()}
@@ -2384,7 +2385,6 @@ class WrapperIntegrationTests(unittest.TestCase):
                 PLUGIN / "skills/strider-threat-modeling/assets/analysis.example.json"
             ).read_text()
         )
-        example["scope"]["mode"] = "verify"
         example["scope"]["ownershipDecision"] = {
             "action": "verify-only",
             "modelReference": "existing.tm7",
@@ -2681,7 +2681,6 @@ class WrapperIntegrationTests(unittest.TestCase):
                 PLUGIN / "skills/strider-threat-modeling/assets/analysis.example.json"
             )
             document = json.loads(example.read_text(encoding="utf-8"))
-            document["scope"]["mode"] = "verify"
             document["scope"]["ownershipDecision"] = {
                 "action": "verify-only",
                 "modelReference": "existing-model.tm7",

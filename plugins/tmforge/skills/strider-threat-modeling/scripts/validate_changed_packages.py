@@ -510,7 +510,6 @@ def self_test() -> int:
 
         def write_verify_fixture() -> None:
             document = json.loads(example.read_text(encoding="utf-8"))
-            document["scope"]["mode"] = "verify"
             document["scope"]["ownershipDecision"] = {
                 "action": "verify-only",
                 "modelReference": "existing-model.tm7",

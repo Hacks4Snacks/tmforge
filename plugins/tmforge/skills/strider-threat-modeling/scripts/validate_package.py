@@ -29,6 +29,7 @@ from validate_analysis import (
     as_object_list,
     display_id,
     load_document,
+    native_model_action,
     parallel_flow_warnings,
     unresolved_count,
     unresolved_questions,
@@ -586,12 +587,12 @@ def lifecycle_check(document: JsonObject, package_directory: Path) -> Check:
     scope = as_object(document.get("scope")) or {}
     sidecar_paths = sorted(package_directory.glob("*.tm.evidence.json"))
     if not sidecar_paths:
-        required = scope.get("mode") == "formal-package"
+        required = native_model_action(document) == "create"
         return make_check(
             "lifecycle.parity",
             "fail" if required else "skipped",
             (
-                "formal-package requires a lifecycle evidence sidecar"
+                "creating a model requires a lifecycle evidence sidecar"
                 if required
                 else "no lifecycle sidecar present"
             ),
@@ -882,8 +883,6 @@ def verify_package(
         )
 
     model_paths = [artifact for artifact in artifacts if artifact.name.endswith(".tm7")]
-    scope = as_object(document.get("scope")) if document is not None else None
-    mode = scope.get("mode") if scope is not None else None
     invocation = tmforge_invocation
     if model_paths:
         inventories: dict[str, dict[str, JsonObject]] = {}
@@ -937,13 +936,14 @@ def verify_package(
         for model in model_paths:
             checks.append(layout_check(model, ledger_path))
     else:
+        action = native_model_action(document)
         checks.append(
             make_check(
                 "tmforge.artifacts",
-                "fail" if mode in {"formal-package", "update"} else "skipped",
+                "fail" if action else "skipped",
                 (
-                    f"{mode} package requires a retained .tm7 artifact"
-                    if mode in {"formal-package", "update"}
+                    f"ownership action {action!r} requires a retained .tm7 artifact"
+                    if action
                     else "package contains no .tm7 artifact"
                 ),
             )

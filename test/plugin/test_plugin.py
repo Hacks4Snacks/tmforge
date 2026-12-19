@@ -1684,7 +1684,6 @@ class PackageContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
             ledger = package / "analysis.json"
-            self.document["scope"]["mode"] = "analyze"
             self.document["scope"]["ownershipDecision"]["action"] = "analysis-only"
             ledger.write_text(json.dumps(self.document), encoding="utf-8")
             validation = json.loads(
@@ -1899,9 +1898,17 @@ class PackageContractTests(unittest.TestCase):
                     self.verifier.validate_document(document),
                 )
 
+    def test_workflow_mode_is_not_part_of_the_ledger_or_report(self) -> None:
+        report = self.verifier.render_threat_model(self.document)
+        self.assertNotRegex(report, r"\|\s*Mode\s*\|")
+        self.document["scope"]["mode"] = "formal-package"
+        self.assertIn(
+            "scope: unknown fields: ['mode']",
+            self.verifier.validate_document(self.document),
+        )
+
     def test_only_the_current_report_satisfies_read_only_parity(self) -> None:
         document = self.document
-        document["scope"]["mode"] = "analyze"
         document["scope"]["ownershipDecision"]["action"] = "analysis-only"
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
@@ -3611,7 +3618,31 @@ class PackageContractTests(unittest.TestCase):
         self.outputs["components"]["items"][0]["DiagramHeader"] = "Unrelated diagram"
         self.assertIn("unknown diagram", self.check()["detail"])
 
-    def test_formal_package_requires_matching_lifecycle_evidence(self) -> None:
+    def test_model_authoring_requires_a_retained_diagram(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory).resolve()
+            ownership = self.document["scope"]["ownershipDecision"]
+            for action in ("create", "update", "append", "replace"):
+                with self.subTest(action=action):
+                    ownership["action"] = action
+                    if action != "create":
+                        ownership["modelReference"] = "model.tm7"
+                    (package / "analysis.json").write_text(
+                        json.dumps(self.document), encoding="utf-8"
+                    )
+                    self.write_report(package)
+                    verdict = self.verifier.verify_package(package)
+                    failures = {
+                        check["name"]
+                        for check in verdict["checks"]
+                        if check["status"] == "fail"
+                    }
+                    expected = {"tmforge.artifacts"}
+                    if action == "create":
+                        expected.add("lifecycle.parity")
+                    self.assertEqual(failures, expected)
+
+    def test_new_model_requires_matching_lifecycle_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
             self.assertEqual(
@@ -3627,7 +3658,9 @@ class PackageContractTests(unittest.TestCase):
                 self.verifier.lifecycle_check(self.document, package)["status"], "fail"
             )
             sidecar.unlink()
-            self.document["scope"]["mode"] = "verify"
+            self.document["scope"]["ownershipDecision"].update(
+                action="verify-only", modelReference="model.tm7"
+            )
             self.assertEqual(
                 self.verifier.lifecycle_check(self.document, package)["status"],
                 "skipped",

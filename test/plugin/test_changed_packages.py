@@ -71,7 +71,6 @@ class ChangedPackagesTests(unittest.TestCase):
         package = (root or self.root) / "threat-models" / "example"
         package.mkdir(parents=True)
         document = json.loads((SKILL / "assets" / "analysis.example.json").read_text())
-        document["scope"]["mode"] = "verify"
         document["scope"]["ownershipDecision"] = {
             "action": "verify-only",
             "modelReference": "existing-model.tm7",
@@ -240,7 +239,6 @@ class PackageDiscoveryTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        document["scope"]["mode"] = "verify"
         document["scope"]["ownershipDecision"] = {
             "action": "verify-only",
             "modelReference": "existing-model.tm7",

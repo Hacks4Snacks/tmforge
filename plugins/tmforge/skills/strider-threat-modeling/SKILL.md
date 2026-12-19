@@ -10,8 +10,8 @@ Use this workflow for every threat-modeling task. It defines the canonical reaso
 diagrams from that contract rather than reasoning independently in each artifact.
 
 Resolve resources relative to this installed skill directory, never the analyzed repository's skills directory.
-The scripts require Python 3.10+ and only its standard library. Markdown analysis works without tmforge; load the
-`threat-modeling-tmforge` skill by name for `.tm7` work and its approved managed launcher or user-selected CLI. Select the skill
+The scripts require Python 3.10+ and only its standard library. For every model creation or update and all
+`.tm7` work, load the `threat-modeling-tmforge` skill by name for its managed launcher or user-selected CLI. Select the skill
 provided by the `tmforge` plugin through the client's skill discovery, not a relative path outside this skill.
 
 ## When to load references
@@ -29,12 +29,15 @@ named file from the system under review.
 
 ## 1. Freeze Scope and Mode
 
-Select exactly one mode before discovery:
+Select exactly one mode before discovery. This is a runtime choice, not a field in `analysis.json`:
 
-- `analyze`: create one Markdown report; validate the canonical ledger in a temporary file and then remove it.
-- `formal-package`: retain `analysis.json`, one `threat-model.md`, a
+- `formal-package` is the default for a new threat model, even when the prompt names no output format.
+  Retain `analysis.json`, one `threat-model.md`, a
   [lifecycle sidecar](./references/packages.md#lifecycle-sidecar), and a
   tmforge-generated `.tm7`. Prefer a declarative manifest as the authoritative source.
+- `analyze` is opt-in for a standalone report only. Use it only if the user explicitly requests that mode,
+  asks for a report alone or excludes native output. The verb "analyze" alone does not select this mode.
+  Validate a temporary ledger, render one Markdown report and remove the temporary ledger.
 - `verify`: inspect existing artifacts and issue a lifecycle verdict without rewriting them unless requested.
 - `update`: update the canonical ledger and affected artifacts while preserving stable IDs and the local convention.
 
@@ -69,7 +72,7 @@ When a Feature, User Story, Bug, issue, pull request, branch, or commit is refer
   mitigation, or ownership. Do not expand to every linked record.
 - If the reference cannot be read, retain it as an unavailable scope input and state what access or artifact is needed.
 
-Record the selected mode, workflow boundary, entry points, excluded adjacent systems, output location, artifact
+Record the workflow boundary, entry points, excluded adjacent systems, output location, artifact
 convention, baseline revision when available, and lifecycle target before enumerating threats.
 
 Read the sources' own account of the workflow first: README, design and architecture documents, diagrams, and API
@@ -112,7 +115,8 @@ affected architecture, coverage, guarantees and scores. In `verify` report the o
 Models are owned by a bounded workflow or trust boundary, not an individual change record. Record exactly one
 `scope.ownershipDecision`:
 
-- `analysis-only` for a nonpersistent analysis and `verify-only` for verification without mutation.
+- `analysis-only` for a nonpersistent analysis and `verify-only` for a verification-only assessment.
+  When inspecting a retained ledger, leave its original ownership decision unchanged.
 - `update` when actors, entry points, boundaries, lifecycle, and ownership remain within an existing model.
 - `append` for a tightly coupled subflow that shares that context but needs a separate diagram or view.
 - `create` for materially distinct actors, entry points, boundaries, lifecycle, or ownership.
@@ -167,7 +171,7 @@ temporary ledger in `analyze`; retain it in `formal-package` and `update`. In `v
 
 The ledger contains:
 
-- scope inputs, mode, lifecycle, baseline, exclusions, and the ownership decision;
+- scope inputs, lifecycle, baseline, exclusions, and the ownership decision;
 - evidence, `inventory`, boundaries, elements, flows, `workflowPaths`, assets, `guarantees` and threat actors;
 - STRIDE decisions, with each unresolved cell linked to the evidence question that decides it;
 - classified threats with independent origin and lifecycle status, implementation status for current controls,
@@ -386,7 +390,9 @@ a model `verified` without both a recorded baseline and explicit human approval 
 Validate the reviewed ledger with [validate_analysis.py](./scripts/validate_analysis.py) before rendering.
 Use the [bundled renderer](./scripts/render_analysis.py), never hand-edit or format its generated Markdown.
 In `analyze`, follow the [standalone procedure](./references/authoring.md#standalone-markdown) and remove the
-temporary ledger after rendering. For retained packages follow the [package workflow](./references/packages.md).
+temporary ledger after rendering. For `formal-package` and `update`, follow the [package workflow](./references/packages.md)
+and generate or refresh the sibling `.tm7`. If preflight leaves no approved CLI available, report the
+package as incomplete; never fall back to `analyze`.
 In `verify`, report discrepancies without rendering replacements.
 
 The threat-model report covers document information and lifecycle; scope, exclusions, evidence baseline, assumptions and unknowns;

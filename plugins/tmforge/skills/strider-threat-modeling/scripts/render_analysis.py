@@ -26,6 +26,7 @@ from validate_analysis import (
     boundary_transitions,
     display_id,
     load_document,
+    native_model_action,
     natural_key,
     page_views,
     unresolved_count,
@@ -665,11 +666,10 @@ def render_threat_model(
     lines.extend(("## Document Information", ""))
     append_table(
         lines,
-        ("Schema", "Mode", "Lifecycle", "Ownership", "Model"),
+        ("Schema", "Lifecycle", "Ownership", "Model"),
         [
             (
                 document.get("schemaVersion"),
-                scope.get("mode"),
                 scope.get("lifecycle"),
                 ownership.get("action"),
                 ownership.get("modelReference"),
@@ -746,7 +746,7 @@ def render_threat_model(
     )
 
     lines.extend(("## Architecture and Data Flows", ""))
-    if not standalone and scope.get("mode") in {"formal-package", "update"}:
+    if not standalone and native_model_action(document):
         lines.extend(
             (
                 "Use the package's `.tm7` for the diagram. The tables include all boundary "

@@ -8,6 +8,10 @@ the interpreter, quoted launcher path and trailing `--` for the managed launcher
 In `verify` mode inspect the existing artifacts in place. Run applicable read-only checks, including
 `validate_package.py` for a retained package, but do not regenerate, promote or repair anything.
 
+Package checks use `scope.ownershipDecision.action`, not the workflow selected for the current run.
+`create`, `update`, `append` and `replace` require a retained `.tm7`. `analysis-only` and `verify-only`
+do not require a new diagram. Any native artifacts present are still checked.
+
 ## Before editing
 
 Record the original inventory and revision. Keep the original ledger available for `--baseline`. Snapshot
@@ -33,7 +37,9 @@ python3 <skill-directory>/scripts/validate_analysis.py <package-directory>/analy
 python3 <skill-directory>/scripts/render_analysis.py <package-directory>/analysis.json
 ```
 
-The [renderer](../scripts/render_analysis.py) writes only `threat-model.md`. Use the `.tm7` for
+The [renderer](../scripts/render_analysis.py) writes only `threat-model.md`. It does not complete model
+generation. Every new threat model also requires a `.tm7`, even when the prompt does not mention a diagram.
+Use the native skill's candidate workflow or the [rebuild driver](#layout-and-rebuilds). Use the `.tm7` for
 the diagram and **Architecture and Data Flows** for source reconciliation, page and ID mappings, boundary
 hierarchy, all membership axes, transitions, exemptions and ordered operations. Each `Path.step` link
 goes to an occurrence of that flow. Steps link back to flows and evidence, including when a flow recurs.
@@ -67,8 +73,8 @@ materiality changes and unsupported control credit. Do not use size or fewer unr
 
 ## Lifecycle sidecar
 
-A formal package keeps a `*.tm.evidence.json` file beside the ledger, for example `model.tm.evidence.json`.
-The package verifier fails `lifecycle.parity` without it. Its `state` must equal `scope.lifecycle`:
+New models (`create`) require a `*.tm.evidence.json` file beside the ledger, for example `model.tm.evidence.json`.
+For existing models preserve the local sidecar convention. Every sidecar's `state` must equal `scope.lifecycle`:
 
 ```json
 {"state": "draft"}

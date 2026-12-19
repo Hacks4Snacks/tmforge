@@ -32,7 +32,6 @@
       "required": [
         "name",
         "slug",
-        "mode",
         "lifecycle",
         "inputs",
         "ownershipDecision",
@@ -46,9 +45,6 @@
         "slug": {
           "type": "string",
           "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-        },
-        "mode": {
-          "enum": ["analyze", "formal-package", "verify", "update"]
         },
         "lifecycle": {
           "enum": ["draft", "verified", "stale", "not-verified", "unvalidated"]
@@ -403,6 +399,7 @@
       "required": ["action", "rationale"],
       "properties": {
         "action": {
+          "description": "Create, update, append and replace require a retained .tm7. Analysis-only and verify-only do not create a model.",
           "enum": [
             "analysis-only",
             "verify-only",

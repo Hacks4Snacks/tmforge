@@ -16,6 +16,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 
 from generate_suppressions import output_directory, validate_output_entry
+from validate_analysis import native_model_action
 
 SCRIPTS = Path(__file__).resolve().parent
 TIMEOUT_SECONDS = 1800
@@ -615,17 +616,13 @@ def run_package(
         ledger = json.loads(owned.read(args.ledger) or b"{}")
     except (ValueError, UnicodeDecodeError):
         ledger = {}
-    scope = ledger.get("scope", {}) if isinstance(ledger, dict) else {}
     model_steps = bool(
         owned.read(args.manifest) is not None
         or owned.read(args.model) is not None
         or args.manifest_command
         or args.justifications is not None
         or args.model_requested
-        or (
-            isinstance(scope, dict)
-            and scope.get("mode") in {"formal-package", "update"}
-        )
+        or native_model_action(ledger)
     )
     if model_steps:
         if tmforge is None:

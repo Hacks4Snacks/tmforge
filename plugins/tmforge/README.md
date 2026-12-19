@@ -1,7 +1,7 @@
 # tmforge Copilot plugin
 
-Use **Strider** in Copilot to review a system against its code and configuration, produce a STRIDE
-report, or update an existing threat model. Markdown reports do not require the tmforge CLI.
+Use **Strider** in Copilot to create, verify or update a STRIDE threat model from code and configuration.
+New models include a `.tm7` diagram and a Markdown report by default.
 
 ## Included
 
@@ -17,8 +17,8 @@ report, or update an existing threat model. Markdown reports do not require the 
 - A Copilot client supporting Agent Plugins 1.0.
 - **Python 3.10+** for validators and rendering; no third-party Python packages.
 - Git for worktree discovery, or an explicit `--root` for a non-Git directory.
-- **tmforge only for `.tm7` workflows**, through the managed launcher or a selected
-  CLI. Markdown-only analysis needs no binary download.
+- **tmforge** for model creation, updates and native inspection, through the managed launcher or a
+  selected CLI. Standalone Markdown reports need no binary download.
 
 ## Install from a marketplace
 
@@ -43,14 +43,16 @@ setup requires the exact matching release; it never falls back to an older versi
 
 ## Example requests
 
-- "Trace checkout from the client through the queue to the worker. Show the handoffs and rejection path in one Markdown STRIDE report."
-- "Create a formal threat-model package, including a manifest and generated `.tm7`."
+- "Create a threat model for the checkout workflow."
+- "Trace checkout from the client through the queue to the worker. Produce a standalone Markdown STRIDE report only."
 - "Verify this model against the implementation without rewriting it."
 - "Update this model for the change, preserving IDs and review decisions."
 - "Model the order workflow. Ask about material missing references and include an independent architecture review."
 
-Use `analyze` for one Markdown report, `formal-package` for a ledger and diagram, `verify` for a
-read-only check, or `update` to revise an existing model. Review generated drafts before approval.
+Strider defaults to `formal-package` for new models. You do not need to request a package or diagram.
+Use `analyze` explicitly for a standalone report only, `verify` for a read-only check, or `update` to
+revise an existing model and its `.tm7`. These modes apply only to the current run. The ledger records
+`scope.ownershipDecision.action` and `scope.lifecycle`. Review generated drafts before approval.
 
 Start with the primary path from trigger to outcome. Each arrow names a handoff that matters to security, not
 an individual API call. The report shows a separate path when a branch changes the outcome. Missing evidence

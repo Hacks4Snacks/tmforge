@@ -32,7 +32,6 @@ TRIAGE_DECISIONS = {
     "resolved",
 }
 TRIAGE_DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-MODES = {"analyze", "formal-package", "verify", "update"}
 LIFECYCLES = {"draft", "verified", "stale", "not-verified", "unvalidated"}
 SCOPE_INPUT_KINDS = {
     "user-request",
@@ -51,14 +50,8 @@ SCOPE_INPUT_KINDS = {
 }
 SCOPE_INPUT_ROLES = {"primary", "supporting", "excluded"}
 SCOPE_INPUT_STATUSES = {"resolved", "unavailable"}
-OWNERSHIP_ACTIONS = {
-    "analysis-only",
-    "verify-only",
-    "create",
-    "update",
-    "append",
-    "replace",
-}
+NATIVE_MODEL_ACTIONS = {"create", "update", "append", "replace"}
+OWNERSHIP_ACTIONS = NATIVE_MODEL_ACTIONS | {"analysis-only", "verify-only"}
 FINDING_TYPES = {
     "design-gap",
     "implementation-defect",
@@ -140,6 +133,17 @@ def risk_level(score: int) -> str:
 def as_object(value: object) -> JsonObject | None:
     """Narrow a JSON value to an object."""
     return cast(JsonObject, value) if isinstance(value, dict) else None
+
+
+def native_model_action(document: object) -> str | None:
+    """Identify model authoring even during rebuild preflight, before validation."""
+    root = as_object(document) or {}
+    scope = as_object(root.get("scope")) or {}
+    ownership = as_object(scope.get("ownershipDecision")) or {}
+    action = ownership.get("action")
+    return (
+        action if isinstance(action, str) and action in NATIVE_MODEL_ACTIONS else None
+    )
 
 
 def as_object_list(value: object) -> list[JsonObject] | None:
@@ -1199,9 +1203,6 @@ def validate_document(document: object) -> list[str]:
     if not isinstance(scope_slug, str) or SCOPE_SLUG_RE.fullmatch(scope_slug) is None:
         error("scope.slug must be lowercase kebab-case")
 
-    mode = scope.get("mode")
-    if mode not in MODES:
-        error(f"scope.mode must be one of {sorted(MODES)}")
     if scope.get("lifecycle") not in LIFECYCLES:
         error(f"scope.lifecycle must be one of {sorted(LIFECYCLES)}")
     if scope.get("lifecycle") == "verified":
@@ -1292,17 +1293,6 @@ def validate_document(document: object) -> list[str]:
         not isinstance(model_reference, str) or not model_reference.strip()
     ):
         error(f"scope.ownershipDecision action {action!r} requires modelReference")
-    if mode == "analyze" and action != "analysis-only":
-        error("analyze mode requires ownership action 'analysis-only'")
-    elif mode == "verify" and action != "verify-only":
-        error("verify mode requires ownership action 'verify-only'")
-    elif mode in {"formal-package", "update"} and action in {
-        "analysis-only",
-        "verify-only",
-    }:
-        error(
-            f"{mode} mode requires create, update, append, or replace ownership action"
-        )
 
     collections: dict[str, list[JsonObject]] = {}
     for name in ID_PATTERNS:
