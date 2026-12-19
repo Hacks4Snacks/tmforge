@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.4](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.3...v0.15.4) (2026-12-19)
+
+
+### Bug Fixes
+
+* TMForge Studio Usability Improvements ([#181](https://github.com/Hacks4Snacks/tmforge/issues/181)) ([b0e616e](https://github.com/Hacks4Snacks/tmforge/commit/b0e616e7a6d74a98817acf76a7f7330d3dd62ad4))
+
 ## [0.15.3](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.2...v0.15.3) (2026-12-09)
 
 
