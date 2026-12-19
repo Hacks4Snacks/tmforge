@@ -113,6 +113,7 @@ In `verify` mode, inspect the existing model and report discrepancies. Do not cr
 candidate unless the user requests an update.
 
 1. **Preflight**: record tool version; query stencils and properties; inspect local artifact convention.
+   Before generating geometry, confirm `layout --help` lists `--plan`. Use the selected CLI for previews too.
 2. **Baseline existing artifacts**: capture metadata, page names, boundaries, elements, flows, generated threats,
    persisted threats, stable IDs, and rendered boundary membership before mutation. Keep the original as the comparison
    source when recovery or conversion is needed; account for conversion losses separately from intended model changes.

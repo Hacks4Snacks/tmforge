@@ -402,6 +402,150 @@ namespace ThreatModelForge.Cli.Tests
             Assert.AreEqual(before, File.ReadAllText(path));
         }
 
+        /// <summary>Initial planning uses explicit parents, isolates pages and leaves the input untouched.</summary>
+        [TestMethod]
+        public void LayoutPlanIsReadOnlyAndPreservesNestedMembership()
+        {
+            const string Input = """
+                {"pages":[
+                  {"id":"A","boundaries":[{"id":"outer","name":"Tenant"},{"id":"inner","name":"Service","parentId":"outer"}],
+                   "elements":[{"id":"p","name":"Worker","parentId":"inner"},{"id":"q","name":"Queue","parentId":"outer"}],
+                   "flows":[{"id":"f","sourceId":"p","targetId":"q","name":"Publish"}]},
+                  {"id":"B","boundaries":[],"elements":[{"id":"r","name":"Worker"}],"flows":[]}
+                ]}
+                """;
+            string path = Path.Join(this.WorkingDirectory, "topology.json");
+            File.WriteAllText(path, Input);
+            string[] args = { "layout", "--plan", path, "--restarts", "3", "--seed", "7", "--json" };
+            (int exit, string output) = Capture(() => Program.Main(args));
+            Assert.AreEqual(0, exit);
+            Assert.AreEqual(output, Capture(() => Program.Main(args)).Stdout);
+            Assert.AreEqual(Input, File.ReadAllText(path));
+            using JsonDocument document = JsonDocument.Parse(output);
+            JsonElement data = document.RootElement.GetProperty("data");
+            foreach (string collection in new[] { "pages", "baseline" })
+            {
+                JsonElement pages = data.GetProperty(collection);
+                Assert.AreEqual(2, pages.GetArrayLength());
+                JsonElement boxes = pages[0].GetProperty("boxes");
+                Assert.AreEqual(4, boxes.EnumerateObject().Count());
+                Assert.IsTrue(boxes.GetProperty("inner")[1].GetDouble() >= boxes.GetProperty("outer")[1].GetDouble() + 60);
+                Assert.IsTrue(boxes.GetProperty("p")[1].GetDouble() >= boxes.GetProperty("inner")[1].GetDouble() + 60);
+                Assert.AreEqual("r", pages[1].GetProperty("boxes").EnumerateObject().Single().Name);
+            }
+        }
+
+        /// <summary>Long labels reserve every crossed gap, even on a back edge, up to the canvas-safe cap.</summary>
+        /// <param name="characters">Displayed label length.</param>
+        /// <param name="gap">Expected gap per column.</param>
+        [TestMethod]
+        [DataRow(154, 384)]
+        [DataRow(1000, 420)]
+        public void LayoutPlanUsesAllSpannedGaps(int characters, int gap)
+        {
+            foreach ((string source, string target) in new[] { ("P1", "P3"), ("P3", "P1") })
+            {
+                LayoutPlanner.Page page = PlanPage(3, new[] { (1, 2), (2, 3) });
+                LayoutPlanner.Flow span = new LayoutPlanner.Flow { Id = "span", Name = new string('x', characters), SourceId = source, TargetId = target };
+                LayoutPlanner.Placement result = LayoutPlanner.Generate(
+                    new[] { new LayoutPlanner.Page { Elements = page.Elements, Flows = page.Flows.Append(span).ToArray() } }, 0, 0).Pages.Single();
+                Assert.AreEqual(250.0 + gap, result.Boxes["P2"][0] - result.Boxes["P1"][0]);
+                Assert.AreEqual(250.0 + gap, result.Boxes["P3"][0] - result.Boxes["P2"][0]);
+                Assert.IsTrue(result.Warnings.Any(warning => warning.Contains("overlaps P2", StringComparison.Ordinal)));
+            }
+        }
+
+        /// <summary>Equal endpoints are only a scoring optimization, not a license to lose connectors.</summary>
+        [TestMethod]
+        public void LayoutPlanWeightsParallelCrossingsAndRetainsTheOriginalSeed()
+        {
+            (int, int)[] pairs = { (1, 2), (1, 4), (2, 3), (2, 5), (5, 1), (5, 2), (5, 4) };
+            LayoutPlanner.Page page = PlanPage(5, pairs);
+            string before = JsonSerializer.Serialize(page);
+            LayoutPlanner.Placement original = LayoutPlanner.Generate(new[] { page }, 0, 0).Pages.Single();
+            LayoutPlanner.Placement parallel = LayoutPlanner.Generate(new[] { PlanPage(5, pairs.Concat(pairs).ToArray()) }, 0, 0).Pages.Single();
+            Assert.AreEqual(1, original.Crossings);
+            Assert.AreEqual(4 * original.Crossings, parallel.Crossings);
+            Assert.AreEqual(2 * original.Length, parallel.Length);
+            var result = LayoutPlanner.Generate(new[] { page }, 8, 0);
+            Assert.IsNotNull(result.Baseline);
+            Assert.AreEqual(JsonSerializer.Serialize(original), JsonSerializer.Serialize(result.Baseline.Single()));
+            Assert.AreEqual(0, result.Pages.Single().Crossings);
+            Assert.AreEqual(before, JsonSerializer.Serialize(page));
+        }
+
+        /// <summary>Size-constrained planning wraps or compacts without losing or overlapping shapes.</summary>
+        [TestMethod]
+        public void LayoutPlanFitsDenseMembershipWithinTheCanvas()
+        {
+            LayoutPlanner.Page page = new LayoutPlanner.Page
+            {
+                Boundaries = new[] { new LayoutPlanner.Shape { Id = "B", Name = "Shared boundary" } },
+                Elements = Enumerable.Range(1, 128).Select(i => new LayoutPlanner.Shape { Id = $"P{i}", Name = $"Worker {i}", ParentId = "B" }).ToArray(),
+                Flows = Enumerable.Range(1, 12).Select(i => new LayoutPlanner.Flow
+                {
+                    Id = $"F{i}",
+                    Name = $"Send item {i}",
+                    SourceId = "P1",
+                    TargetId = $"P{2 + (i % 4)}",
+                }).ToArray(),
+            };
+            LayoutPlanner.Placement placement = LayoutPlanner.Generate(new[] { page }, 0, 0).Pages.Single();
+            Assert.AreEqual(page.Elements.Count + 1, placement.Boxes.Count);
+            double[] outer = placement.Boxes["B"];
+            Assert.IsTrue(outer[0] + outer[2] <= 1890 && outer[1] + outer[3] <= 2090);
+            double[][] boxes = page.Elements.Select(item => placement.Boxes[item.Id]).ToArray();
+            for (int index = 0; index < boxes.Length; index++)
+            {
+                double[] box = boxes[index];
+                Assert.IsTrue(box[0] > outer[0] && box[1] > outer[1] + 24);
+                Assert.IsTrue(box[0] + box[2] < outer[0] + outer[2] && box[1] + box[3] < outer[1] + outer[3]);
+                foreach (double[] other in boxes.Take(index))
+                {
+                    Assert.IsTrue(box[0] + box[2] <= other[0] || other[0] + other[2] <= box[0]
+                        || box[1] + box[3] <= other[1] || other[1] + other[3] <= box[1]);
+                }
+            }
+        }
+
+        /// <summary>Reject invalid topology and option mixing before emitting partial geometry.</summary>
+        [TestMethod]
+        public void LayoutPlanRefusesInvalidTopologyAndMixedModes()
+        {
+            string path = Path.Join(this.WorkingDirectory, "bad.json");
+            foreach (string page in new[]
+            {
+                """{"id":"a","boundaries":[],"elements":[{"id":"p","name":"P","parentId":"missing"}],"flows":[]}""",
+                """{"id":"a","boundaries":[{"id":"b","name":"B","parentId":"b"}],"elements":[],"flows":[]}""",
+                """{"id":"a","boundaries":[],"elements":[{"id":"p","name":"P"},{"id":"p","name":"Q"}],"flows":[]}""",
+                """{"id":"a","boundaries":[],"elements":[],"flows":[{"id":"f","name":"F","sourceId":"p","targetId":"q"}]}""",
+                """{"id":"a","boundaries":[],"elements":[],"flows":[],"unexpected":true}""",
+            })
+            {
+                string json = "{\"pages\":[" + page + "]}";
+                File.WriteAllText(path, json);
+                Assert.AreEqual((1, string.Empty), Capture(() => Program.Main(new[] { "layout", "--plan", path, "--json" })));
+                Assert.AreEqual(json, File.ReadAllText(path));
+            }
+
+            File.WriteAllText(path, """{"pages":[{"id":"","boundaries":[],"elements":[],"flows":[]}]}""");
+            foreach (string option in new[] { "--labels", "--check", "--page=1", "--restarts=-1", "--restarts=65", "--seed=x" })
+            {
+                Assert.AreEqual(1, Capture(() => Program.Main(new[] { "layout", "--plan", path, option })).Exit);
+            }
+
+            Assert.AreEqual(1, Capture(() => Program.Main(new[] { "layout", path, "--restarts=1" })).Exit);
+        }
+
+        private static LayoutPlanner.Page PlanPage(int count, (int From, int To)[] edges)
+        {
+            return new LayoutPlanner.Page
+            {
+                Elements = Enumerable.Range(1, count).Select(i => new LayoutPlanner.Shape { Id = $"P{i}", Name = $"Node {i}" }).ToArray(),
+                Flows = edges.Select((pair, i) => new LayoutPlanner.Flow { Id = $"F{i}", Name = "hop", SourceId = $"P{pair.From}", TargetId = $"P{pair.To}" }).ToArray(),
+            };
+        }
+
         private static string Geometry(ThreatModel model)
         {
             return JsonSerializer.Serialize(model.DrawingSurfaceList.Select(surface => new

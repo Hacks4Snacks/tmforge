@@ -81,7 +81,9 @@ and tables give the stable ID after the name, as in `Submit order (F7)`.
 A flow is one architectural handoff. Equivalent operations can reuse it. Parallel-flow warnings prompt
 review, not consolidation: identical STRIDE decisions do not make different transfers equivalent.
 A boundary whose members all belong to another is drawn inside it, on any axis. The layout reports any
-membership it cannot draw and never leaves a boundary empty.
+membership it cannot draw and never leaves a boundary empty. Both initial layout and previews require a
+tmforge CLI with `layout --plan`. The Python adapter maps evidence-backed membership to the engine and
+checks the resulting manifest; it does not run a second placement algorithm.
 
 ## CLI setup for diagrams
 
@@ -132,6 +134,16 @@ Strider loads procedures by task:
   layout checks, suppressions, nested quoting, no-op rebuilds, and troubleshooting.
 
 ## Local development
+
+When testing unreleased layout changes, use the CLI built from the same checkout. A cached release
+without `layout --plan` cannot preview the new geometry. From the repository root:
+
+```bash
+dotnet build src/ThreatModelForge.Cli/ThreatModelForge.Cli.csproj -c Release
+python3 -B plugins/tmforge/skills/strider-threat-modeling/scripts/layout.py \
+  plugins/tmforge/skills/strider-threat-modeling/assets/analysis.example.json \
+  --tmforge 'dotnet out/Release-x64/ThreatModelForge.Cli/net10.0/tmforge.dll' --json
+```
 
 To try a checkout in VS Code, add its nested plugin directory to `chat.pluginLocations`
 and start a new session. For local marketplace installation tests, isolate

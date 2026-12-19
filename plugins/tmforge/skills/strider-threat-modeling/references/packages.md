@@ -99,15 +99,19 @@ Lay out the primary path in one direction, side branches nearby, with clear labe
 pages only where no material connector would be cut. Inspect each affected native view at normal reading size.
 Do not rename, merge, remove or flatten semantic content to fix geometry. Record reasons for exceptions.
 
-The [layout generator](../scripts/layout.py) packs page-local rows and columns including nested boundary titles
-and padding. It draws a boundary inside another when all its members belong to both, on any axis, and each
-element in its innermost boundary. Set each manifest element's `boundary` to that innermost boundary; the
+The [layout adapter](../scripts/layout.py) sends the selected pages' IDs, displayed labels, containment and
+directed endpoints to `tmforge layout --plan`. Pass the complete approved `--tmforge` command for **every**
+preview and refresh. A CLI without `--plan` cannot generate layout. Do not fall back to a Python search.
+The engine packs nested boundaries with title space and padding. The adapter nests a boundary inside
+another when all its members belong to both, on any axis, and assigns each element to its innermost
+boundary. Set each manifest element's `boundary` to that innermost boundary; the
 refresh names it when they differ. Where two boundaries share only some members the generator warns which
 memberships it cannot draw, and fails if a boundary would be left empty.
 `--manifest model.tm.json --out candidate.tm.json` preserves controls, stencils and direction;
 `--page PG1` selects a preview. Prefer compact rectangles; 3:1 is a soft preference, not an architectural rule.
-Preview and unseeded generation need no CLI. Restarts with manifest output require `--tmforge`; native comparison
-keeps the unseeded layout on worse crossings, labels, dimensions or per-page soft proportion/routing cost.
+`--restarts` selects up to 64 additional seeded starting layouts. One planning call returns the best preview
+and the unseeded baseline. Manifest refresh checks the serialized candidate; on a restart it keeps the baseline
+on worse crossings, labels, dimensions or per-page soft proportion/routing cost.
 Previews can invert after serialization. Check with the [layout checker](../scripts/check_layout.py). Preview
 warnings exit `0`; `--strict` exits `1` without writing `--out`; input/evaluation errors exit `2`. For correct
 shape placement use the native skill's labels-only workflow.

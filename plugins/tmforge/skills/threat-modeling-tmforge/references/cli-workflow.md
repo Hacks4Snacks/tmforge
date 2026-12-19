@@ -215,14 +215,15 @@ Consequences for authoring:
   of shapes, boundary titles, and arrowheads. Separate parallel or opposing routes if their labels could be swapped
   without the reader noticing; a clean overlap count alone cannot establish that the diagram reads correctly.
 - **The flow name is a label, not a sentence.** Write a terse phrase, after the display ID (stable ID by default) unless the ledger labels by name. Keep the bare phrase in the ledger and the why in `reviewContext`, backed by the object's `evidenceIds`. The matching manifest key is `props.ReviewContext`; keep the same text on the same alias. Ordinary layout preserves properties. For a ledger-owned narrative, add `--sync-review-context` to `layout.py --manifest` to copy it and clear that key wherever the ledger omits it.
-- **Derive geometry; do not invent it.** The layout generator provided by the loaded `strider-threat-modeling` skill recursively
-  packs the existing boundary tree into rows/columns, reserves title space and padding, sizes column gaps from labels,
-  and wraps complete columns into rows. Follow the loaded core skill's human-review layout policy:
+- **Derive geometry; do not invent it.** Use the `strider-threat-modeling` skill's `layout.py` adapter with
+  the same approved `--tmforge` command for previews and manifests. It maps ledger membership and label style
+  to `tmforge layout --plan`. The engine packs nested groups, reserves title space, sizes gaps from labels,
+  and wraps complete columns into rows. Follow the core skill's human-review layout policy:
   proportions are a soft preference considered alongside routing, not permission to simplify the architecture.
   Canvas limits and label clearance precede the combined crossing/proportion cost and connector length.
   Preview warnings are stderr diagnostics with exit `0`, so subprocess `check=True` is supported.
   Add `--strict` to return `1` on warnings; malformed input returns `2`. Seeded restarts explore alternate automatic
-  cycle-breaking/layering, within-group order and grid widths; explicitly supplied root columns stay fixed. Equal output across seeds
+  cycle-breaking/layering, within-group order and grid widths. Equal output across seeds
   means no better candidate was found, not that the remaining crossings are unavoidable. More restarts may not help.
 - **Let tmforge place new labels, then verify.** CLI authoring and structural `.tm7` exports try to place new flow
   labels clear of shapes and other labels by adjusting curve handles. This is not a guarantee that every label fits.
@@ -247,8 +248,8 @@ Consequences for authoring:
 For an existing alias-keyed manifest, refresh geometry without rewriting its controls or stencil selections:
 
 ```bash
-python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.json --manifest model.tm.json --out candidate.tm.json
-python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.json --page PG1 --json
+python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.json --tmforge '<complete command>' --manifest model.tm.json --out candidate.tm.json
+python3 <strider-threat-modeling-skill-directory>/scripts/layout.py analysis.json --tmforge '<complete command>' --page PG1 --json
 ```
 
 The refresh maps ledger page IDs to manifest `pages[].alias` and `page` on boundaries/elements. It updates all pages;
@@ -257,8 +258,8 @@ each page's alias-to-box map, geometry and warnings. A single unnamed page has `
 Manifest refresh refuses inventory, name or endpoint mismatches and preserves properties. With `--strict`,
 warnings leave an existing output untouched.
 
-Preview improvements can become worse native diagrams. For `--manifest` with `--restarts`, pass the same selected
-CLI via `--tmforge '<complete command>'`. The generator applies unseeded and restarted candidates in temporary
+Preview improvements can become worse native diagrams. With `--manifest` the adapter applies the candidate in a
+temporary directory. With `--restarts` it compares the unseeded and restarted candidates in temporary
 directories and uses the native layout checker. Restarted output must pass and improve without worsening crossings,
 label obstructions, width, height or the combined proportion/crossing cost on any page; otherwise the unseeded candidate
 is emitted. The checker reports each boundary's aspect ratio and per-page maxima; the comparison includes proportion
@@ -275,7 +276,7 @@ that flag after confirming the edit does not affect generated properties. The co
 still run. There is no universal manifest-relevant ledger projection for custom commands: evidence changes can
 alter encoded controls, and generators can also depend on external files or configuration.
 
-`tmforge layout` rearranges the whole diagram. Newer versions are trust-boundary aware — every component keeps the
+Without `--plan`, `--labels` or `--check`, `tmforge layout` rearranges the whole diagram. Newer versions are trust-boundary aware — every component keeps the
 boundary it was inside, each boundary is resized around its members, and columns wrap instead of running off the
 canvas — but older ones move elements while leaving boundaries where they are, which lands elements outside the
 boundary they belong to and is a semantic regression, not a cosmetic one. Do not assume which you have: run

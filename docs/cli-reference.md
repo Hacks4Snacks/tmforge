@@ -590,6 +590,39 @@ tmforge layout payments.tm7 --labels          # keep the authored geometry, fix 
 tmforge layout payments.tm7 --check --json    # gate on legibility
 ```
 
+#### Initial placement from topology
+
+`tmforge layout --plan <topology.json|-> [--restarts <0..64>] [--seed <n>] [--json]` is read-only.
+Use it **before** a diagram has coordinates. It does not open or rewrite a `.tm7`, manifest or analysis
+ledger. Supply a topology file or use `-` for standard input:
+
+```json
+{
+  "pages": [{
+    "id": "PG1",
+    "boundaries": [{"id": "TB1", "name": "Service"}],
+    "elements": [
+      {"id": "A1", "name": "Caller"},
+      {"id": "P1", "name": "Handler", "parentId": "TB1"}
+    ],
+    "flows": [{"id": "F1", "name": "Submit order", "sourceId": "A1", "targetId": "P1"}]
+  }]
+}
+```
+
+Give each shape or flow a unique ID on its page. `parentId` on a shape names its immediate enclosing
+boundary, not a set of possible memberships. Use the actual displayed names for label sizing.
+Strider projects these fields from the ledger; its source of truth remains `analysis.json`.
+
+`--json` returns `data.pages[]` in input order. Each result contains `id`, `boxes` keyed by shape ID
+(`[x, y, width, height]`), predicted straight-line `crossings`, total Manhattan `length` and `warnings`.
+With restarts, `data.baseline` also contains the unseeded placements. A fixed seed makes the additional
+search repeatable. The planner bounds the number of trials, considers swaps and grid widths, and tries
+compact label-sized shapes if the normal layout overflows. For dense layouts it checks finalists with
+the native label placer and uses free space within the same boundaries to resolve collisions. Straight-line
+warnings may differ from the curves in the saved model. Always check membership and run `layout --check`
+on the result of `apply`.
+
 A flow's name is drawn as a **single unwrapped line** centred on its connector, so a long name needs
 far more room than the flow it names — at the tool's default font a fifty-character name is wider
 than a typical trust boundary. `tmforge apply` places labels as well as it can, but placement cannot

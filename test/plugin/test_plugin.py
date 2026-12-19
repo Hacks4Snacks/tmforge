@@ -3254,6 +3254,8 @@ class PackageContractTests(unittest.TestCase):
                     str(source),
                     "--out",
                     str(candidate),
+                    "--tmforge",
+                    shlex.join(invocation),
                 ]
             )
             run(
@@ -4143,14 +4145,152 @@ class FlowLabelSpacingTests(unittest.TestCase):
         self.layout = importlib.util.module_from_spec(spec)
         with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
             spec.loader.exec_module(self.layout)
-        self.members = {"left": ["P1"], "middle": ["P2"], "right": ["P3"]}
-        self.columns = [["left"], ["middle"], ["right"]]
-        self.elements: list[dict[str, Any]] = [
-            {"id": alias, "boundaryIds": [group]}
-            for group, aliases in self.members.items()
-            for alias in aliases
-        ]
-        self.flow = {"id": "F1", "name": "x" * 150, "sourceId": "P1", "targetId": "P3"}
+
+    def native_cli(self) -> str:
+        invocation = os.environ.get("TMFORGE_PLUGIN_TEST_CLI")
+        if not invocation:
+            self.skipTest("opt-in real CLI layout plan")
+        return invocation
+
+    def native_layouts(self, document, **options):
+        return self.layout.plan_pages(
+            document, shlex.split(self.native_cli()), **options
+        )[0]
+
+    def test_planner_gets_only_projected_geometry_and_visible_labels(self) -> None:
+        document = {
+            "labelStyle": "name",
+            "boundaries": [
+                {"id": "TB1", "name": "Site"},
+                {"id": "TB2", "name": "Service"},
+            ],
+            "elements": [
+                {"id": "P1", "name": "First", "boundaryIds": ["TB1"]},
+                {"id": "P2", "name": "Second", "boundaryIds": ["TB1", "TB2"]},
+            ],
+            "flows": [
+                {
+                    "id": "F1",
+                    "name": "Notify",
+                    "sourceId": "P1",
+                    "targetId": "P2",
+                    "reviewContext": "private",
+                }
+            ],
+            "evidence": [{"claim": "private"}],
+        }
+        original = copy.deepcopy(document)
+        topology, warnings = self.layout.project_page("", document)
+        self.assertEqual(warnings, [])
+        self.assertEqual(topology["boundaries"][1]["parentId"], "TB1")
+        self.assertEqual(topology["elements"][1]["parentId"], "TB2")
+        self.assertEqual(topology["flows"][0]["name"], "Notify")
+        self.assertNotIn("private", json.dumps(topology))
+        self.assertEqual(document, original)
+        document["labelStyle"] = "id-and-name"
+        document["flows"][0].update(id="F111", displayId="F1")
+        topology, _ = self.layout.project_page("", document)
+        self.assertEqual(topology["flows"][0]["name"], "F1: Notify")
+        self.assertEqual(topology["flows"][0]["id"], "F111")
+
+    def test_one_selected_process_produces_restarted_and_unseeded_pages(self) -> None:
+        document = {
+            "pages": [{"id": "PG1", "name": "A"}, {"id": "PG2", "name": "B"}],
+            "elements": [{"id": "P1", "pageId": "PG1"}, {"id": "P2", "pageId": "PG2"}],
+            "flows": [],
+        }
+        invocation = [sys.executable, "/chosen cli/launcher.py", "--"]
+
+        def run(command, **kwargs):
+            self.assertEqual(command[: len(invocation)], invocation)
+            self.assertEqual(
+                command[len(invocation) :],
+                ["layout", "--plan", "-", "--json", "--restarts", "8", "--seed", "7"],
+            )
+            self.assertEqual(
+                [p["id"] for p in json.loads(kwargs["input"])["pages"]], ["PG1", "PG2"]
+            )
+            pages = [
+                {
+                    "id": "PG1",
+                    "boxes": {"P1": [40, 40, 190, 70]},
+                    "length": 0,
+                    "crossings": 0,
+                    "warnings": [],
+                },
+                {
+                    "id": "PG2",
+                    "boxes": {"P2": [40, 40, 190, 70]},
+                    "length": 0,
+                    "crossings": 0,
+                    "warnings": [],
+                },
+            ]
+            baseline = copy.deepcopy(pages)
+            baseline[1]["boxes"]["P2"][0] = 60
+            data = {"pages": pages, "baseline": baseline}
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                json.dumps({"schemaVersion": 1, "command": "layout", "data": data}),
+                "",
+            )
+
+        with patch.object(self.layout.subprocess, "run", side_effect=run) as native:
+            layouts, baseline = self.layout.plan_pages(document, invocation, 8, 7)
+        native.assert_called_once()
+        self.assertEqual(layouts[1]["width"], 230)
+        self.assertEqual(baseline[1]["width"], 250)
+
+    def test_missing_or_malformed_native_plans_never_replace_output(self) -> None:
+        page = {
+            "id": "",
+            "boxes": {"P1": [1, 2, 190, 70]},
+            "length": 0,
+            "crossings": 0,
+            "warnings": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            ledger, manifest = root / "analysis.json", root / "model.tm.json"
+            ledger.write_text(json.dumps({"elements": [{"id": "P1", "name": "API"}]}))
+            original = '{"elements":[{"alias":"P1","name":"P1: API"}]}'
+            manifest.write_text(original)
+            args = [
+                "layout.py",
+                str(ledger),
+                "--manifest",
+                str(manifest),
+                "--out",
+                str(manifest),
+                "--tmforge",
+                "selected",
+            ]
+            for data in (
+                None,
+                {},
+                {"pages": []},
+                {"pages": [{**page, "id": "wrong"}]},
+                {"pages": [{**page, "boxes": {}}]},
+                {"pages": [{**page, "boxes": {"P1": [1, 2, -3, 4]}}]},
+            ):
+                response = json.dumps(
+                    {"schemaVersion": 1, "command": "layout", "data": data}
+                )
+                result = subprocess.CompletedProcess(
+                    [], 1 if data is None else 0, response, "unknown option"
+                )
+                with (
+                    self.subTest(data=data),
+                    patch.object(
+                        self.layout.subprocess, "run", return_value=result
+                    ) as native,
+                    patch.object(sys, "argv", args),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(self.layout.main(), 2)
+                    native.assert_called_once()
+                    self.assertEqual(manifest.read_text(), original)
 
     def test_tall_boundary_uses_multiple_columns_without_changing_the_inventory(
         self,
@@ -4163,7 +4303,7 @@ class FlowLabelSpacingTests(unittest.TestCase):
             "flows": [],
         }
         original = copy.deepcopy(document)
-        layout = self.layout.compute_pages(document)[0]
+        layout = self.native_layouts(document)[0]
         boxes = layout["boxes"]
         self.assertEqual(
             set(boxes), {"TB1", *(item["id"] for item in document["elements"])}
@@ -4172,10 +4312,10 @@ class FlowLabelSpacingTests(unittest.TestCase):
             len({boxes[item["id"]][0] for item in document["elements"]}), 1
         )
         self.assertLessEqual(layout["maxBoundaryAspect"], 3.0)
-        self.assertLessEqual(layout["width"], self.layout.MAX_CANVAS_X)
-        self.assertLessEqual(layout["height"], self.layout.MAX_CANVAS_Y)
+        self.assertLessEqual(layout["width"], check_layout.MAX_CANVAS_X)
+        self.assertLessEqual(layout["height"], check_layout.MAX_CANVAS_Y)
         self.assertEqual(document, original)
-        self.assertEqual(self.layout.compute_pages(document), [layout])
+        self.assertEqual(self.native_layouts(document), [layout])
 
     def test_nested_packing_preserves_ancestors_membership_and_header_clearance(
         self,
@@ -4211,7 +4351,7 @@ class FlowLabelSpacingTests(unittest.TestCase):
             ],
         }
         original = copy.deepcopy(document)
-        layout = self.layout.compute_pages(document)[0]
+        layout = self.native_layouts(document)[0]
         boxes = layout["boxes"]
         self.assertEqual(
             set(boxes),
@@ -4242,14 +4382,15 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 continue
             x, y, width, height = boxes[item["id"]]
             px, py, parent_width, parent_height = boxes[parent_id]
-            self.assertGreaterEqual(x, px + self.layout.PAD)
-            self.assertGreaterEqual(y, py + self.layout.PAD + self.layout.HEADER_H)
-            self.assertLessEqual(x + width, px + parent_width - self.layout.PAD)
-            self.assertLessEqual(y + height, py + parent_height - self.layout.PAD)
+            self.assertGreaterEqual(x, px + 30)
+            self.assertGreaterEqual(y, py + 60)
+            self.assertLessEqual(x + width, px + parent_width - 30)
+            self.assertLessEqual(y + height, py + parent_height - 30)
         for boundary in document["boundaries"]:
             self.assertGreaterEqual(
                 boxes[boundary["id"]][2],
-                self.layout._label_width(boundary) + 2 * self.layout.PAD,
+                len(f"{boundary['id']}: {boundary['name']}") * check_layout.LABEL_CHAR_W
+                + 60,
             )
         manifest = {
             "boundaries": [
@@ -4305,7 +4446,7 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 {"id": "F1", "name": "Notify", "sourceId": "P1", "targetId": "P2"}
             ],
         }
-        layout = self.layout.compute_pages(document)[0]
+        layout = self.native_layouts(document)[0]
         self.assertEqual(layout["warnings"], [])
         boxes = layout["boxes"]
         geometry = {
@@ -4363,7 +4504,7 @@ class FlowLabelSpacingTests(unittest.TestCase):
         document["elements"].append(
             {"id": "P4", "name": "Probe", "boundaryIds": ["TB2"]}
         )
-        partial = self.layout.compute_pages(document)[0]
+        partial = self.native_layouts(document)[0]
         self.assertTrue(
             any(
                 item.startswith(
@@ -4377,7 +4518,7 @@ class FlowLabelSpacingTests(unittest.TestCase):
         document["elements"][2]["boundaryIds"] = ["TB3", "TB2"]
         document["elements"][3]["boundaryIds"] = ["TB3"]
         with self.assertRaisesRegex(ValueError, "boundary TB2 would be drawn empty"):
-            self.layout.compute_pages(document)
+            self.native_layouts(document)
 
     def test_generated_layouts_satisfy_the_checker_for_arbitrary_memberships(
         self,
@@ -4409,7 +4550,7 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 )
             document = {"boundaries": boundaries, "elements": elements, "flows": []}
             try:
-                boxes = self.layout.compute_pages(document)[0]["boxes"]
+                boxes = self.native_layouts(document)[0]["boxes"]
             except ValueError as error:
                 self.assertIn("would be drawn empty", str(error))
                 refused += 1
@@ -4431,28 +4572,6 @@ class FlowLabelSpacingTests(unittest.TestCase):
         self.assertGreater(drawn, 100)
         self.assertGreater(refused, 0)
 
-    def test_nonadjacent_label_increases_all_spanned_gaps(self) -> None:
-        gaps = self.layout.column_gaps(self.members, self.columns, [self.flow])
-        self.assertEqual(gaps, [384.0, 384.0])
-        boxes, _ = self.layout.compute(self.elements, [self.flow], columns=self.columns)
-        clear_span = boxes["P3"][0] - (boxes["P1"][0] + boxes["P1"][2])
-        self.assertGreaterEqual(clear_span, self.layout._label_width(self.flow))
-
-    def test_reverse_flow_uses_the_same_gaps(self) -> None:
-        reverse = {**self.flow, "sourceId": "P3", "targetId": "P1"}
-        self.assertEqual(
-            self.layout.column_gaps(self.members, self.columns, [reverse]),
-            self.layout.column_gaps(self.members, self.columns, [self.flow]),
-        )
-
-    def test_label_width_uses_the_display_id_without_changing_identity(self) -> None:
-        flow = {**self.flow, "id": "F12345", "displayId": "F1"}
-        original = copy.deepcopy(flow)
-        self.assertEqual(
-            self.layout._label_width(flow), self.layout._label_width(self.flow)
-        )
-        self.assertEqual(flow, original)
-
     def test_name_labels_measure_and_require_the_name_alone(self) -> None:
         document = {
             "labelStyle": "name",
@@ -4465,11 +4584,11 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 {"id": "F1", "name": "x" * 40, "sourceId": "P1", "targetId": "P2"}
             ],
         }
-        layouts = self.layout.compute_pages(document)
+        layouts = self.native_layouts(document)
         prefixed = {key: document[key] for key in ("boundaries", "elements", "flows")}
         self.assertEqual(
-            self.layout.compute_pages(prefixed)[0]["width"] - layouts[0]["width"],
-            len("F1: ") * self.layout.LABEL_CHAR_W,
+            self.native_layouts(prefixed)[0]["width"] - layouts[0]["width"],
+            len("F1: ") * check_layout.LABEL_CHAR_W,
         )
         manifest = {
             "elements": [
@@ -4483,33 +4602,6 @@ class FlowLabelSpacingTests(unittest.TestCase):
         manifest["flows"][0]["name"] = "F1: " + "x" * 40
         with self.assertRaisesRegex(ValueError, "without an ID"):
             self.layout.manifest_with_layout(document, manifest, layouts)
-
-    def test_adjacent_and_overlapping_flows_remain_order_independent(self) -> None:
-        adjacent = {**self.flow, "targetId": "P2", "name": "x" * 50}
-        self.assertEqual(
-            self.layout.column_gaps(self.members, self.columns, [adjacent]),
-            [318.0, 110.0],
-        )
-        self.assertEqual(
-            self.layout.column_gaps(self.members, self.columns, [adjacent, self.flow]),
-            self.layout.column_gaps(self.members, self.columns, [self.flow, adjacent]),
-        )
-
-    def test_short_same_column_and_unknown_flows_preserve_minimum_gaps(self) -> None:
-        flows = [
-            {**self.flow, "name": "short"},
-            {**self.flow, "targetId": "P1"},
-            {**self.flow, "targetId": "missing"},
-        ]
-        self.assertEqual(
-            self.layout.column_gaps(self.members, self.columns, flows), [110.0, 110.0]
-        )
-
-    def test_gap_cap_is_preserved_for_oversized_labels(self) -> None:
-        huge = {**self.flow, "name": "x" * 1000}
-        self.assertEqual(
-            self.layout.column_gaps(self.members, self.columns, [huge]), [420.0, 420.0]
-        )
 
     def test_six_columns_wrap_without_dropping_shapes_or_memberships(self) -> None:
         elements = [
@@ -4525,13 +4617,18 @@ class FlowLabelSpacingTests(unittest.TestCase):
             for index in range(1, 6)
         ]
         original = copy.deepcopy((elements, flows))
-        boxes, score = self.layout.compute(elements, flows)
+        document = {
+            "boundaries": [{"id": f"TB{i}"} for i in range(1, 7)],
+            "elements": elements,
+            "flows": flows,
+        }
+        boxes = self.native_layouts(document)[0]["boxes"]
         self.assertEqual(len(boxes), 12)
         self.assertLessEqual(
-            max(box[0] + box[2] for box in boxes.values()), self.layout.MAX_CANVAS_X
+            max(box[0] + box[2] for box in boxes.values()), check_layout.MAX_CANVAS_X
         )
         self.assertLessEqual(
-            max(box[1] + box[3] for box in boxes.values()), self.layout.MAX_CANVAS_Y
+            max(box[1] + box[3] for box in boxes.values()), check_layout.MAX_CANVAS_Y
         )
         self.assertGreater(boxes["TB6"][1], boxes["TB1"][1] + boxes["TB1"][3])
         for element in elements:
@@ -4542,7 +4639,7 @@ class FlowLabelSpacingTests(unittest.TestCase):
             self.assertLessEqual(child[0] + child[2], parent[0] + parent[2])
             self.assertLessEqual(child[1] + child[3], parent[1] + parent[3])
         self.assertEqual((elements, flows), original)
-        self.assertEqual(self.layout.compute(elements, flows), (boxes, score))
+        self.assertEqual(self.native_layouts(document)[0]["boxes"], boxes)
 
     def test_slot_permutation_prefers_clear_labels_over_shorter_edges(self) -> None:
         members = {"left": ["P1", "P2"], "middle": ["P3", "P4"], "right": ["P5", "P6"]}
@@ -4552,15 +4649,21 @@ class FlowLabelSpacingTests(unittest.TestCase):
             for alias in aliases
         ]
         flows = [{"id": "F1", "name": "request", "sourceId": "P1", "targetId": "P5"}]
-        columns = [[group] for group in members]
-        before = self.layout._place(members, members, columns)
-        self.assertTrue(self.layout.label_obstructions(elements, flows, before))
-        boxes, score = self.layout.compute(elements, flows, columns=columns)
-        self.assertEqual(self.layout.label_obstructions(elements, flows, boxes), [])
-        self.assertEqual(score[0], 0)
-        self.assertEqual(
-            self.layout.compute(elements, flows, columns=columns), (boxes, score)
+        flows.extend(
+            [
+                {"id": "F2", "name": "first", "sourceId": "P1", "targetId": "P3"},
+                {"id": "F3", "name": "next", "sourceId": "P3", "targetId": "P5"},
+            ]
         )
+        document = {
+            "boundaries": [{"id": name} for name in members],
+            "elements": elements,
+            "flows": flows,
+        }
+        result = self.native_layouts(document)[0]
+        self.assertFalse(result["warnings"])
+        self.assertEqual(result["crossings"], 0)
+        self.assertNotEqual(result["boxes"]["P1"][1], result["boxes"]["P5"][1])
 
     def test_seeded_restarts_explore_cycle_layerings_without_mutating_topology(
         self,
@@ -4578,31 +4681,14 @@ class FlowLabelSpacingTests(unittest.TestCase):
             for index in range(1, 5)
         ]
         original = copy.deepcopy((elements, flows))
-        derive = self.layout.derive_columns
-        visited: list[list[list[str]]] = []
-
-        def record(*args, **kwargs):
-            columns = derive(*args, **kwargs)
-            visited.append(columns)
-            return columns
-
-        with patch.object(self.layout, "derive_columns", side_effect=record):
-            result = self.layout.compute(elements, flows, restarts=8, seed=7)
-        self.assertEqual(len(visited), 9)
-        self.assertGreater(
-            len({tuple(tuple(column) for column in columns) for columns in visited}), 1
-        )
-        self.assertEqual(
-            self.layout.compute(elements, flows, restarts=8, seed=7), result
-        )
+        document = {
+            "boundaries": [{"id": f"TB{i}"} for i in range(1, 5)],
+            "elements": elements,
+            "flows": flows,
+        }
+        result = self.native_layouts(document, restarts=8, seed=7)
+        self.assertEqual(self.native_layouts(document, restarts=8, seed=7), result)
         self.assertEqual((elements, flows), original)
-        columns = [[f"TB{index}"] for index in range(1, 5)]
-        with patch.object(self.layout, "derive_columns") as derive_fixed:
-            fixed = self.layout.compute(
-                elements, flows, columns=columns, restarts=8, seed=7
-            )
-        derive_fixed.assert_not_called()
-        self.assertEqual(fixed, self.layout.compute(elements, flows, columns=columns))
 
     def test_restarts_improve_a_fixed_layering_local_minimum(self) -> None:
         elements = [
@@ -4619,39 +4705,30 @@ class FlowLabelSpacingTests(unittest.TestCase):
             for index, (source, target) in enumerate(pairs, start=1)
         ]
         original = copy.deepcopy((elements, flows))
-        baseline, baseline_score = self.layout.compute(elements, flows)
-        self.assertEqual(baseline_score[0], 1)
-        self.assertEqual(self.layout.label_obstructions(elements, flows, baseline), [])
-        previous = (0, *baseline_score)
+        document = {
+            "boundaries": [{"id": f"TB{i}"} for i in range(1, 6)],
+            "elements": elements,
+            "flows": flows,
+        }
+        baseline = self.native_layouts(document)[0]
+        self.assertEqual(baseline["crossings"], 1)
+        self.assertEqual(baseline["warnings"], [])
+        previous = (0, baseline["crossings"], baseline["length"])
         for restarts in (1, 4, 8):
             with self.subTest(restarts=restarts):
-                boxes, score = self.layout.compute(
-                    elements, flows, restarts=restarts, seed=0
+                selected, original_pages = self.layout.plan_pages(
+                    document, shlex.split(self.native_cli()), restarts=restarts
                 )
-                current = (
-                    len(self.layout.label_obstructions(elements, flows, boxes)),
-                    *score,
-                )
+                self.assertEqual(original_pages, [baseline])
+                page = selected[0]
+                current = len(page["warnings"]), page["crossings"], page["length"]
                 self.assertLessEqual(current, previous)
                 self.assertEqual(
-                    self.layout.compute(elements, flows, restarts=restarts, seed=0),
-                    (boxes, score),
+                    self.native_layouts(document, restarts=restarts), selected
                 )
                 previous = current
         self.assertEqual(previous[:2], (0, 0))
         self.assertEqual((elements, flows), original)
-
-    def test_intermediate_shape_obstruction_is_reported(self) -> None:
-        boxes, _ = self.layout.compute(self.elements, [self.flow], columns=self.columns)
-        failures = self.layout.label_obstructions(self.elements, [self.flow], boxes)
-        self.assertTrue(any("overlaps P2" in failure for failure in failures), failures)
-        self.assertFalse(
-            any(
-                "overlaps P1" in failure or "overlaps P3" in failure
-                for failure in failures
-            ),
-            failures,
-        )
 
     def test_page_layouts_are_independent_and_selectable(self) -> None:
         document = {
@@ -4661,24 +4738,22 @@ class FlowLabelSpacingTests(unittest.TestCase):
             "flows": [],
         }
         original = copy.deepcopy(document)
-        layouts = self.layout.compute_pages(document)
+        layouts = self.native_layouts(document)
         self.assertEqual([layout["id"] for layout in layouts], ["PG1", "PG2"])
         self.assertEqual(set(layouts[0]["boxes"]), {"P1"})
         self.assertEqual(set(layouts[1]["boxes"]), {"P2"})
         self.assertEqual(layouts[0]["boxes"]["P1"], layouts[1]["boxes"]["P2"])
         for selector in ("PG2", "Build", "2"):
-            self.assertEqual(
-                self.layout.compute_pages(document, page=selector), [layouts[1]]
-            )
+            self.assertEqual(self.native_layouts(document, page=selector), [layouts[1]])
         with self.assertRaisesRegex(ValueError, "unknown or ambiguous page"):
-            self.layout.compute_pages(document, page="missing")
+            self.native_layouts(document, page="missing")
         self.assertEqual(document, original)
         document["flows"] = [{"id": "F1", "sourceId": "P1", "targetId": "P2"}]
         with self.assertRaisesRegex(ValueError, "different pages"):
-            self.layout.compute_pages(document)
+            self.native_layouts(document)
         document["flows"][0]["targetId"] = "missing"
         with self.assertRaisesRegex(ValueError, "declared elements"):
-            self.layout.compute_pages(document)
+            self.native_layouts(document)
 
     def test_cli_page_json_and_input_errors(self) -> None:
         document = {
@@ -4694,7 +4769,15 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 patch.object(
                     sys,
                     "argv",
-                    ["layout.py", str(ledger), "--json", "--page", "Runtime"],
+                    [
+                        "layout.py",
+                        str(ledger),
+                        "--json",
+                        "--page",
+                        "Runtime",
+                        "--tmforge",
+                        self.native_cli(),
+                    ],
                 ),
                 redirect_stdout(output),
                 redirect_stderr(errors),
@@ -4708,7 +4791,17 @@ class FlowLabelSpacingTests(unittest.TestCase):
                     ledger.write_text(content, encoding="utf-8")
                     output, errors = io.StringIO(), io.StringIO()
                     with (
-                        patch.object(sys, "argv", ["layout.py", str(ledger), "--json"]),
+                        patch.object(
+                            sys,
+                            "argv",
+                            [
+                                "layout.py",
+                                str(ledger),
+                                "--json",
+                                "--tmforge",
+                                self.native_cli(),
+                            ],
+                        ),
                         redirect_stdout(output),
                         redirect_stderr(errors),
                     ):
@@ -4813,7 +4906,15 @@ class FlowLabelSpacingTests(unittest.TestCase):
             ],
         }
         original = copy.deepcopy(manifest)
-        layouts = self.layout.compute_pages(document)
+        layouts = [
+            {
+                "boxes": {"P1": [70, 70, 190, 70], "P2": [430, 70, 190, 70]},
+                "warnings": [],
+                "id": "PG1",
+                "name": "Runtime",
+            },
+            {"boxes": {}, "warnings": [], "id": "PG2", "name": "Build"},
+        ]
         result = self.layout.manifest_with_layout(document, manifest, layouts)
         self.assertEqual(manifest, original)
         self.assertEqual(result["flows"], manifest["flows"])
@@ -4846,6 +4947,8 @@ class FlowLabelSpacingTests(unittest.TestCase):
             arguments = [
                 "layout.py",
                 str(ledger),
+                "--tmforge",
+                "selected-cli --",
                 "--manifest",
                 str(template),
                 "--out",
@@ -4853,6 +4956,12 @@ class FlowLabelSpacingTests(unittest.TestCase):
             ]
             with (
                 patch.object(sys, "argv", arguments),
+                patch.object(
+                    self.layout, "plan_pages", return_value=(layouts, layouts)
+                ),
+                patch.object(
+                    self.layout, "select_native_layout", return_value=(False, {})
+                ),
                 redirect_stdout(io.StringIO()),
                 redirect_stderr(io.StringIO()),
             ):
@@ -4870,7 +4979,10 @@ class FlowLabelSpacingTests(unittest.TestCase):
             warned[0]["warnings"] = ["fixture collision"]
             with (
                 patch.object(sys, "argv", [*arguments, "--strict"]),
-                patch.object(self.layout, "compute_pages", return_value=warned),
+                patch.object(self.layout, "plan_pages", return_value=(warned, warned)),
+                patch.object(
+                    self.layout, "select_native_layout", return_value=(False, {})
+                ),
                 redirect_stdout(io.StringIO()),
                 redirect_stderr(io.StringIO()),
             ):
@@ -4880,13 +4992,7 @@ class FlowLabelSpacingTests(unittest.TestCase):
             restarted_layouts = copy.deepcopy(layouts)
             box = restarted_layouts[0]["boxes"]["P1"]
             restarted_layouts[0]["boxes"]["P1"] = (box[0] + 20, *box[1:])
-            native_arguments = [
-                *arguments,
-                "--restarts",
-                "1",
-                "--tmforge",
-                "selected-cli --",
-            ]
+            native_arguments = [*arguments, "--restarts", "1"]
             baseline_report = {
                 "failures": [],
                 "crossings": 6,
@@ -4902,8 +5008,8 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 patch.object(sys, "argv", native_arguments),
                 patch.object(
                     self.layout,
-                    "compute_pages",
-                    side_effect=[restarted_layouts, layouts],
+                    "plan_pages",
+                    return_value=(restarted_layouts, layouts),
                 ),
                 patch.object(
                     self.layout,
@@ -4922,6 +5028,9 @@ class FlowLabelSpacingTests(unittest.TestCase):
             destination.write_text("previous candidate", encoding="utf-8")
             with (
                 patch.object(sys, "argv", native_arguments),
+                patch.object(
+                    self.layout, "plan_pages", return_value=(restarted_layouts, layouts)
+                ),
                 patch.object(
                     self.layout,
                     "native_layout_report",
@@ -5037,24 +5146,21 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 )
                 self.assertEqual(selected, expected)
 
-    def test_restarted_manifest_requires_native_validation_before_writing(self) -> None:
-        arguments = [
-            "layout.py",
-            "missing-analysis.json",
-            "--manifest",
-            "missing-manifest.json",
-            "--out",
-            "output.json",
-            "--restarts",
-            "64",
-        ]
-        with (
-            patch.object(sys, "argv", arguments),
-            redirect_stderr(io.StringIO()),
-            self.assertRaises(SystemExit) as raised,
+    def test_previews_and_manifest_generation_require_a_selected_native_cli(
+        self,
+    ) -> None:
+        for options in (
+            ["--json"],
+            ["--manifest", "model.tm.json", "--out", "output.json"],
         ):
-            self.layout.main()
-        self.assertEqual(raised.exception.code, 2)
+            with (
+                self.subTest(options=options),
+                patch.object(sys, "argv", ["layout.py", "analysis.json", *options]),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                self.layout.main()
+            self.assertEqual(raised.exception.code, 2)
 
     def test_native_evaluation_keeps_cli_and_writes_only_temporary_artifacts(
         self,
@@ -5113,19 +5219,31 @@ class FlowLabelSpacingTests(unittest.TestCase):
         flows = [
             {"id": "F2", "name": "hop", "sourceId": "P1", "targetId": "P2"},
             {"id": "F3", "name": "hop", "sourceId": "P2", "targetId": "P3"},
-            self.flow,
+            {"id": "F1", "name": "x" * 150, "sourceId": "P1", "targetId": "P3"},
         ]
         with tempfile.TemporaryDirectory() as directory:
             ledger = Path(directory) / "analysis.json"
             ledger.write_text(
-                json.dumps({"elements": self.elements, "flows": flows}),
+                json.dumps(
+                    {"elements": [{"id": f"P{i}"} for i in range(1, 4)], "flows": flows}
+                ),
                 encoding="utf-8",
             )
             for options in ([], ["--json"], ["--strict"], ["--json", "--strict"]):
                 with self.subTest(options=options):
                     output, errors = io.StringIO(), io.StringIO()
                     with (
-                        patch.object(sys, "argv", ["layout.py", str(ledger), *options]),
+                        patch.object(
+                            sys,
+                            "argv",
+                            [
+                                "layout.py",
+                                str(ledger),
+                                "--tmforge",
+                                self.native_cli(),
+                                *options,
+                            ],
+                        ),
                         redirect_stdout(output),
                         redirect_stderr(errors),
                     ):
@@ -5146,14 +5264,25 @@ class FlowLabelSpacingTests(unittest.TestCase):
             ledger.write_text(
                 json.dumps(
                     {
-                        "elements": self.elements[:2],
-                        "flows": [{**self.flow, "name": "short", "targetId": "P2"}],
+                        "elements": [{"id": "P1"}, {"id": "P2"}],
+                        "flows": [
+                            {
+                                "id": "F1",
+                                "sourceId": "P1",
+                                "name": "short",
+                                "targetId": "P2",
+                            }
+                        ],
                     }
                 ),
                 encoding="utf-8",
             )
             with (
-                patch.object(sys, "argv", ["layout.py", str(ledger)]),
+                patch.object(
+                    sys,
+                    "argv",
+                    ["layout.py", str(ledger), "--tmforge", self.native_cli()],
+                ),
                 redirect_stdout(io.StringIO()),
                 redirect_stderr(io.StringIO()),
             ):
