@@ -474,6 +474,50 @@ namespace ThreatModelForge.Cli.Tests
             Assert.AreEqual(before, JsonSerializer.Serialize(page));
         }
 
+        /// <summary>Reorder connected groups without letting the last restart change the original plan.</summary>
+        [TestMethod]
+        public void LayoutPlanRefinesGroupedFanInWithoutMovingMembersBetweenZones()
+        {
+            var workers = Enumerable.Range(4, 52);
+            var edges = workers.Select(i => (i, 1 + (i % 3)))
+                .Concat(workers.Where(i => i % 6 == 1).Select(i => (i, 1 + ((i + 1) % 3))))
+                .Concat(new[] { (1, 2), (2, 3), (3, 1) });
+            LayoutPlanner.Page page = new LayoutPlanner.Page
+            {
+                Boundaries = Enumerable.Range(1, 3).Select(i => new LayoutPlanner.Shape { Id = $"B{i}", Name = $"Zone {i}" }).ToArray(),
+                Elements = Enumerable.Range(1, 55).Select(i => new LayoutPlanner.Shape
+                {
+                    Id = $"P{i}",
+                    Name = $"Worker {i}",
+                    ParentId = $"B{1 + ((i - 1) % 3)}",
+                }).ToArray(),
+                Flows = edges.Select((pair, i) => new LayoutPlanner.Flow
+                {
+                    Id = $"F{i + 1}",
+                    Name = $"Send {i + 1}",
+                    SourceId = $"P{pair.Item1}",
+                    TargetId = $"P{pair.Item2}",
+                }).ToArray(),
+            };
+
+            var original = LayoutPlanner.Generate(new[] { page }, 0, 0).Pages.Single();
+            var restarted = LayoutPlanner.Generate(new[] { page }, 2, 7);
+            Assert.IsNotNull(restarted.Baseline);
+            Assert.AreEqual(JsonSerializer.Serialize(original), JsonSerializer.Serialize(restarted.Baseline.Single()));
+            Assert.IsTrue(original.Crossings < page.Flows.Count, "The initial grid had 130 crossings for 63 flows.");
+            foreach (var placement in restarted.Pages.Append(original))
+            {
+                foreach (var item in page.Elements)
+                {
+                    Assert.IsNotNull(item.ParentId);
+                    double[] outer = placement.Boxes[item.ParentId];
+                    double[] box = placement.Boxes[item.Id];
+                    Assert.IsTrue(box[0] >= outer[0] + 30 && box[1] >= outer[1] + 60);
+                    Assert.IsTrue(box[0] + box[2] <= outer[0] + outer[2] - 30 && box[1] + box[3] <= outer[1] + outer[3] - 30);
+                }
+            }
+        }
+
         /// <summary>Size-constrained planning wraps or compacts without losing or overlapping shapes.</summary>
         [TestMethod]
         public void LayoutPlanFitsDenseMembershipWithinTheCanvas()

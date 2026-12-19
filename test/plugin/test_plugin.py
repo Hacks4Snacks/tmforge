@@ -4157,6 +4157,53 @@ class FlowLabelSpacingTests(unittest.TestCase):
             document, shlex.split(self.native_cli()), **options
         )[0]
 
+    def test_fan_in_clears_crossings_on_the_saved_model_without_more_space(
+        self,
+    ) -> None:
+        cli = shlex.split(self.native_cli())
+        pairs = [(i, 13 + i % 3) for i in range(1, 13)] + [(3, 14), (6, 14), (8, 13)]
+        document = {
+            "labelStyle": "name",
+            "elements": [{"id": f"P{i}", "name": f"Worker {i}"} for i in range(1, 16)],
+            "flows": [
+                {
+                    "id": f"F{i}",
+                    "name": f"Send {i}",
+                    "sourceId": f"P{source}",
+                    "targetId": f"P{target}",
+                }
+                for i, (source, target) in enumerate(pairs, 1)
+            ],
+        }
+        manifest = {
+            "elements": [
+                {"alias": item["id"], "name": item["name"], "kind": "process"}
+                for item in document["elements"]
+            ],
+            "flows": [
+                {
+                    "alias": item["id"],
+                    "name": item["name"],
+                    "from": item["sourceId"],
+                    "to": item["targetId"],
+                }
+                for item in document["flows"]
+            ],
+        }
+        layouts = self.native_layouts(document)
+        candidate = self.layout.manifest_with_layout(document, manifest, layouts)
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = Path(directory).resolve() / "analysis.json"
+            ledger.write_text(json.dumps(document), encoding="utf-8")
+            report = self.layout.native_layout_report(candidate, ledger, cli)
+        self.assertEqual(report["failures"], [])
+        self.assertEqual(report["obstructedLabels"], 0)
+        self.assertEqual(report["crossings"], 0)
+        # The previous placement needed this much space and still had four crossings.
+        self.assertLessEqual(report["canvas"]["width"], 1415)
+        self.assertLessEqual(report["canvas"]["height"], 1104)
+        self.assertEqual(candidate["flows"], manifest["flows"])
+
     def test_planner_gets_only_projected_geometry_and_visible_labels(self) -> None:
         document = {
             "labelStyle": "name",

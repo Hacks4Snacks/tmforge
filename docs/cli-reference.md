@@ -618,10 +618,12 @@ Strider projects these fields from the ledger; its source of truth remains `anal
 (`[x, y, width, height]`), predicted straight-line `crossings`, total Manhattan `length` and `warnings`.
 With restarts, `data.baseline` also contains the unseeded placements. A fixed seed makes the additional
 search repeatable. The planner bounds the number of trials, considers swaps and grid widths, and tries
-compact label-sized shapes if the normal layout overflows. For dense layouts it checks finalists with
-the native label placer and uses free space within the same boundaries to resolve collisions. Straight-line
-warnings may differ from the curves in the saved model. Always check membership and run `layout --check`
-on the result of `apply`.
+compact label-sized shapes if the normal layout overflows. On label-clear grouped or compact layouts,
+the planner also tries moving shapes and exchanging sibling groups within the same footprint. It scores
+crossings between the actual attachment points and checks whether the resulting curves pass through
+unrelated shapes. These moves cannot increase the number of such obstructions or introduce label overlaps.
+The returned `crossings` still uses straight lines between centers, so it can differ from the saved model.
+Always check membership, trace the routes and run `layout --check` on the result of `apply`.
 
 A flow's name is drawn as a **single unwrapped line** centred on its connector, so a long name needs
 far more room than the flow it names — at the tool's default font a fifty-character name is wider

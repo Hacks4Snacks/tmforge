@@ -18,6 +18,7 @@ namespace ThreatModelForge.Engine
         private const int CanvasHeight = 2090;
         private const int MaximumPasses = 12;
         private const int MaximumColumns = 6;
+        private const int MaximumRouteSweeps = 3;
         private const int RouteWorkBudget = 100_000_000;
         private const int LabelWorkBudget = 72_000_000;
         private const int AspectWeight = 10;
@@ -116,9 +117,10 @@ namespace ThreatModelForge.Engine
 
             // Parallel handoffs share geometry, not labels. Count each directed segment once
             // and weight its crossings by multiplicity without merging any authored flows.
-            this.segments = this.links.Where(link => link.Source != link.Target)
+            this.segments = this.links.Select((link, index) => (link.Source, link.Target, Index: index))
+                .Where(link => link.Source != link.Target)
                 .GroupBy(link => (link.Source, link.Target))
-                .Select(group => new Segment(group.Key.Source, group.Key.Target, group.Count())).ToArray();
+                .Select(group => new Segment(group.Key.Source, group.Key.Target, group.Count(), group.First().Index)).ToArray();
             this.neighbours = this.roots.Select(root => this.segments
                 .Where(edge => edge.Source.Root == root && edge.Target.Root != root)
                 .Select(edge => edge.Target.Root.Index).Distinct().OrderBy(index => index).ToArray()).ToArray();
@@ -205,21 +207,28 @@ namespace ThreatModelForge.Engine
                 }
             }
 
-            if (!this.compact || this.links.Length == 0)
+            if (this.links.Length == 0 || (!this.compact && (this.groups.All(group => group.Children.Length < 2)
+                || (baseline.Crossings == 0 && selected.Crossings == 0))))
             {
                 return selected;
             }
 
+            // The last restart's permutation must not influence the unseeded moves.
+            foreach (Node group in this.groups)
+            {
+                Array.Sort(group.Children, (left, right) => string.CompareOrdinal(left.Shape.Id, right.Shape.Id));
+            }
+
             bool unchanged = selected == baseline;
-            var original = this.RefineLabels(baseline);
+            var original = this.RefinePlacement(baseline);
             baseline = original.Layout;
             if (unchanged)
             {
                 return baseline;
             }
 
-            var alternative = this.RefineLabels(selected);
-            return alternative.Overlaps > original.Overlaps ? baseline : alternative.Layout;
+            var alternative = this.RefinePlacement(selected);
+            return alternative.Cost.CompareTo(original.Cost) > 0 ? baseline : alternative.Layout;
         }
 
         private void Refine(Random? random)
@@ -555,14 +564,14 @@ namespace ThreatModelForge.Engine
             return true;
         }
 
-        private (int Crossings, double Length) MeasureRoutes(double ceiling)
+        private (int Crossings, double Length) MeasureRoutes(double ceiling, IReadOnlyList<Connector>? attached = null)
         {
             int crossings = 0;
             double length = 0;
             for (int index = 0; index < this.segments.Length; index++)
             {
                 Segment edge = this.segments[index];
-                edge.Update();
+                edge.Update(attached?[edge.Representative]);
                 length += edge.Weight * (Math.Abs(edge.Dx) + Math.Abs(edge.Dy));
                 for (int other = 0; other < index; other++)
                 {
@@ -638,11 +647,11 @@ namespace ThreatModelForge.Engine
             };
         }
 
-        private (Placement Layout, int Overlaps) RefineLabels(Placement plan)
+        private (Placement Layout, (int Overlaps, int Crossings) Cost) RefinePlacement(Placement plan)
         {
             if (plan.Boxes.Values.Any(box => box[0] + box[2] > CanvasWidth || box[1] + box[3] > CanvasHeight))
             {
-                return (plan, int.MaxValue);
+                return (plan, (int.MaxValue, int.MaxValue));
             }
 
             // Use the same endpoint rounding, alias ordering and parallel lanes as apply.
@@ -650,11 +659,7 @@ namespace ThreatModelForge.Engine
             DrawingSurfaceModel surface = new DrawingSurfaceModel();
             foreach (Node node in this.shapes)
             {
-                double[] box = plan.Boxes[node.Shape.Id];
-                node.X = Math.Round(box[0]);
-                node.Y = Math.Round(box[1]);
-                node.Width = box[2];
-                node.Height = box[3];
+                node.Restore(plan);
                 if (!node.IsBoundary)
                 {
                     Guid id = AuthoringSupport.DeterministicId(node.Shape.Id);
@@ -662,8 +667,10 @@ namespace ThreatModelForge.Engine
                 }
             }
 
-            foreach (var link in this.links)
+            Connector[] lines = new Connector[this.links.Length];
+            for (int index = 0; index < this.links.Length; index++)
             {
+                var link = this.links[index];
                 Connector connector = new Connector
                 {
                     Guid = AuthoringSupport.DeterministicId(link.Flow.Id),
@@ -672,10 +679,11 @@ namespace ThreatModelForge.Engine
                 };
                 DiagramElementHelper.SetName(connector, link.Flow.Name);
                 surface.Lines.Add(connector.Guid, connector);
+                lines[index] = connector;
             }
 
             var components = this.elements.Select(node => (Node: node, Shape: (DrawingElement)surface.Borders[AuthoringSupport.DeterministicId(node.Shape.Id)])).ToArray();
-            (int Count, long Area, int Tight, int Crossings, double Length) Measure(int crossings, double length)
+            void Attach()
             {
                 foreach (var component in components)
                 {
@@ -684,6 +692,11 @@ namespace ThreatModelForge.Engine
                 }
 
                 DiagramGeometry.RerouteConnectors(surface);
+            }
+
+            (int Count, long Area, int Tight, int Crossings, double Length) Measure(int crossings, double length)
+            {
+                Attach();
                 DiagramLabels.Deconflict(surface);
                 IReadOnlyList<LabelOverlap> overlaps = DiagramLabels.Inspect(surface);
 
@@ -694,9 +707,14 @@ namespace ThreatModelForge.Engine
             }
 
             var original = Measure(plan.Crossings, plan.Length);
-            if (original.Count == 0 && original.Tight == 0)
+            if (original.Count == 0 && (original.Tight == 0 || !this.compact))
             {
-                return (plan, 0);
+                return this.ReduceCrossings(plan, surface, lines, Attach);
+            }
+
+            if (!this.compact)
+            {
+                return (plan, (original.Count, int.MaxValue));
             }
 
             this.ExpandGroups();
@@ -730,9 +748,320 @@ namespace ThreatModelForge.Engine
                 node.Move(horizontal, -delta);
             }
 
-            return current.CompareTo(original) < 0
-                ? (this.PlacementOf(current.Crossings, current.Length), current.Count)
-                : (plan, original.Count);
+            if (current.CompareTo(original) >= 0)
+            {
+                if (original.Count == 0)
+                {
+                    foreach (Node node in this.shapes)
+                    {
+                        node.Restore(plan);
+                    }
+
+                    return this.ReduceCrossings(plan, surface, lines, Attach);
+                }
+
+                return (plan, (original.Count, int.MaxValue));
+            }
+
+            Placement result = this.PlacementOf(current.Crossings, current.Length);
+            return current.Count == 0 ? this.ReduceCrossings(result, surface, lines, Attach) : (result, (current.Count, int.MaxValue));
+        }
+
+        private (Placement Layout, (int Overlaps, int Crossings) Cost) ReduceCrossings(
+            Placement plan, DrawingSurfaceModel surface, Connector[] lines, Action attach)
+        {
+            // Center lines can intersect inside a component. Score the clipped, rounded
+            // endpoints that apply actually writes, and keep label work off losing trials.
+            attach();
+            int crossings = this.MeasureRoutes(double.PositiveInfinity, lines).Crossings;
+            if (crossings == 0)
+            {
+                return (plan, (0, 0));
+            }
+
+            DiagramLabels.Deconflict(surface);
+            int straightHits = this.BlockedRoutes();
+            int curveHits = this.ObscuredCurves(lines);
+            int labelChecks = Math.Min(1024, LabelWorkBudget / (2 * this.links.Length * (this.links.Length + this.elements.Length)));
+            bool crossingsOnly = true;
+            bool Improves()
+            {
+                attach();
+                int candidate = this.MeasureRoutes(crossings, lines).Crossings;
+                if (candidate > crossings || (crossingsOnly && candidate == crossings))
+                {
+                    return false;
+                }
+
+                int hits = this.BlockedRoutes();
+                if ((candidate == crossings && hits >= straightHits) || this.MeasureRoutes(plan.Crossings).Crossings > plan.Crossings
+                    || (plan.Warnings.Count == 0 && this.Obstructions(0, null) != 0))
+                {
+                    return false;
+                }
+
+                labelChecks--;
+                DiagramLabels.Deconflict(surface);
+                if (DiagramLabels.Inspect(surface).Count != 0 || !this.ClearMidpoints(lines))
+                {
+                    return false;
+                }
+
+                int actual = this.ObscuredCurves(lines);
+                if (actual > curveHits)
+                {
+                    return false;
+                }
+
+                curveHits = actual;
+                crossings = candidate;
+                straightHits = hits;
+                return true;
+            }
+
+            var frame = (
+                Left: this.roots.Min(node => node.X),
+                Top: this.roots.Min(node => node.Y),
+                Right: this.roots.Max(node => node.X + node.Width),
+                Bottom: this.roots.Max(node => node.Y + node.Height));
+            bool changed = false;
+            Random random = new Random(0);
+            Func<bool> accept = Improves;
+            int sweep = this.trialLimit + Math.Min(this.trialLimit, 16 * this.shapes.Length);
+            for (int pass = 0; pass < MaximumRouteSweeps && labelChecks > 0 && crossings > 0; pass++)
+            {
+                int previous = crossings;
+                for (int i = 0; i < sweep && labelChecks > 0 && crossings > 0; i++)
+                {
+                    Node node = this.shapes[i % this.shapes.Length];
+                    if (!this.compact && node.Parent == null)
+                    {
+                        continue;
+                    }
+
+                    // Settle crossings before spending free slots on equal-crossing moves.
+                    crossingsOnly = i < this.trialLimit / 2;
+                    int round = i / this.shapes.Length;
+                    if (i < this.trialLimit && round % 4 == 3)
+                    {
+                        changed |= this.TryExchange(node, round / 4, accept);
+                        continue;
+                    }
+
+                    var (dx, dy) = this.ProposeOffset(node, i, random, frame);
+                    if ((dx == 0 && dy == 0) || node.X + dx < frame.Left || node.Y + dy < frame.Top
+                        || node.X + dx + node.Width > frame.Right || node.Y + dy + node.Height > frame.Bottom)
+                    {
+                        continue;
+                    }
+
+                    node.Translate(dx, dy);
+                    if (Improves())
+                    {
+                        changed = true;
+                    }
+                    else
+                    {
+                        node.Translate(-dx, -dy);
+                    }
+                }
+
+                if (crossings == previous)
+                {
+                    break;
+                }
+            }
+
+            if (!changed)
+            {
+                return (plan, (0, crossings));
+            }
+
+            var preview = this.MeasureRoutes(double.PositiveInfinity);
+            return (this.PlacementOf(preview.Crossings, preview.Length), (0, crossings));
+        }
+
+        private bool ClearMidpoints(Connector[] lines)
+        {
+            // The tool rounds centers to integers, but a viewer drawing the actual
+            // quadratic midpoint can still cover part of a label by a fraction of a pixel.
+            List<(double X, double Y, double Half)> labels = new List<(double, double, double)>(lines.Length);
+            for (int index = 0; index < lines.Length; index++)
+            {
+                Connector line = lines[index];
+                if (line.HandleX < 10 || line.HandleX > 1990 || line.HandleY < 10 || line.HandleY > 2190)
+                {
+                    return false;
+                }
+
+                double half = this.links[index].Width / 2.0;
+                if (half == 0)
+                {
+                    continue;
+                }
+
+                double x = (line.SourceX + (2 * line.HandleX) + line.TargetX) / 4.0;
+                double y = (line.SourceY + (2 * line.HandleY) + line.TargetY) / 4.0;
+                foreach (Node node in this.elements)
+                {
+                    if (Math.Abs(node.CenterX - x) < half + (node.Width / 2)
+                        && Math.Abs(node.CenterY - y) < (Metrics.LabelHeight + node.Height) / 2)
+                    {
+                        return false;
+                    }
+                }
+
+                foreach (var other in labels)
+                {
+                    if (Math.Abs(x - other.X) < half + other.Half && Math.Abs(y - other.Y) < Metrics.LabelHeight)
+                    {
+                        return false;
+                    }
+                }
+
+                labels.Add((x, y, half));
+            }
+
+            return true;
+        }
+
+        private int ObscuredCurves(Connector[] lines)
+        {
+            int count = 0;
+            for (int index = 0; index < lines.Length; index++)
+            {
+                Connector line = lines[index];
+                var link = this.links[index];
+                foreach (Node node in this.elements)
+                {
+                    if (node != link.Source && node != link.Target && node.Intersects(line))
+                    {
+                        count++;
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        private int BlockedRoutes()
+        {
+            int count = 0;
+            foreach (Segment edge in this.segments)
+            {
+                foreach (Node node in this.elements)
+                {
+                    if (edge.PassesThrough(node))
+                    {
+                        count += edge.Weight;
+                    }
+                }
+            }
+
+            return count;
+        }
+
+        private bool TryExchange(Node node, int turn, Func<bool> accept)
+        {
+            Node[] siblings = node.Parent?.Children ?? this.roots;
+            if (siblings.Length < 2)
+            {
+                return false;
+            }
+
+            int shift = 1 + (turn % (siblings.Length - 1));
+            Node peer = siblings[(Array.IndexOf(siblings, node) + shift) % siblings.Length];
+
+            // Reflect within the pair's extent to exchange even unequal subtrees
+            // without resizing them or growing their parent.
+            double x = Math.Min(node.X, peer.X) + Math.Max(node.X + node.Width, peer.X + peer.Width);
+            double y = Math.Min(node.Y, peer.Y) + Math.Max(node.Y + node.Height, peer.Y + peer.Height);
+            double dx = x - (2 * node.CenterX);
+            double dy = y - (2 * node.CenterY);
+            double peerX = x - (2 * peer.CenterX);
+            double peerY = y - (2 * peer.CenterY);
+            if (!this.Fits(node, dx, dy, peer) || !this.Fits(peer, peerX, peerY, node))
+            {
+                return false;
+            }
+
+            node.Translate(dx, dy);
+            peer.Translate(peerX, peerY);
+            if (accept())
+            {
+                return true;
+            }
+
+            node.Translate(-dx, -dy);
+            peer.Translate(-peerX, -peerY);
+            return false;
+        }
+
+        private (double X, double Y) ProposeOffset(
+            Node node, int trial, Random random, (double Left, double Top, double Right, double Bottom) frame)
+        {
+            Node? parent = node.Parent;
+            if (trial >= this.trialLimit)
+            {
+                // Leave space for hubs by also trying the corners and quarter points.
+                int step = (trial - this.trialLimit) / this.shapes.Length;
+                double fraction = (step % 4) / 4.0;
+                var (across, down) = (step / 4) switch
+                {
+                    0 => (fraction, 0.0),
+                    1 => (1.0, fraction),
+                    2 => (1 - fraction, 1.0),
+                    _ => (0.0, 1 - fraction),
+                };
+                double x = parent == null ? frame.Left : parent.X + this.Padding;
+                double y = parent == null ? frame.Top : parent.Y + this.Padding + this.Header;
+                double spanX = (parent == null ? frame.Right : parent.X + parent.Width - this.Padding) - x - node.Width;
+                double spanY = (parent == null ? frame.Bottom : parent.Y + parent.Height - this.Padding) - y - node.Height;
+                double dx = x - node.X + Math.Round(spanX * across);
+                double dy = y - node.Y + Math.Round(spanY * down);
+                return this.Fits(node, dx, dy, null) ? (dx, dy) : (0, 0);
+            }
+
+            int direction = (trial / this.shapes.Length) % 4;
+            if (direction < 2)
+            {
+                bool horizontal = direction == 0;
+                var (min, max) = this.FreeRange(node, horizontal);
+                double offset = Math.Round(min + (random.NextDouble() * (max - min)));
+                return min >= max ? (0, 0) : horizontal ? (offset, 0) : (0, offset);
+            }
+
+            double left = (parent?.X ?? 0) + this.Padding;
+            double top = (parent?.Y ?? 0) + this.Padding + (parent == null ? 0 : this.Header);
+            double width = (parent?.Width ?? CanvasWidth) - (2 * this.Padding) - node.Width;
+            double height = (parent?.Height ?? CanvasHeight) - (2 * this.Padding) - (parent == null ? 0 : this.Header) - node.Height;
+            for (int attempt = 0; attempt < 12 && width >= 0 && height >= 0; attempt++)
+            {
+                double dx = left + Math.Round(random.NextDouble() * width) - node.X;
+                double dy = top + Math.Round(random.NextDouble() * height) - node.Y;
+                if ((dx != 0 || dy != 0) && this.Fits(node, dx, dy, null))
+                {
+                    return (dx, dy);
+                }
+            }
+
+            return (0, 0);
+        }
+
+        private bool Fits(Node node, double dx, double dy, Node? moving)
+        {
+            double x = node.X + dx;
+            double y = node.Y + dy;
+            foreach (Node sibling in node.Parent?.Children ?? this.roots)
+            {
+                if (sibling != node && sibling != moving && x < sibling.X + sibling.Width + this.Padding && sibling.X < x + node.Width + this.Padding
+                    && y < sibling.Y + sibling.Height + this.Padding && sibling.Y < y + node.Height + this.Padding)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private void ExpandGroups()
@@ -926,14 +1255,70 @@ namespace ThreatModelForge.Engine
 
             public double Aspect => Math.Max(this.Width, this.Height) / Math.Min(this.Width, this.Height);
 
-            public void Move(bool horizontal, double delta)
+            public void Restore(Placement plan)
             {
-                this.X += horizontal ? delta : 0;
-                this.Y += horizontal ? 0 : delta;
+                double[] box = plan.Boxes[this.Shape.Id];
+                this.X = Math.Round(box[0]);
+                this.Y = Math.Round(box[1]);
+                this.Width = box[2];
+                this.Height = box[3];
+            }
+
+            public void Move(bool horizontal, double delta)
+                => this.Translate(horizontal ? delta : 0, horizontal ? 0 : delta);
+
+            public void Translate(double dx, double dy)
+            {
+                this.X += dx;
+                this.Y += dy;
                 foreach (Node child in this.Children)
                 {
-                    child.Move(horizontal, delta);
+                    child.Translate(dx, dy);
                 }
+            }
+
+            public bool Intersects(Connector line)
+            {
+                // A quadratic lies within the hull of its endpoints and handle. Only
+                // solve for edge intersections where that hull can touch the shape.
+                double right = this.X + this.Width;
+                double bottom = this.Y + this.Height;
+                double x0 = line.SourceX, x1 = line.HandleX, x2 = line.TargetX;
+                double y0 = line.SourceY, y1 = line.HandleY, y2 = line.TargetY;
+                if (Math.Max(x0, Math.Max(x1, x2)) <= this.X || Math.Min(x0, Math.Min(x1, x2)) >= right
+                    || Math.Max(y0, Math.Max(y1, y2)) <= this.Y || Math.Min(y0, Math.Min(y1, y2)) >= bottom)
+                {
+                    return false;
+                }
+
+                return CutsEdge(x0, x1, x2, y0, y1, y2, this.X, this.Y, bottom) || CutsEdge(x0, x1, x2, y0, y1, y2, right, this.Y, bottom)
+                    || CutsEdge(y0, y1, y2, x0, x1, x2, this.Y, this.X, right) || CutsEdge(y0, y1, y2, x0, x1, x2, bottom, this.X, right);
+            }
+
+            private static bool CutsEdge(double x0, double x1, double x2, double y0, double y1, double y2, double edge, double min, double max)
+            {
+                bool Within(double t)
+                {
+                    double y = ((1 - t) * (1 - t) * y0) + (2 * (1 - t) * t * y1) + (t * t * y2);
+                    return t > 0 && t < 1 && y >= min && y <= max;
+                }
+
+                double a = x0 - (2 * x1) + x2;
+                double b = x1 - x0;
+                double c = x0 - edge;
+                if (a == 0)
+                {
+                    return b != 0 && Within(-c / (2 * b));
+                }
+
+                double discriminant = (b * b) - (a * c);
+                if (discriminant < 0)
+                {
+                    return false;
+                }
+
+                double root = Math.Sqrt(discriminant);
+                return Within((-b - root) / a) || Within((-b + root) / a);
             }
         }
 
@@ -958,16 +1343,19 @@ namespace ThreatModelForge.Engine
         {
             private double x;
             private double y;
+            private double endX;
+            private double endY;
             private double left;
             private double right;
             private double top;
             private double bottom;
 
-            public Segment(Node source, Node target, int weight)
+            public Segment(Node source, Node target, int weight, int representative)
             {
                 this.Source = source;
                 this.Target = target;
                 this.Weight = weight;
+                this.Representative = representative;
             }
 
             public Node Source { get; }
@@ -976,31 +1364,46 @@ namespace ThreatModelForge.Engine
 
             public int Weight { get; }
 
+            public int Representative { get; }
+
             public double Dx { get; private set; }
 
             public double Dy { get; private set; }
 
-            public void Update()
+            public void Update(Connector? attached)
             {
-                this.x = this.Source.CenterX;
-                this.y = this.Source.CenterY;
-                this.Dx = this.Target.CenterX - this.x;
-                this.Dy = this.Target.CenterY - this.y;
-                this.left = Math.Min(this.x, this.Target.CenterX);
-                this.right = Math.Max(this.x, this.Target.CenterX);
-                this.top = Math.Min(this.y, this.Target.CenterY);
-                this.bottom = Math.Max(this.y, this.Target.CenterY);
+                this.x = attached?.SourceX ?? this.Source.CenterX;
+                this.y = attached?.SourceY ?? this.Source.CenterY;
+                this.endX = attached?.TargetX ?? this.Target.CenterX;
+                this.endY = attached?.TargetY ?? this.Target.CenterY;
+                this.Dx = this.endX - this.x;
+                this.Dy = this.endY - this.y;
+                this.left = Math.Min(this.x, this.endX);
+                this.right = Math.Max(this.x, this.endX);
+                this.top = Math.Min(this.y, this.endY);
+                this.bottom = Math.Max(this.y, this.endY);
             }
 
             public bool Crosses(Segment other)
             {
                 return this.left <= other.right && other.left <= this.right && this.top <= other.bottom && other.top <= this.bottom
-                    && this.Source != other.Source && this.Source != other.Target && this.Target != other.Source && this.Target != other.Target
-                    && this.Side(other.Source) != this.Side(other.Target) && other.Side(this.Source) != other.Side(this.Target);
+                    && (this.x, this.y) != (other.x, other.y) && (this.x, this.y) != (other.endX, other.endY)
+                    && (this.endX, this.endY) != (other.x, other.y) && (this.endX, this.endY) != (other.endX, other.endY)
+                    && this.Side(other.x, other.y) != this.Side(other.endX, other.endY)
+                    && other.Side(this.x, this.y) != other.Side(this.endX, this.endY);
             }
 
-            private bool Side(Node node)
-                => this.Dx * (node.CenterY - this.y) > this.Dy * (node.CenterX - this.x);
+            public bool PassesThrough(Node node)
+            {
+                // Separating axes: the two box axes and the segment normal.
+                return node != this.Source && node != this.Target
+                    && this.left < node.X + node.Width && node.X < this.right && this.top < node.Y + node.Height && node.Y < this.bottom
+                    && Math.Abs((this.Dx * (node.CenterY - this.y)) - (this.Dy * (node.CenterX - this.x))) * 2
+                        < (Math.Abs(this.Dx) * node.Height) + (Math.Abs(this.Dy) * node.Width);
+            }
+
+            private bool Side(double px, double py)
+                => this.Dx * (py - this.y) > this.Dy * (px - this.x);
         }
     }
 }
