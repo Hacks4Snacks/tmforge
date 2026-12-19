@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore, type NodeProps } from '@xyflow/react';
 import { atLevel, LEVELS, projectDetail, setZoneLevel, zoneMembers, type Detail, type Level, type Summary, type ZoneLevel } from './detail';
 import { StencilIcon, StudioIcon } from './icons';
+import { lensAttributes, type buildLens } from './lens';
 import { ShapeNode, ShapePorts } from './nodes/ShapeNode';
 import { useWalkRole } from './Walkthrough';
 import { zoneTree, type componentConnections, type ModelOutline, type Zone } from './outline';
@@ -9,6 +10,7 @@ import type { DfdEdge, DfdKind, DfdNode } from './types';
 
 type Target = { kind: 'zone' | 'card' | 'flow'; id: string };
 interface DetailActions {
+  lens?: ReturnType<typeof buildLens>;
   cards?: Map<string, Summary>;
   crossings?: Map<string, string[]>;
   distance?: ReadonlyMap<string, number>;
@@ -67,7 +69,8 @@ export function DiagramNode(props: NodeProps<DfdNode>) {
   const role = useWalkRole(props.id);
   const hops = actions?.distance?.get(props.id);
   const badge = hops ? <HopBadge hops={hops} active={actions?.peer === props.id} /> : null;
-  if (!actions?.cards) return <><ShapeNode {...props} />{badge}</>;
+  const mark = actions?.lens?.nodes.get(props.id);
+  if (!actions?.cards) return <><ShapeNode {...props} mark={mark} />{badge}</>;
   const { id, data, type, selected } = props;
   const card = actions.cards.get(id);
   const color = card?.zone.color;
@@ -77,7 +80,7 @@ export function DiagramNode(props: NodeProps<DfdNode>) {
     <ShapePorts />
     <button type="button" className="detail-card nodrag nopan" data-summary={card ? kind : undefined} data-walk-node={role}
       style={{ color: color ? `var(--zone-${color})` : `var(--${type})` }}
-      title={`${data.label} · ${caption}`} aria-pressed={card ? undefined : Boolean(selected)}
+      {...lensAttributes(mark)} title={mark?.description ?? `${data.label} · ${caption}`} aria-pressed={card ? undefined : Boolean(selected)}
       onClick={() => card ? actions.inspect({ kind: 'card', id }) : actions.select(id)}>
       {card ? <StudioIcon name={card.service ? 'network' : 'branch'} /> : <StencilIcon base={type as DfdKind} id={data.stencilType} />}
       <strong>{data.label}</strong><small>{caption}</small>
@@ -93,7 +96,8 @@ export function findZone(zones: Zone[], id: string): Zone | undefined {
   }
 }
 
-export function DiagramDetail({ view, outline, edges, onChange, onSelect }: {
+export function DiagramDetail({ view, outline, edges, onChange, onSelect, children }: {
+  children?: ReactNode;
   view: ReturnType<typeof useDiagramDetail>;
   outline: ModelOutline;
   edges: DfdEdge[];
@@ -138,19 +142,24 @@ export function DiagramDetail({ view, outline, edges, onChange, onSelect }: {
   };
   const zoneLevels: readonly ZoneLevel[] = zone?.children.length ? ['One card', ...LEVELS] : LEVELS;
   return <>
-    <div className="diagram-detail" role="group" aria-label="Diagram detail">
-      <button ref={overview} type="button" title="Reset detail, selection and zoom" onClick={() => onChange(atLevel(view.start), true)}>
-        <StudioIcon name="network" />Overview
-      </button>
-      <div className="detail-levels" role="group" aria-label="Detail level">
-        {LEVELS.map(level => <button key={level} type="button" aria-pressed={!mixed && detail.level === level}
-          onClick={() => choose(atLevel(level))}>{level}</button>)}
+    <div className="diagram-detail">
+      <div className="diagram-scale" role="group" aria-label="Diagram detail">
+        <button ref={overview} type="button" aria-label="Overview" title="Reset detail, selection and zoom" onClick={() => onChange(atLevel(view.start), true)}>
+          <StudioIcon name="network" /><span>Overview</span>
+        </button>
+        {view.enabled && <>
+          <div className="detail-levels" role="group" aria-label="Detail level">
+            {LEVELS.map(level => <button key={level} type="button" aria-pressed={!mixed && detail.level === level}
+              onClick={() => choose(atLevel(level))}>{level}</button>)}
+          </div>
+          <select aria-label="Detail level" value={mixed ? 'Mixed' : detail.level} onChange={event => choose(atLevel(event.target.value as Level))}>
+            {mixed && <option disabled>Mixed</option>}
+            {LEVELS.map(level => <option key={level}>{level}</option>)}
+          </select>
+          {mixed && <span className="detail-mixed">Mixed</span>}
+        </>}
       </div>
-      <select aria-label="Detail level" value={mixed ? 'Mixed' : detail.level} onChange={event => choose(atLevel(event.target.value as Level))}>
-        {mixed && <option disabled>Mixed</option>}
-        {LEVELS.map(level => <option key={level}>{level}</option>)}
-      </select>
-      {mixed && <span className="detail-mixed">Mixed</span>}
+      {children}
     </div>
     {name && <div className="detail-panel" ref={panel} role="dialog" aria-label={name}>
       <header><strong>{name}</strong><button type="button" className="rail-button" title="Close details" aria-label="Close details"

@@ -97,6 +97,7 @@ interface InspectorProps {
   onRenameNode: (id: string, label: string) => void;
   onRenameEdge: (id: string, label: string) => void;
   onPlayFlow?: (id: string) => void;
+  onRecordFlow?: (id: string) => void;
   onResetLabelAnchor?: (id: string) => void;
   onSetBend?: (id: string, offset: { x: number; y: number } | undefined) => void;
   onAddWaypoint?: (id: string) => void;
@@ -443,6 +444,9 @@ export function Inspector(props: InspectorProps) {
         )}
         {single && props.onPlayFlow && <button type="button" className="btn walk-start" onClick={() => props.onPlayFlow?.(single.id)}>
           <StudioIcon name="play" />Play flow
+        </button>}
+        {single && props.onRecordFlow && <button type="button" className="btn walk-start" onClick={() => props.onRecordFlow?.(single.id)}>
+          <StudioIcon name="branch" />Start workflow here
         </button>}
         {single && props.onSetBend && <div className="inspector-field">
           <span>Line routing</span>

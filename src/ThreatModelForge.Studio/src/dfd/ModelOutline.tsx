@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { compactWorkflowGuide, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, zoneTree, type ModelOutline, type OutlineFlow, type Zone, type OutlineOrder, type ReviewFlow, type WorkflowLedger } from './outline';
 import type { TmForgeModel } from './types';
+import type { WorkflowStart } from './WorkflowAuthor';
 import { StudioIcon } from './icons';
 import { toast } from './toast';
 
@@ -64,13 +65,16 @@ export function WorkflowLedgerPicker({ review }: { review: WorkflowReview }) {
   }} />;
 }
 
-export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy, onJump, onPlay, playback }: {
+export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy, onJump, onPlay, playback, onAuthor, canRecord, initialPath = 0 }: {
   open: boolean; review: NavigatorReview; selectedFlowId: string | null; pageId: string; onJump: (flow: ReviewFlow) => void;
   onCopy?: (guide: NonNullable<TmForgeModel['workflowGuide']>) => Promise<void>;
   onPlay?: (path: number, step: number) => void;
+  onAuthor?: (start: WorkflowStart) => void;
+  canRecord?: boolean;
+  initialPath?: number;
   playback?: StepPosition & { complete: boolean; seek: (step: number) => void };
 }) {
-  const [cursor, setCursor] = useState<StepPosition & { complete?: boolean }>({ path: 0, step: 0 });
+  const [cursor, setCursor] = useState<StepPosition & { complete?: boolean }>({ path: initialPath, step: 0 });
   const [trail, setTrail] = useState<StepPosition[]>([]);
   const { paths, error, ledger, embedded } = review;
   const [guide, setGuide] = useState({ ledger, embedded });
@@ -85,7 +89,7 @@ export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy
   }, [open, playback?.path, playback?.step, playback?.complete, selectedFlowId]);
   if (guide.ledger !== ledger || guide.embedded !== embedded) {
     setGuide({ ledger, embedded });
-    setCursor({ path: 0, step: 0 });
+    setCursor({ path: initialPath, step: 0 });
     setTrail([]);
   }
   if (!open || !review.visible) return null;
@@ -118,6 +122,11 @@ export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy
         const destination = Number(event.target.value);
         visit({ path: destination, step: Math.max(0, paths[destination].steps.findIndex(selected)) }, true);
       }}>{paths.map((entry, index) => <option key={index} value={index}>{entry.name} · {entry.steps[0].pageName}</option>)}</select>
+      {onAuthor && !playback && <div className="workflow-directions">
+        {canRecord && <button type="button" className="threat-action" onClick={() => onAuthor({})}>New workflow</button>}
+        <button type="button" className="threat-action" onClick={() => onAuthor({ index: pathIndex })}>Edit workflow</button>
+        {step >= 0 && <button type="button" className="threat-action" onClick={() => onAuthor({ index: pathIndex, branchThrough: step + 1 })}>Branch from step {step + 1}</button>}
+      </div>}
       <div className="workflow-position" aria-live="polite">{step < 0 ? `${path.steps.length} steps` : `Step ${step + 1} of ${path.steps.length}`} · {path.steps[Math.max(step, 0)].pageName}</div>
       {!playback && selectedFlowId && matchingPath < 0 && <p className="outline-empty">Selected flow is not on a declared path.</p>}
       {onPlay && !playback && <button type="button" className="btn btn-primary walk-start" onClick={() => onPlay(pathIndex, step > 0 && next ? step : 0)}>

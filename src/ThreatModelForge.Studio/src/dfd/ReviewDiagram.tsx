@@ -1,9 +1,9 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow } from '@xyflow/react';
+import { Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStore } from '@xyflow/react';
 import { DfdReadOnlyContext } from './editorContext';
 import { ShapeNode } from './nodes/ShapeNode';
 import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
-import { FlowEdge, FlowLanesContext } from './edges/FlowEdge';
+import { FlowEdge, FlowLanesContext, FlowRecordingContext } from './edges/FlowEdge';
 import type { ModelReviewChange } from './engineClient';
 import { flowLaneOffsets, type PageGraph } from './mapping';
 import { buildOutline, styleBoundaries } from './outline';
@@ -19,21 +19,25 @@ export function reviewPageId(pages: PageGraph[], pageId: string | undefined, ids
     ?? (pages.length === 1 && pageId ? pages[0].id : undefined);
 }
 
-function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: PageGraph; ids: string[]; theme: 'light' | 'dark' }) {
+export function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: PageGraph; ids: string[]; theme: 'light' | 'dark' }) {
   const { fitView } = useReactFlow<DfdNode, DfdEdge>();
   const ready = useNodesInitialized();
+  const width = useStore(state => state.width);
+  const height = useStore(state => state.height);
   const focusKey = ids.join('\0');
   useEffect(() => {
-    if (ready) {
+    if (ready && width && height) {
       const targets = page.nodes.filter((node) => ids.includes(node.id));
       void fitView({ nodes: targets.length ? targets : undefined, padding: 0.3, maxZoom: 1.2 });
     }
-  }, [page, focusKey, ready, fitView]);
+  }, [page, focusKey, ready, width, height, fitView]);
 
   const walking = Boolean(useContext(TraceContext));
+  const recording = useContext(FlowRecordingContext);
   const highlighted = new Set(walking ? [] : ids);
   const nodes = useMemo(() => styleBoundaries(page.nodes.map(node => ({ ...node, selected: highlighted.has(node.id),
-    className: highlighted.has(node.id) ? 'review-highlight' : '' })), buildOutline(page.nodes, []).groups), [page, walking, focusKey]);
+    className: recording?.destination === node.id ? 'record-destination' : highlighted.has(node.id) ? 'review-highlight' : '' })),
+    buildOutline(page.nodes, []).groups), [page, walking, focusKey, recording?.destination]);
   return (
     <DfdReadOnlyContext.Provider value={true}>
       <FlowLanesContext.Provider value={flowLaneOffsets(page.edges)}>
@@ -43,6 +47,7 @@ function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: 
         edges={page.edges.map((edge) => ({ ...edge, selected: highlighted.has(edge.id), className: highlighted.has(edge.id) ? 'review-highlight' : '' }))}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        onEdgeClick={recording && ((_, edge) => { if (recording.choices.has(edge.id)) recording.add(edge.id); })}
         nodesDraggable={false}
         nodesConnectable={false}
         nodesFocusable={false}

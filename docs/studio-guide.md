@@ -143,6 +143,39 @@ Following a workflow step temporarily reveals its endpoints. Switching detail do
 saved graph, undo history, analysis or threat references. Edit the **Service group** field on one or
 more components to define groups; clear it to ungroup them.
 
+### Architectural lenses
+
+On a populated sheet, use **Architectural lens** beside the detail controls. The default is
+**Architecture**. Switching lenses keeps your selection, zoom, and grouping. It does not edit the
+model, run analysis, or add an Undo step. Walkthroughs pause lens highlights until playback closes.
+
+| Lens | What it shows |
+| --- | --- |
+| **Architecture** | The normal diagram, without lens highlights. |
+| **Trust** | Flows crossing one or several boundaries. A flow counts once even if it crosses several zones. |
+| **Identity** | Running identity, authentication, store access controls, and flow identity or token scope. |
+| **Data** | Data stores, flow classifications, and recorded caching or storage properties. |
+| **Protection** | Recorded isolation, sanitization, authentication, encryption, access, signing, backup, and transport properties. |
+| **Evidence** | Direct citations from a matching [workflow ledger](#reviewing-a-large-model), distinguishing assumption-only and uncited subjects. A path citation does not apply to every step. |
+| **Changes** | The last successful [comparison](#comparing-model-revisions) against this canvas. Baseline-only removals appear in the list without a diagram target. |
+| **Decisions** | Saved decisions and manual threats, plus generated threats when analysis is current. Model-wide entries have no diagram target. |
+
+Select the count beside the lens to see the matching records. Select a category to filter the
+diagram, or search for a value such as `OAuth` or `Customer Content`. Select the same category
+again to remove that filter. A row with a diagram target takes you to the original object or flow,
+even inside a group. `Escape` closes the list. Switching sheets keeps the lens but clears its filters.
+Choose **Architecture** to return to the normal view.
+
+Counts refer to the original records, not the number of visible shapes. A folded service can
+include matches on its members and on flows between them. **Mixed** means its records have different
+states. **Not recorded** is different from an explicit `Unknown` or an explicit `No` or `None`.
+Recorded properties and citations do not verify that a control is effective.
+
+For **Changes**, choose **Compare with baseline**, open the baseline, keep the current canvas as
+the proposal, and choose **Compare**. Close the review to see the changes. Comparing two other files
+does not update this lens. Editing the model or changing the effective rules makes the comparison
+out of date. **N/A** means the lens has no usable source, not that there are zero matches.
+
 ### Drawing data flows
 
 1. Hover over the source to reveal its ports. Drag from a port to a port on the destination.
@@ -210,8 +243,8 @@ not `F80`. Results show the sheet, connector label, and both endpoints. When a s
 elsewhere, the stable match comes first. Choose the row or press `Enter` to open its sheet and highlight the arrow
 and both ends. Ordinary canvas search also matches names, kinds, pages, and flow endpoints.
 
-**Workflows** appears collapsed when the model includes declared paths or you attach a matching ledger. It stays off
-the canvas for an unguided model, regardless of how the model was created. **Embedded in model** means no companion
+**Workflows** appears when you [record a workflow](#recording-a-workflow), open a model with declared paths, or
+attach a matching ledger. It stays off the canvas for an unguided model. **Embedded in model** means no companion
 file is needed after reopening a guided `.tm7`. Choose a named path to see its steps;
 **Next** names the destination before moving. A **Continues on** link appears at the end of a path only when the author
 declared it. **Related view** opens context, not another execution step. **Back** returns to the originating step.
@@ -256,6 +289,36 @@ results are out of date, re-run analysis to refresh them. **Evidence** lists ava
 a matching attached ledger; they are not saved with the diagram.
 
 Choose **Properties** to resume editing. Exploring does not modify the model or add undo steps.
+
+### Recording a workflow
+
+On a sheet with arrows, choose **Review > Record workflow** (under **More commands** on narrow
+screens). To start with a particular arrow, select it and choose **Start workflow here** in the
+inspector. You can also use **New workflow** in an open **Workflows** panel.
+
+1. Give the workflow a unique name. Select an arrow, its label, or a flow in the list to add a step.
+2. Follow the dashed arrows. Each next flow starts at the previous receiver on the same sheet.
+    Numbers show the order you chose, including repeated visits. **Undo step** and **Redo step**
+    change the draft. To replace the rest of a path, select a step and choose **End at step**.
+3. To annotate a step, open **Flow note**. This edits the arrow's **Review context**, shared by
+    every occurrence in every workflow. The note is included in interactive HTML even when model
+    notes are excluded.
+4. Choose **Preview** to play the draft. Close playback to resume editing. **Cancel** discards
+    the draft, including note changes.
+5. **Save workflow** applies the path and its notes as one undoable model edit and opens
+    **Workflows**. Use the document's **Save** command to keep the guide in TM7 or TMForge JSON.
+    An [interactive HTML export](#sharing-an-interactive-model-offline) can play the paths offline
+    but cannot edit them.
+
+To explore an alternative, select a numbered step in **Workflows** and choose **Branch from step**.
+The new path starts with the steps through that point. By default the original links to it as a
+**Related view**. Under **Linked workflows**, choose **Continues on** for an explicit handoff to
+another path, including one on a different sheet. **Edit workflow** lets you change the sequence,
+rename the path, or delete it. Deleting a path removes its incoming links, not the diagram arrows.
+
+Recording needs no ledger. If one is attached, saving requires confirmation to replace the embedded
+paths with the edited copy and detach the ledger. The ledger file stays unchanged, and its evidence
+is not copied into the model.
 
 ### Playing a walkthrough
 
@@ -383,6 +446,9 @@ paths from the embedded guide or a matching attached ledger. Studio warns and om
 paths. Individual flows can still be played. **Threats** opens the register; select a result to
 highlight its scope, or expand **Details** to read its mitigation and decision. **Model** lists
 the sheets, metadata, and any included notes.
+
+The viewer opens in **Architecture**. It supports the [architectural lenses](#architectural-lenses)
+except **Changes**: no baseline is exported. **Evidence** requires the author to include citations.
 
 **Analysis:** Include current results or run the configured engine at export time. With analysis
 off or no engine available, the viewer shows saved threat decisions only. It does not run rules

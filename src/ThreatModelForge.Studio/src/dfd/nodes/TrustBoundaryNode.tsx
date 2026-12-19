@@ -2,6 +2,7 @@ import { useContext } from 'react';
 import { NodeResizer, type NodeProps } from '@xyflow/react';
 import { DfdActionsContext, DfdReadOnlyContext, useInlineLabelEdit } from '../editorContext';
 import { DetailContext } from '../DiagramDetail';
+import { lensAttributes } from '../lens';
 import { StudioIcon } from '../icons';
 import type { DfdNode } from '../types';
 
@@ -10,10 +11,11 @@ export function TrustBoundaryNode({ id, data, selected }: NodeProps<DfdNode>) {
   const actions = useContext(DfdActionsContext);
   const readOnly = useContext(DfdReadOnlyContext);
   const detail = useContext(DetailContext);
+  const mark = detail?.lens?.nodes.get(id);
   const rename = useInlineLabelEdit(data.label, value => actions.renameNode(id, value));
 
   return (
-    <div className="dfd-boundary">
+    <div className="dfd-boundary" {...lensAttributes(mark)} title={mark?.description}>
       {detail && !rename.editing && <button type="button" className="boundary-detail nodrag nopan nokey" aria-haspopup="dialog"
         title={`Detail for ${data.label}`} aria-label={`Detail for ${data.label}`}
         onClick={event => { event.stopPropagation(); detail.inspect({ kind: 'zone', id }); }}><StudioIcon name="branch" /></button>}

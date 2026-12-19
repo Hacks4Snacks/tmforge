@@ -9,6 +9,7 @@ import type { InteractiveSnapshot } from './dfd/interactive';
 import { analysisScope, flowLaneOffsets, pagesFromModel, scopeKey, threatTargets } from './dfd/mapping';
 import { ForgeMark, StudioIcon } from './dfd/icons';
 import { DetailContext, DiagramDetail, DiagramNode, findZone, useDiagramDetail } from './dfd/DiagramDetail';
+import { LensPicker, useDiagramLens } from './dfd/DiagramLens';
 import { zoneMembers } from './dfd/detail';
 import { CanvasSearch } from './dfd/CanvasSearch';
 import { ComponentExplorer, ThreatDetails, type ExploreOptions } from './dfd/ComponentExplorer';
@@ -123,6 +124,9 @@ function Reader() {
   const diagram = useDiagramDetail(documentKey, page.id, scene.outline, scene.nodes, scene.edges, width < 620 && height > width,
     walking ? player.endpoints : undefined, connections);
   const { projection } = diagram;
+  const lens = useDiagramLens(documentKey, { pageId: page.id, nodes: page.nodes, edges: page.edges, outline,
+    projection, decisions: review.triage, currentThreats: analysis?.threats, citations: ledger?.citations });
+  const marks = !walking && lens.view.lens !== 'Architecture' ? lens.view : undefined;
   const nodes = useMemo(() => projection?.nodes ?? styleBoundaries(scene.nodes, scene.outline.groups), [projection, scene]);
   const edges = projection?.edges ?? scene.edges;
   const lanes = useMemo(() => projection ? new Map<string, number>() : flowLaneOffsets(page.edges), [projection, page]);
@@ -215,12 +219,15 @@ function Reader() {
     </nav>
     <div className="body" data-panel={panel ? 'navigator' : 'canvas'} data-walking={walking || undefined}>
       <section className="canvas" aria-label="Diagram">
-        {diagram.enabled && <DiagramDetail view={diagram} outline={outline} edges={page.edges} onSelect={select}
-          onChange={(detail, clear) => { if (clear) reset(); diagram.change(detail); }} />}
-        <div className="canvas-flow" ref={pane} data-summary={projection ? 'true' : undefined}
+        {page.nodes.length > 0 && <DiagramDetail view={diagram} outline={outline} edges={page.edges} onSelect={select}
+          onChange={(detail, clear) => { if (clear) reset(); diagram.change(detail); }}>
+          <LensPicker key={page.id} controller={lens} paused={walking}
+            onSelect={ids => select(ids.find(id => subjects.get(id)?.kind === 'flow') ?? ids[0])} />
+        </DiagramDetail>}
+        <div className="canvas-flow" ref={pane} data-lens={marks?.lens} data-summary={projection ? 'true' : undefined}
           data-exploring={diagram.peer ? 'trace' : connections ? 'true' : undefined}>
           <DfdReadOnlyContext.Provider value={true}>
-          <DetailContext.Provider value={{ cards: projection?.cards, crossings: projection?.crossings, distance: diagram.distance,
+          <DetailContext.Provider value={{ lens: marks, cards: projection?.cards, crossings: projection?.crossings, distance: diagram.distance,
             peer: diagram.peer, traversed: diagram.traversed, inspect: diagram.inspect, select }}>
           <TraceContext.Provider value={trace}>
           <FlowLanesContext.Provider value={lanes}>

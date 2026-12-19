@@ -1,6 +1,7 @@
 import { useContext } from 'react';
 import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react';
 import { StencilIcon } from '../icons';
+import { lensAttributes, type LensMark } from '../lens';
 import { useWalkRole } from '../Walkthrough';
 import { DfdActionsContext, DfdReadOnlyContext, useInlineLabelEdit } from '../editorContext';
 import type { DfdKind, DfdNode } from '../types';
@@ -26,7 +27,7 @@ function stencilCaption(id: string | undefined): string | null {
 }
 
 /** Renders Process / Data Store / External Entity (class per node type). Double-click to rename in place. */
-export function ShapeNode({ id, type, data, selected }: NodeProps<DfdNode>) {
+export function ShapeNode({ id, type, data, selected, mark }: NodeProps<DfdNode> & { mark?: LensMark }) {
   const caption = stencilCaption(data.stencilType);
   const walkRole = useWalkRole(id);
   const actions = useContext(DfdActionsContext);
@@ -36,6 +37,7 @@ export function ShapeNode({ id, type, data, selected }: NodeProps<DfdNode>) {
   return (
     <div
       className={`dfd-node dfd-${type}${selected ? ' selected' : ''}`}
+      {...lensAttributes(mark)} title={mark?.description}
       data-walk-node={walkRole}
       data-stencil={data.stencilType}
       onDoubleClick={(event) => {

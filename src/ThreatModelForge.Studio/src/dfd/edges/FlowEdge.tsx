@@ -3,11 +3,21 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Position, useReactFlow, useStore, type EdgeProps, type XYPosition } from '@xyflow/react';
 import { DfdActionsContext, DfdReadOnlyContext, useInlineLabelEdit } from '../editorContext';
 import { DetailContext } from '../DiagramDetail';
+import { lensAttributes } from '../lens';
 import { FlowTrace, TraceContext } from '../Walkthrough';
 import { insertWaypoint, laneMidpoint, polylineMidpoint } from '../mapping';
 import type { DfdEdge } from '../types';
 
 export const FlowLanesContext = createContext<ReadonlyMap<string, number>>(new Map());
+
+export interface FlowRecording {
+  choices: ReadonlySet<string>;
+  positions: ReadonlyMap<string, number[]>;
+  highlighted?: string;
+  destination?: string;
+  add: (id: string) => void;
+}
+export const FlowRecordingContext = createContext<FlowRecording | undefined>(undefined);
 
 function flowRoute(ports: Parameters<typeof getSmoothStepPath>[0], offset = 0, bend?: XYPosition, waypoints?: XYPosition[]): [string, number, number] {
   if (waypoints?.length) {
@@ -68,12 +78,17 @@ export function FlowEdge({
   const actions = useContext(DfdActionsContext);
   const readOnly = useContext(DfdReadOnlyContext);
   const detail = useContext(DetailContext);
+  const recording = useContext(FlowRecordingContext);
+  const available = recording?.choices.has(id);
+  const visits = recording?.positions.get(id);
+  const recordState = recording && (recording.highlighted === id ? 'focused' : available ? 'next' : visits ? 'recorded' : 'other');
   const walkthrough = useContext(TraceContext);
   const trace = walkthrough?.id === id ? walkthrough : null;
   const phase = walkthrough?.phases.get(id);
   const reached = detail?.traversed?.has(id) || undefined;
   const crossings = detail?.crossings?.get(id);
   const crossingText = crossings?.length ? `Crosses ${crossings.join(', ')}` : undefined;
+  const mark = detail?.lens?.edges.get(id);
   const reviewPathId = useId();
   const pathGroup = useRef<SVGGElement>(null);
   const labelBox = useRef<HTMLDivElement>(null);
@@ -136,7 +151,7 @@ export function FlowEdge({
 
   return (
     <>
-      <g ref={pathGroup} data-walk={phase} data-reached={reached} onDoubleClick={event => {
+      <g ref={pathGroup} {...lensAttributes(mark)} data-record={recordState} data-walk={phase} data-reached={reached} onDoubleClick={event => {
         if (!selected || readOnly) return;
         event.preventDefault(); event.stopPropagation();
         const point = screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false });
@@ -152,13 +167,23 @@ export function FlowEdge({
         <div
           ref={labelBox}
           className="edge-label-wrap nodrag nopan"
+          {...lensAttributes(mark)}
+          data-record={recordState}
           data-flow-id={id} data-label-x={labelX} data-label-y={labelY} data-walk={phase} data-reached={reached}
           style={{ transform: `translate(-50%, -50%) translate(${labelX + offsetX}px, ${labelY + offsetY}px)` }}
         >
           {walkthrough ? (
             <span className="edge-label">{trace?.name || text || 'data flow'}</span>
+          ) : recording ? (
+            <button type="button" className="edge-label" disabled={!available} onClick={() => recording.add(id)}
+              aria-label={`${available ? 'Add step' : 'Flow'}: ${text || 'data flow'}`}
+              title={visits ? `Steps ${visits.join(', ')}` : text}>
+              {text || 'data flow'}
+              {visits && <span className="record-visit" aria-hidden="true">{visits.length > 2 ? `${visits[0]} +${visits.length - 1}` : visits.join(', ')}</span>}
+            </button>
           ) : readOnly && detail ? (
-            <button type="button" className="edge-label" aria-haspopup={detail.cards ? 'dialog' : undefined} title={crossingText} aria-description={crossingText}
+            <button type="button" className="edge-label" aria-haspopup={detail.cards ? 'dialog' : undefined}
+              title={mark?.description ?? crossingText} aria-description={mark?.description ?? crossingText}
               data-crossings={crossings?.length || undefined} onClick={() => detail.cards ? detail.inspect({ kind: 'flow', id }) : detail.select(id)}>
               {text || 'data flow'}
             </button>
@@ -184,7 +209,7 @@ export function FlowEdge({
                   event.preventDefault(); event.stopPropagation(); cancelDrag(event.currentTarget);
                 }
               }}
-              title="Drag to move · double-click to rename"
+              title={mark?.description ?? 'Drag to move · double-click to rename'} aria-description={mark?.description}
             >
               {text || 'data flow'}
             </button>
