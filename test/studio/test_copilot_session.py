@@ -1,5 +1,6 @@
 import asyncio
 import importlib.util
+import os
 import sys
 import unittest
 from asyncio import create_subprocess_exec
@@ -24,6 +25,46 @@ class CopilotAccessTests(unittest.IsolatedAsyncioTestCase):
             patch.object(worker.shutil, "which", return_value="/test/gh")
         )
         self.launch = self.enterContext(patch.object(asyncio, "create_subprocess_exec"))
+
+    def test_runtime_prefers_explicit_override_then_offline_sdk_cache_then_path(self):
+        def cached_runtime() -> str:
+            self.assertEqual(os.environ.get("COPILOT_SKIP_CLI_DOWNLOAD"), "1")
+            return "/sdk/copilot-runtime"
+
+        cache = SimpleNamespace(ensure_runtime_wrapper=Mock(side_effect=cached_runtime))
+        self.enterContext(patch.dict(sys.modules, {"copilot._cli_download": cache}))
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        os.environ["TMFORGE_COPILOT_RUNTIME"] = "/custom/runtime"
+        self.which.return_value = "/custom/runtime"
+        self.assertEqual(worker.find_runtime(), "/custom/runtime")
+        self.which.assert_called_once_with("/custom/runtime")
+        cache.ensure_runtime_wrapper.assert_not_called()
+
+        del os.environ["TMFORGE_COPILOT_RUNTIME"]
+        self.which.return_value = "/bin/copilot"
+        self.assertEqual(worker.find_runtime(), "/sdk/copilot-runtime")
+        cache.ensure_runtime_wrapper.side_effect = RuntimeError("not cached")
+        self.assertEqual(worker.find_runtime(), "/bin/copilot")
+        self.which.assert_called_with("copilot")
+
+    async def test_check_negotiates_protocol_without_account_or_chat(self):
+        client = AsyncMock()
+        sdk = Mock()
+        sdk.CopilotClient.return_value = client
+        self.enterContext(
+            patch.dict(sys.modules, {"copilot": sdk, "copilot.generated.rpc": Mock()})
+        )
+        self.enterContext(
+            patch.object(worker, "find_runtime", return_value="/sdk/copilot-runtime")
+        )
+        await worker.run(None, check=True)
+        sdk.RuntimeConnection.for_stdio.assert_called_once_with(
+            path="/sdk/copilot-runtime"
+        )
+        client.__aenter__.assert_awaited_once()
+        client.__aexit__.assert_awaited_once()
+        client.get_auth_status.assert_not_called()
+        client.create_session.assert_not_called()
 
     async def test_readiness_checks_policy_without_a_chat_session(self):
         auth = SimpleNamespace(isAuthenticated=False, login="studio-test")

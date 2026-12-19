@@ -119,9 +119,10 @@ candidate unless the user requests an update.
 3. **Map the ledger**: create one connector per canonical flow, not per call site, retry, or named path. For `A -> B -> C`, create separate `A -> B` and `B -> C`
    connectors using the same stable alias for `B`. Reuse a shared connector across paths. `workflowPaths` belongs
    in the ledger, not the native manifest; do not encode order by renumbering aliases. Preserve stable IDs as
-   aliases, using bare ledger names when `labelStyle` is `name`. Project the first membership for placement,
-   preserve nested containment, and check the other axes and transitions in `data-flow.md`. Keep `inventory`,
-   `guarantees` and coverage in the ledger, not in the native manifest. Set properties only from
+   aliases, using bare ledger names when `labelStyle` is `name`. Set each element's `boundary` to the innermost
+   boundary the layout generator draws it in, preserve nested containment, and check any membership the
+   generator reports as undrawn in `data-flow.md`. Keep `inventory`, `guarantees`, coverage and path
+   `operations` in the ledger, not in the native manifest. Set properties only from
    evidence; encode unknown or weak values honestly. Copy any ledger `reviewContext` verbatim to `props.ReviewContext` on the corresponding boundary, element, or flow by alias; do not make it a label or a control.
 4. **Create the candidate**: prefer declarative apply when the convention supports it; otherwise use tmforge verbs by
    GUID. On update, start from the existing manifest or a copy of the direct-mode model, not an empty model rebuilt from

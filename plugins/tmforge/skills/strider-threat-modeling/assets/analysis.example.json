@@ -117,7 +117,18 @@
     }
   ],
   "workflowPaths": [
-    {"name": "Submit request to handler", "flowIds": ["F1"], "evidenceIds": ["E001"]}
+    {
+      "name": "Submit request to handler",
+      "flowIds": ["F1"],
+      "operations": [
+        {
+          "flowId": "F1",
+          "text": "Post the request fields to the handler. A later correction repeats this call with new values.",
+          "evidenceIds": ["E001"]
+        }
+      ],
+      "evidenceIds": ["E001"]
+    }
   ],
   "assets": [
     {
@@ -144,9 +155,7 @@
       "category": "S",
       "disposition": "unresolved",
       "unknownId": "U001",
-      "rationale": "Which caller identity accompanies this request depends on the unavailable policy.",
-      "threatIds": [],
-      "evidenceIds": ["E003"]
+      "threatIds": []
     },
     {
       "targetId": "F1",
@@ -161,9 +170,7 @@
       "category": "R",
       "disposition": "unresolved",
       "unknownId": "U002",
-      "rationale": "The entry point alone does not show how submissions are attributed.",
-      "threatIds": [],
-      "evidenceIds": ["E001"]
+      "threatIds": []
     },
     {
       "targetId": "F1",
@@ -194,9 +201,7 @@
       "category": "S",
       "disposition": "unresolved",
       "unknownId": "U001",
-      "rationale": "The contract does not establish which caller identity the handler trusts.",
-      "threatIds": [],
-      "evidenceIds": ["E001", "E003"]
+      "threatIds": []
     },
     {
       "targetId": "P1",
@@ -211,9 +216,7 @@
       "category": "R",
       "disposition": "unresolved",
       "unknownId": "U002",
-      "rationale": "The handler's audit configuration is not available.",
-      "threatIds": [],
-      "evidenceIds": ["E001"]
+      "threatIds": []
     },
     {
       "targetId": "P1",
@@ -287,13 +290,21 @@
       "id": "U001",
       "kind": "unknown",
       "text": "The caller authentication mechanism is not evidenced.",
-      "evidenceNeeded": "Provide the implemented authentication configuration and verification tests."
+      "evidenceNeeded": "Provide the implemented authentication configuration and verification tests.",
+      "evidenceIds": ["E003"],
+      "decides": {
+        "S": "If the ingress policy authenticates callers, each request carries a verified identity and spoofing does not apply. If it does not, any network peer can submit as another caller."
+      }
     },
     {
       "id": "U002",
       "kind": "unknown",
       "text": "It is unclear which submission events can be attributed to a caller.",
-      "evidenceNeeded": "Review the configured audit events and a redacted example submission record."
+      "evidenceNeeded": "Review the configured audit events and a redacted example submission record.",
+      "evidenceIds": ["E001"],
+      "decides": {
+        "R": "If each submission is recorded with its caller, a disputed request can be attributed and repudiation does not apply. If not, a caller can deny having submitted it."
+      }
     }
   ],
   "summary": {

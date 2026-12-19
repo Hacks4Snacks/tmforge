@@ -30,6 +30,7 @@ from validate_analysis import (
     natural_key,
     page_views,
     unresolved_count,
+    unresolved_questions,
     uses_name_labels,
     validate_document,
 )
@@ -417,32 +418,50 @@ def render_workflows(document: JsonObject, *, legacy: bool = False) -> list[str]
                     )
                 )
             has_context = any(step.get("reviewContext") for step in steps)
+            operations = [] if legacy else as_object_list(path.get("operations")) or []
+            # A path often revisits a handoff or cites one source for several steps.
+            # Spell each claim and context out where it first applies in this path.
+            spelled: set[str] = set()
+
+            def first_time(key: str) -> bool:
+                seen = key in spelled
+                spelled.add(key)
+                return legacy or not seen
+
+            rows: list[tuple[object, ...]] = []
+            for position, step in enumerate(steps, 1):
+                source = operations[position - 1] if operations else step
+                context = (
+                    review_text(step.get("reviewContext"))
+                    if has_context and first_time(f"context {step['id']}")
+                    else ""
+                )
+                rows.append(
+                    (
+                        f'<a id="path-{number}-step-{position}"></a>{position}',
+                        flow_link(step, named or not legacy),
+                        handoff(step, elements_by_id),
+                        *((review_text(source["text"]),) if operations else ()),
+                        *((context,) if has_context else ()),
+                        "\n".join(
+                            f"{ref} ({evidence[ref]['type']}): {review_text(evidence[ref]['claim'])}"
+                            if first_time(ref)
+                            else ref
+                            for ref in as_string_list(source.get("evidenceIds")) or []
+                        ),
+                    )
+                )
             append_table(
                 path_lines,
                 (
                     "Step",
                     "Stable flow ID" if legacy and not named else "Flow",
                     "Handoff",
+                    *(("Operation",) if operations else ()),
                     *(("Review context",) if has_context else ()),
                     "Linked evidence",
                 ),
-                (
-                    (
-                        f'<a id="path-{number}-step-{position}"></a>{position}',
-                        flow_link(step, named or not legacy),
-                        handoff(step, elements_by_id),
-                        *(
-                            (review_text(step.get("reviewContext")),)
-                            if has_context
-                            else ()
-                        ),
-                        "\n".join(
-                            f"{ref} ({evidence[ref]['type']}): {review_text(evidence[ref]['claim'])}"
-                            for ref in as_string_list(step.get("evidenceIds")) or []
-                        ),
-                    )
-                    for position, step in enumerate(steps, 1)
-                ),
+                rows,
             )
             for link in as_object_list(path.get("links")) or []:
                 target = str(link["path"])
@@ -541,6 +560,85 @@ def append_inventory(
             (review_text(entry["name"]), resolution, join_values(entry["evidenceIds"]))
         )
     append_table(lines, ("Source item", "Disposition", "Evidence"), rows)
+
+
+def append_open_questions(
+    lines: list[str], document: JsonObject, labels: dict[str, str]
+) -> None:
+    """State each evidence question once with the cells it decides, most blocking first.
+
+    Hundreds of unresolved cells usually wait on a handful of missing facts. Listing the
+    cells one by one hides that; a reviewer needs the questions, what each answer would
+    settle and which one unblocks the most.
+    """
+    questions = unresolved_questions(document)
+    unknowns = {
+        str(item["id"]): item
+        for item in as_object_list(document.get("assumptions")) or []
+    }
+    scope = as_object(document.get("scope")) or {}
+    related: dict[str, list[str]] = {}
+    for entry in as_object_list(scope.get("inputs")) or []:
+        if "unknownId" in entry:
+            related.setdefault(str(entry["unknownId"]), []).append(
+                f"unavailable input {entry['id']}"
+            )
+    for entry in as_object_list(document.get("inventory")) or []:
+        if "unknownId" in entry:
+            related.setdefault(str(entry["unknownId"]), []).append(
+                f"unmapped source item '{' '.join(text(entry['name']).split())}'"
+            )
+    open_cells = sum(len(cells) for cells in questions.values())
+    total = len(as_object_list(document.get("coverage")) or [])
+    lines.extend(
+        (
+            f"**Unresolved cells: {open_cells} of {total}, held by {len(questions)} "
+            f"evidence question{'' if len(questions) == 1 else 's'}.** These are not "
+            "findings or exclusions. Each question says what its answer settles. Obtain "
+            "the evidence and reassess its cells before marking the model verified.",
+            "",
+            "### Open Evidence Questions",
+            "",
+        )
+    )
+    for unknown_id in sorted(
+        questions, key=lambda key: (-len(questions[key]), natural_key(key))
+    ):
+        unknown = unknowns.get(unknown_id, {})
+        decides = as_object(unknown.get("decides")) or {}
+        cells = questions[unknown_id]
+        lines.extend(
+            (
+                f"#### {unknown_id}: {' '.join(text(unknown.get('text')).split())}",
+                "",
+                f"- Evidence needed: {' '.join(text(unknown.get('evidenceNeeded')).split())}",
+                f"- Raised by: {join_values(unknown.get('evidenceIds'))}",
+                f"- Open cells: {len(cells)}"
+                + (
+                    f". Also holds: {'; '.join(related[unknown_id])}"
+                    if unknown_id in related
+                    else ""
+                ),
+                "",
+            )
+        )
+        append_table(
+            lines,
+            ("Category", "What the answer decides", "Open for"),
+            (
+                (
+                    name,
+                    review_text(decides.get(category)),
+                    ", ".join(
+                        str(refer(labels, cell.get("targetId")))
+                        for cell in cells
+                        if cell.get("category") == category
+                    ),
+                )
+                for category, name in CATEGORY_NAMES.items()
+                if any(cell.get("category") == category for cell in cells)
+            ),
+        )
 
 
 def append_architecture(
@@ -1053,35 +1151,22 @@ def render_threat_model(
 
     lines.extend(("## STRIDE Coverage", ""))
     if unresolved:
-        lines.extend(
-            (
-                f"**Unresolved cells: {unresolved}.** These are not findings or exclusions. "
-                "Resolve the linked [unknowns](#assumptions-and-unknowns) before marking the model verified.",
-                "",
-            )
-        )
+        append_open_questions(lines, document, labels)
+        lines.extend(("### Decided Cells", ""))
     append_table(
         lines,
-        (
-            "Target",
-            "Category",
-            "Disposition",
-            *(("Unknown",) if unresolved else ()),
-            "Threats",
-            "Evidence",
-            "Rationale",
-        ),
+        ("Target", "Category", "Disposition", "Threats", "Evidence", "Rationale"),
         (
             (
                 refer(labels, item.get("targetId")),
                 CATEGORY_NAMES.get(str(item.get("category")), item.get("category")),
                 item.get("disposition"),
-                *((item.get("unknownId"),) if unresolved else ()),
                 join_values(item.get("threatIds")),
                 join_values(item.get("evidenceIds")),
                 item.get("rationale"),
             )
             for item in coverage
+            if item.get("disposition") != "unresolved"
         ),
     )
 
@@ -1330,6 +1415,10 @@ def _legacy_eligible(document: JsonObject) -> bool:
         and not unresolved_count(document)
         and not any(
             "unknownId" in entry for entry in as_object_list(scope.get("inputs")) or []
+        )
+        and not any(
+            "operations" in path
+            for path in as_object_list(document.get("workflowPaths")) or []
         )
     )
 

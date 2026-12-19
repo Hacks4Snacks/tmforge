@@ -74,6 +74,12 @@
 .copilot-preview ul { list-style: none; margin: 6px 0 12px; padding: 0; }
 .copilot-preview li { margin-block: 6px; }
 .copilot-preview :is(del, ins) { display: block; white-space: pre-wrap; padding: 4px 8px; margin-top: 3px; background: color-mix(in srgb, currentColor 7%, var(--surface)); }
+.copilot-composer > .threat-action { display: inline-flex; align-items: center; gap: 5px; justify-self: start; padding: 2px 0; font-size: 12px; }
+.copilot-model-edits details { border-top: 1px solid var(--border); }
+.copilot-model-edits summary { padding-block: 7px; }
+.copilot-model-edits summary::marker { color: var(--accent-strong); }
+.copilot-model-edits small { color: var(--muted); }
+.copilot-model-edits :is(del, ins) { font: 12px/1.5 ui-monospace, monospace; }
 .copilot-preview del, .copilot-panel [role='alert'] { color: var(--error-ink); }
 .copilot-preview ins { color: var(--saved-ink); text-decoration: none; }
 .copilot-decisions { border-top: 1px solid var(--border); padding: 12px 14px; }

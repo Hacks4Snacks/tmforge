@@ -4,11 +4,11 @@ import { StencilIcon, StudioIcon } from './icons';
 import { analysisScope, scopeKey, threatTargets } from './mapping';
 import type { componentConnections, LedgerCitation, ModelOutline, ReachDirection, ReviewPath, WorkflowLedger } from './outline';
 import { referenceUrl, STATE_BADGE, STRIDE_LABEL } from './ThreatsPanel';
-import type { DfdEdge, DfdNode, ThreatTriage } from './types';
+import type { DfdEdge, DfdKind, DfdNode, ThreatTriage } from './types';
 
 export interface ExploreOptions { direction: ReachDirection; depth: number }
 
-const DIRECTIONS = [['out', 'Reaches'], ['in', 'Reached from'], ['both', 'Both']] as const;
+const DIRECTIONS = [['in', 'Reached from'], ['both', 'Both'], ['out', 'Reaches']] as const;
 
 interface ExplorerProps {
   node: DfdNode;
@@ -27,6 +27,7 @@ interface ExplorerProps {
   };
   onChange: (options: ExploreOptions) => void;
   onSelect: (id: string) => void;
+  onPreview: (id?: string) => void;
   onPlayFlow: (id: string) => void;
   onPlayWorkflow: (path: number, step: number) => void;
 }
@@ -97,7 +98,8 @@ function ComponentReview({ node, connections, outline, review }: Pick<ExplorerPr
   </>;
 }
 
-export function ComponentExplorer({ node, pageId, outline, connections, options, workflows, review, onChange, onSelect, onPlayFlow, onPlayWorkflow }: ExplorerProps) {
+export function ComponentExplorer({ node, pageId, outline, connections, options, workflows, review, onChange, onSelect, onPreview, onPlayFlow, onPlayWorkflow }: ExplorerProps) {
+  useEffect(() => () => onPreview(), [onPreview]);
   const { components, distance, incoming, outgoing } = connections;
   const { item, group } = components.get(node.id)!;
   const properties = node.data.properties;
@@ -150,7 +152,7 @@ export function ComponentExplorer({ node, pageId, outline, connections, options,
   };
 
   return <div className="component-explorer">
-    <header><StencilIcon base={node.type ?? 'process'} id={node.data.stencilType} size={22} />
+    <header><span className={`stencil-glyph glyph-${item.kind}`}><StencilIcon base={node.type ?? 'process'} id={node.data.stencilType} size={22} /></span>
       <div><h3>{item.name}</h3><small>{[properties?.Alias, node.data.stencilType ?? item.kind, item.service].filter(Boolean).join(' / ')}</small></div>
     </header>
     <div className="explorer-zones" role="group" aria-label="Trust boundaries">
@@ -161,9 +163,11 @@ export function ComponentExplorer({ node, pageId, outline, connections, options,
     {properties?.ReviewContext && <p>{properties.ReviewContext}</p>}
     <details open>
       <summary>Connected components <span>{distance.size - 1}</span></summary>
-      <div className="detail-levels" role="group" aria-label="Connection direction">
+      <div className="detail-levels explorer-direction" role="group" aria-label="Connection direction">
         {DIRECTIONS.map(([direction, label]) => <button type="button" key={direction} aria-pressed={direction === options.direction}
-          onClick={() => onChange({ ...options, direction })}>{label}</button>)}
+          data-direction={direction} onClick={() => onChange({ ...options, direction })}>
+          <StudioIcon name={direction === 'both' ? 'exchange' : 'forward'} />{label}
+        </button>)}
       </div>
       <div className="detail-levels" role="group" aria-label="Connection depth">
         {[1, 2, 3, Infinity].map(depth => <button type="button" key={depth} aria-pressed={depth === options.depth}
@@ -175,8 +179,10 @@ export function ComponentExplorer({ node, pageId, outline, connections, options,
         <strong>{hops} {hops === 1 ? 'hop' : 'hops'}</strong>
         {ids.map(id => {
           const peer = components.get(id)!;
-          return <button key={id} className="detail-row" type="button" onClick={() => onSelect(id)}>{peer.item.name}
-            {peer.group !== group && <small>{peer.group.name}</small>}
+          return <button key={id} className="detail-row" type="button" onClick={() => onSelect(id)}
+            onMouseEnter={() => onPreview(id)} onMouseLeave={() => onPreview()} onFocus={() => onPreview(id)} onBlur={() => onPreview()}>
+            <span className={`glyph-${peer.item.kind}`}><StencilIcon base={peer.item.kind as DfdKind} size={15} /></span>
+            <span>{peer.item.name}{peer.group !== group && <small>{peer.group.name}</small>}</span>
           </button>;
         })}
       </div>)}

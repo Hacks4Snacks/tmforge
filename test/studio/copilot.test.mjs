@@ -182,6 +182,42 @@ if (process.env.TMFORGE_COPILOT_BROWSER) test('sign in, review and undo syntheti
     await button('Undo').click();
     await page.locator('.dfd-label').filter({ hasText: /^Orders$/ }).waitFor();
     await button('Copilot').click();
+    await button('Edit').click();
+    await button('Edit entire model').click();
+    const shared = JSON.parse(await page.locator('.copilot-composer pre').textContent());
+    const original = shared.context.model.diagrams[0].flows[0];
+    assert.equal(shared.history.at(-1).outcome, 'accepted');
+    await button('Repair workflows').click();
+    assert.match(await input.inputValue(), /Repair workflows/);
+    assert.equal(requests.length, 2);
+    answer = JSON.stringify({ summary: 'Route Submit via Queue', edits: [
+      { path: ['diagrams', 0, 'elements', '-'], value: { id: 'queue', kind: 'process', name: 'Queue', x: 200, y: 280 } },
+      { path: ['diagrams', 0, 'flows', 0, 'target'], value: 'queue' },
+      { path: ['diagrams', 0, 'flows', '-'], value: { id: 'deliver', name: 'Deliver', source: 'queue', target: original.target } },
+      { path: ['workflowPaths'], value: [{ name: 'Delivery', flowIds: [original.id, 'deliver'] }] },
+    ] });
+    await input.fill('Add a queue and repair the delivery workflow');
+    await input.press('Enter');
+    await button('Accept').waitFor();
+    assert.equal(await page.locator('.react-flow__node').count(), 2);
+    const endpoint = page.locator('.copilot-model-edits details').filter({ hasText: 'Change Submit: target' });
+    await endpoint.locator('summary').click();
+    assert.equal(await endpoint.locator('del').innerText(), JSON.stringify(original.target));
+    assert.equal(await endpoint.locator('ins').innerText(), '"queue"');
+    assert(await page.locator('.copilot-preview').evaluate(element => element.scrollWidth <= element.clientWidth));
+    if (process.env.TMFORGE_SHOTS) await page.screenshot({ path: `${process.env.TMFORGE_SHOTS}/workflow-${width}.png` });
+    await button('Accept').click();
+    await page.locator('.copilot-panel[hidden], .copilot-panel [role=alert]').waitFor({ state: 'attached' });
+    assert.deepEqual(await page.locator('.copilot-panel [role=alert]').allTextContents(), []);
+    await page.locator('.dfd-label').filter({ hasText: /^Queue$/ }).waitFor();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('tmforge.studio.workspace.v2'))?.model.workflowGuide?.paths?.[0]?.flowIds.length === 2);
+    await button('Workflows').click();
+    await page.getByText('Embedded in model').waitFor();
+    await button('Workflows').click();
+    await button('Undo').click();
+    assert.equal(await button('Workflows').count(), 0);
+    assert.equal(await page.locator('.react-flow__node').count(), 2);
+    await button('Copilot').click();
     await button('Draft').click();
     answer = JSON.stringify({ summary: 'New diagram', draft: { name: 'Billing', elements: [
       { alias: 'api', kind: 'process', name: 'Billing API' }, { alias: 'store', kind: 'store', name: 'Invoices' }],
@@ -191,6 +227,7 @@ if (process.env.TMFORGE_COPILOT_BROWSER) test('sign in, review and undo syntheti
     await button('Accept').click();
     await page.getByRole('tab', { name: /Billing/, selected: true }).waitFor();
     assert.equal(requests.at(-1).context.objects.length, 0);
+    assert.deepEqual(requests.at(-1).history, []);
     await button('Undo').click();
     assert.equal(await page.getByRole('tab', { name: /Billing/ }).count(), 0);
     await button('Submit').click({ button: 'right' });
@@ -213,6 +250,37 @@ if (process.env.TMFORGE_COPILOT_BROWSER) test('sign in, review and undo syntheti
     assert(requests.at(-1).context.finding.statement);
     assert.equal(requests.at(-1).context.objects.length, 0);
     assert(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth));
+    await page.waitForFunction(() => !JSON.parse(localStorage.getItem('tmforge.studio.workspace.v2'))?.model.workflowGuide);
+    const recovery = await page.evaluate(() => localStorage.getItem('tmforge.studio.workspace.v2'));
+    assert(!recovery.includes('Synthetic mitigation'));
+    await page.reload();
+    await page.locator('.engine-pill.online').waitFor();
+    await button('Copilot').click();
+    await input.waitFor();
+    await page.getByText('Synthetic mitigation', { exact: true }).waitFor();
+    await page.getByText('Route Submit via Queue', { exact: true }).waitFor();
+    assert.equal(await page.getByLabel('Shared model context').inputValue(), 'none');
+    assert.equal(await button('Accept').count(), 0);
+    assert.equal(requests.length, count + 1);
+    await button('Clear chat').click();
+    await page.reload();
+    await button('Copilot').click();
+    await input.waitFor();
+    assert.equal(await page.locator('.copilot-turn').count(), 0);
+    if (width === 1380) {
+      answer = 'First document only';
+      await input.fill('Remember this');
+      await input.press('Enter');
+      await page.getByText(answer, { exact: true }).waitFor();
+      await button('Close Copilot').click();
+      model.elements[0].name = 'New customer';
+      await page.locator('input[type=file][accept*=".tm7"]').setInputFiles({ name: 'synthetic.tmforge.json',
+        mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(model)) });
+      await page.locator('.dfd-label').filter({ hasText: /^New customer$/ }).waitFor();
+      await button('Copilot').click();
+      await input.waitFor();
+      assert.equal(await page.locator('.copilot-turn').count(), 0);
+    }
     await page.close();
   }
 });

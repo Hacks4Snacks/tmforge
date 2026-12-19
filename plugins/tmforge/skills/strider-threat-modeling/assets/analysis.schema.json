@@ -266,12 +266,31 @@
           "pattern": "\\S"
         },
         "flowIds": {
-          "description": "Stable flow IDs in traversal order. Each flow starts where the previous one ended.",
+          "description": "Stable flow IDs in traversal order. Each flow starts where the previous one ended. A flow may recur when a later step uses the same handoff.",
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "string",
             "pattern": "^F[0-9]+$"
+          }
+        },
+        "operations": {
+          "description": "What happens at each step, one entry per flowIds entry in the same order. Requests that differ only in verb, field, timing or result are operations on one flow, not separate flows.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["flowId", "text", "evidenceIds"],
+            "properties": {
+              "flowId": {
+                "description": "The flowIds entry at the same position, restated so a shifted entry is detected.",
+                "type": "string",
+                "pattern": "^F[0-9]+$"
+              },
+              "text": {"type": "string", "pattern": "\\S"},
+              "evidenceIds": {"$ref": "#/$defs/evidenceIds"}
+            }
           }
         },
         "links": {
@@ -716,9 +735,7 @@
         "targetId",
         "category",
         "disposition",
-        "rationale",
-        "threatIds",
-        "evidenceIds"
+        "threatIds"
       ],
       "properties": {
         "targetId": {
@@ -731,7 +748,10 @@
         "disposition": {
           "enum": ["applicable", "not-applicable", "unresolved"]
         },
-        "unknownId": { "$ref": "#/$defs/unknownId" },
+        "unknownId": {
+          "description": "The evidence question that decides an unresolved cell. That unknown holds the reason once, so an unresolved cell has no rationale or evidenceIds of its own.",
+          "$ref": "#/$defs/unknownId"
+        },
         "rationale": {
           "type": "string",
           "minLength": 1
@@ -745,7 +765,8 @@
       "then": {
         "required": ["unknownId"],
         "properties": { "threatIds": { "const": [] } }
-      }
+      },
+      "else": { "required": ["rationale", "evidenceIds"] }
     },
     "control": {
       "type": "object",
@@ -1034,6 +1055,23 @@
         "evidenceNeeded": {
           "type": "string",
           "minLength": 1
+        },
+        "evidenceIds": {
+          "description": "What raised the question. Required on an unknown that leaves STRIDE cells unresolved.",
+          "$ref": "#/$defs/evidenceIds"
+        },
+        "decides": {
+          "description": "For an unknown that leaves STRIDE cells unresolved: for each category it holds open, what each possible answer would settle for those cells. Name exactly the categories that reference it.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "S": {"type": "string", "pattern": "\\S"},
+            "T": {"type": "string", "pattern": "\\S"},
+            "R": {"type": "string", "pattern": "\\S"},
+            "I": {"type": "string", "pattern": "\\S"},
+            "D": {"type": "string", "pattern": "\\S"},
+            "E": {"type": "string", "pattern": "\\S"}
+          }
         }
       }
     }

@@ -11,6 +11,8 @@ rejects a `source` path that does not exist.
 
 Use top-level `inventory` and `guarantees` in new ledgers. Older v1 ledgers may omit them; add them when
 reconciling the workflow, not during read-only verification. Start from the sources, not a copy of the model.
+A ledger that declares `inventory` is also checked for flows between the same two elements that the
+assessment does not tell apart; merge those or record what sets one apart.
 
 For each material item in a source diagram, document or implementation, record its source `name`,
 `evidenceIds` (including a non-assumption source) and **one** of:
@@ -29,7 +31,8 @@ For example, if a design references a separate identity bridge but only the rece
 the bridge contract or source path. Cite the design section and explain that the answer determines the
 writer identity and crossing. If unavailable, use the same `unknownId` on the unavailable `scope.inputs`
 entry, unresolved inventory item and any affected `unresolved` coverage cells. Set `kind: "unknown"` and
-give a concrete `text` and `evidenceNeeded` in `assumptions`. Do not cite an unread file as evidence.
+give a concrete `text` and `evidenceNeeded` in `assumptions`. A question that holds coverage open also says
+[what its answer decides](#evidence-questions). Do not cite an unread file as evidence.
 
 For each sourced security guarantee, record `id`, `statement`, `targetIds`, `evidenceIds` and `threatIds`.
 Name the property, not a proposed control. Each linked finding must share a target. When there is no finding,
@@ -48,6 +51,12 @@ the writer to the controller. Follow configuration fields into their consumers, 
   is warranted only when security-relevant, for example when it carries a credential. Do not infer push or pull.
 - Reuse equivalent retries and routine polls. Omit an empty HTTP 202 that only confirms receipt; retain a
   scoped token or an acknowledgement that authorizes deletion as a material reverse flow.
+- A controller that adds a finalizer, publishes status and later removes the finalizer makes three requests on
+  one flow, `Controller -> API server: Update keyset state`. Record them as [operations](#paths-and-pages) on
+  the path. Draw a second flow for that pair only when its assessment differs, for example a request that
+  alone carries a credential and so has its own finding. The same applies inside a boundary.
+- A reconcile loop, a worker routine and a logging helper that run in one process under one identity are one
+  process element. A webhook listener in that process is its own element when it has its own entry point.
 - A design explicitly says a cloud resource provider writes requests to the API server, but the repository holds
   only the controller that applies them. Draw `Resource provider -> API server: Submit request`, citing the document.
   Say in `reviewContext` that the provider is documented and not verified, and record an unknown for its identity
@@ -66,6 +75,45 @@ name must be unique on its page. Qualify a repeated name by what differs, such a
 `Read signing key`. Refer to objects by name, not ID, in descriptions, rationale and review context. A ledger
 without `labelStyle` shows `F1: Submit order`. On update, keep the ledger's existing style unless asked to
 change it.
+
+## Evidence questions
+
+An `unresolved` cell is a decision waiting on one missing fact. Write the fact once as an unknown and point
+every cell it decides at it:
+
+```json
+{
+  "id": "U003",
+  "kind": "unknown",
+  "text": "Whether the device API verifies the controller's client certificate.",
+  "evidenceNeeded": "The deployed device TLS settings, or the client configuration that selects the certificate.",
+  "evidenceIds": ["E014"],
+  "decides": {
+    "S": "With that check only the controller can open a session. Without it any host on the management network can pose as the controller.",
+    "E": "With it account changes carry only the controller's role. Without it a peer inherits that role."
+  }
+}
+```
+
+```json
+{"targetId": "F6", "category": "S", "disposition": "unresolved", "threatIds": [], "unknownId": "U003"}
+```
+
+`evidenceIds` cites what raised the question, such as the line that names the unread settings. `decides` has
+one entry for each STRIDE category whose cells reference the unknown and says what each answer would settle.
+The cell itself carries no rationale or evidence. The report lists each question with the cells it decides,
+the one that settles the most first.
+
+| Situation | Record |
+| --- | --- |
+| One answer makes the category apply and another does not. | `unresolved` under that question. |
+| The design or code already shows the category applies, but a control could not be observed. | A finding with status `unknown`. |
+| No answer would make the category apply. | `not-applicable` with the evidence. |
+| A documented system could not be inspected at all. | One question about that source, with a `decides` entry for each category it leaves open. |
+
+A question such as "the deployment was not observed" is several questions. Split it by the fact that decides
+each category: the channel's protection, the caller's identity, the audit record. Reuse a question across
+targets only where the same answer settles them all.
 
 ## Unsupported inferences
 
@@ -99,6 +147,27 @@ ordering; timing or a shared dependency does not prove a transfer. Use `workflow
 evidenced; older ledgers may omit it. An optional path `links` entry such as
 `{"kind":"related-view","path":"Publish artifact","evidenceIds":["E003"]}` supplies context. Use `continues-on`
 only when evidence establishes that execution resumes in the named path after the last step.
+
+Add `operations` when a step does more than the flow name says, and always when a flow recurs. Give one
+entry per step in the same order, each restating its `flowId` and citing the evidence for that operation:
+
+```json
+{
+  "name": "Retire a keyset",
+  "flowIds": ["F4", "F5", "F6", "F7", "F4"],
+  "operations": [
+    {"flowId": "F4", "text": "Mark the keyset as deleting.", "evidenceIds": ["E021"]},
+    {"flowId": "F5", "text": "Deliver the deletion to the controller.", "evidenceIds": ["E021"]},
+    {"flowId": "F6", "text": "Disable the device account.", "evidenceIds": ["E022"]},
+    {"flowId": "F7", "text": "Report the account disabled.", "evidenceIds": ["E022"]},
+    {"flowId": "F4", "text": "Release the finalizer.", "evidenceIds": ["E023"]}
+  ],
+  "evidenceIds": ["E021", "E023"]
+}
+```
+
+Here `F4` is the single flow `Controller -> API server: Update keyset state`. The path table shows each
+operation beside its handoff and quotes each source the first time the path cites it.
 
 For multi-page diagrams, declare ordered `pages: [{"id":"PG1","name":"Runtime"}, ...]` with unique names and a
 `pageId` on every boundary and element. Flow endpoints must share a page. Use named paths within a connected
@@ -151,5 +220,6 @@ python3 <skill-directory>/scripts/render_analysis.py <temporary-analysis.json> -
 ```
 
 Check that the standalone report includes the source reconciliation, boundaries, elements, directed flows,
-named trust transitions and ordered path tables, then remove the temporary ledger. No native tool is needed.
+named trust transitions, ordered path tables and any open evidence questions, then remove the temporary
+ledger. No native tool is needed.
 For a retained package use the [package workflow](./packages.md) instead.

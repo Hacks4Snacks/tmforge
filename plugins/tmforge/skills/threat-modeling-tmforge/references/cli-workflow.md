@@ -193,8 +193,9 @@ Consequences for authoring:
   connector instead. Manifest flows have no `waypoints` field: adjust the boxes in the authoritative manifest
   (or the inputs that generate them) and reapply. Do not rely on editing the generated sibling or on Studio-only
   corners to fix a native-view obstruction.
-- **One material transfer, one arrow.** `Submit order` and `Cancel order` change state differently: keep both even
-  on the same channel. Three identical submission attempts use the same connector. An empty acknowledgement that
+- **One architectural handoff, one arrow.** Requests between the same two shapes in the same direction share a
+  connector; the ledger names each one as an operation on its workflow path. Keep `Submit order` and
+  `Cancel order` as two connectors only when the ledger assesses them differently. An empty acknowledgement that
   only confirms receipt needs none of its own; a reply disclosing order details has its own reverse connector.
   Follow the primary path on the rendered page, then the branches. Each label should sit beside its own route, clear
   of shapes, boundary titles, and arrowheads. Separate parallel or opposing routes if their labels could be swapped

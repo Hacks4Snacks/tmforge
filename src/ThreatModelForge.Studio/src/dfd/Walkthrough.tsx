@@ -265,6 +265,7 @@ export function WalkthroughBar({ player, flow, onClose }: {
       <button type="button" aria-label="Close walkthrough" title="Close walkthrough" onClick={onClose}>&times;</button>
     </div>
     {route.length > 1 && <input type="range" min={1} max={route.length} value={step + 1} aria-label="Walkthrough step"
+      style={{ backgroundSize: `${100 * step / (route.length - 1)}% 4px, 100% 4px` }}
       aria-valuetext={`${position}: ${flow.name}`} onChange={event => seek(event.target.valueAsNumber - 1, false)} />}
     {note && <div className="walk-note" tabIndex={0}>{note}</div>}
   </section>;

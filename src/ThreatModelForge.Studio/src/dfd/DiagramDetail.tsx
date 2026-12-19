@@ -12,6 +12,7 @@ interface DetailActions {
   cards?: Map<string, Summary>;
   crossings?: Map<string, string[]>;
   distance?: ReadonlyMap<string, number>;
+  peer?: string;
   traversed?: ReadonlySet<string>;
   inspect: (target: Target) => void;
   select: (id: string) => void;
@@ -45,16 +46,19 @@ export function useDiagramDetail(documentKey: symbol, pageId: string, outline: M
     }
     return { ...graph, crossings };
   }, [enabled, nodes, edges, outline, detail, portrait, walkthrough, connections]);
-  const traversed = useMemo(() => connections && projection
-    ? new Set([...connections.traversed].map(id => projection.directions.get(id)?.id ?? id))
-    : connections?.traversed, [connections, projection]);
+  const [peer, previewPeer] = useState<string>();
+  const trail = peer ? connections?.traceTo(peer) : undefined;
+  const ink = trail ?? connections;
+  const traversed = useMemo(() => ink && projection
+    ? new Set([...ink.traversed].map(id => projection.directions.get(id)?.id ?? id))
+    : ink?.traversed, [ink, projection]);
   const change = (next: Detail) => { inspect(undefined); setView({ documentKey, pageId, detail: next }); };
-  return { detail, start, enabled, projection, target, inspect, change, traversed };
+  return { detail, start, enabled, projection, target, inspect, change, traversed, distance: ink?.distance, peer: trail && peer, previewPeer };
 }
 
-function HopBadge({ hops }: { hops: number }) {
+function HopBadge({ hops, active }: { hops: number; active: boolean }) {
   const scale = useStore(state => 1 / state.transform[2]);
-  return <span className="explorer-hop" style={{ transform: `translate(50%, -50%) scale(${scale})` }}
+  return <span className="explorer-hop" data-peer={active || undefined} style={{ transform: `translate(50%, -50%) scale(${scale})` }}
     aria-label={`${hops} ${hops === 1 ? 'hop' : 'hops'} away`}>{hops}</span>;
 }
 
@@ -62,7 +66,7 @@ export function DiagramNode(props: NodeProps<DfdNode>) {
   const actions = useContext(DetailContext);
   const role = useWalkRole(props.id);
   const hops = actions?.distance?.get(props.id);
-  const badge = hops ? <HopBadge hops={hops} /> : null;
+  const badge = hops ? <HopBadge hops={hops} active={actions?.peer === props.id} /> : null;
   if (!actions?.cards) return <><ShapeNode {...props} />{badge}</>;
   const { id, data, type, selected } = props;
   const card = actions.cards.get(id);
@@ -72,7 +76,7 @@ export function DiagramNode(props: NodeProps<DfdNode>) {
   return <>
     <ShapePorts />
     <button type="button" className="detail-card nodrag nopan" data-summary={card ? kind : undefined} data-walk-node={role}
-      style={color ? { borderColor: `var(--zone-${color})`, color: `var(--zone-${color})` } : undefined}
+      style={{ color: color ? `var(--zone-${color})` : `var(--${type})` }}
       title={`${data.label} · ${caption}`} aria-pressed={card ? undefined : Boolean(selected)}
       onClick={() => card ? actions.inspect({ kind: 'card', id }) : actions.select(id)}>
       {card ? <StudioIcon name={card.service ? 'network' : 'branch'} /> : <StencilIcon base={type as DfdKind} id={data.stencilType} />}

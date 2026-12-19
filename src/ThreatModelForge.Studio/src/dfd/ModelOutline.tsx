@@ -47,8 +47,12 @@ export function useWorkflowReview(documentKey: symbol, flows: ReviewFlow[], embe
       if (generation === request.current) toast(error instanceof SyntaxError ? 'The workflow ledger is not valid JSON.' : String(error instanceof Error ? error.message : error), 'error');
     }
   }
-  return { ...resolved, ledger, embedded, picker, attach, visible: Boolean(resolved.error || resolved.paths.length),
-    openPicker: () => picker.current?.click(), restoreEmbedded: () => { request.current++; setAttachment(undefined); } };
+  function restoreLedger(previous?: WorkflowLedger) {
+    request.current++;
+    setAttachment(previous ? { key: documentKey, ledger: previous } : undefined);
+  }
+  return { ...resolved, ledger, embedded, picker, attach, restoreLedger, visible: Boolean(resolved.error || resolved.paths.length),
+    openPicker: () => picker.current?.click(), restoreEmbedded: () => restoreLedger() };
 }
 
 type WorkflowReview = ReturnType<typeof useWorkflowReview>;
@@ -126,7 +130,7 @@ export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy
             ? `Continues on: ${paths[continuation].steps[0].pageName} · ${paths[continuation].name} · ${paths[continuation].steps[0].name}`
             : continuations.length ? 'Choose a continuation' : 'End of path'}</button>
       </div>
-      <ol className="outline-list workflow-steps">{path.steps.map((flow, index) => <li key={index}>
+      <ol className="outline-list workflow-steps">{path.steps.map((flow, index) => <li key={index} data-past={index < step || undefined}>
         <button type="button" ref={step === index ? activeRow : undefined} className={`outline-row${step === index ? ' selected' : ''}`} aria-current={step === index ? 'step' : undefined}
           aria-label={`Step ${index + 1}: ${flow.name}, ${flow.endpoints}`}
           onClick={() => visit({ path: pathIndex, step: index })}><span className="outline-pos">{index + 1}</span><span className="outline-body">

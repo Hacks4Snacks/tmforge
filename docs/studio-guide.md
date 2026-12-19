@@ -51,27 +51,54 @@ prerequisite or changing account access. If your session expires while sending, 
 attachments stay in the panel. Review them and choose **Send** again after reconnecting.
 
 - **Ask** streams an explanation. For example, select a flow and ask which evidence would confirm its protection.
-- **Edit** previews names, review context and catalog properties for the selection or current page. It cannot delete objects or change threat decisions.
+- **Edit** previews names, review context and catalog properties for the selection or current page. Choose **Edit entire model** for structural or document-wide changes.
 - **Draft** proposes a separate page with boundaries, components and flows from your description or attached sources. It does not send the current diagram.
 
 Edit and Draft require a connected engine and are unavailable during review or playback. **Reject**
 discards a proposal. **Accept** validates it and records one undoable edit. Changed documents require
 a fresh proposal. **Undo** uses the normal document history; VS Code Auto Save still applies.
 
+### Repair a workflow
+
+Choose **Edit** and **Edit entire model**. For example, ask: "I added a queue between Checkout and
+Orders. Reroute Submit through it and repair the Delivery workflow. Keep the other paths intact."
+Expand the proposed changes to compare values, then **Accept** or **Reject**. Studio rebuilds
+workflow bindings against the proposed pages and checks endpoints, step order and path links.
+An attached Strider ledger supplies path names, steps and links, not its evidence. Accepted path
+edits switch to the embedded guide; they do not modify the external ledger file.
+
+**Entire model** shares all pages, geometry, properties (including custom values), workflow paths,
+metadata, notes, analysis settings and persisted threat decisions. In **Edit**, it allows additions,
+deletions, rerouting, layout and changes to those document sections. Review risk decisions and
+rule changes carefully. In **Ask**, the same scope is read-only.
+
+### Conversation and privacy
+
 Before sending, check **Context sent to Copilot**. The selection or current page includes IDs, names,
 kinds, recognized catalog values and flow endpoint names. A finding includes its statement, severity,
 rule and available mitigation. **No model data** omits these. **Attach** includes the full text of up
 to five files you choose, such as source code and design notes, each up to 48 KB. Remove sensitive
-material first. Studio does not search the repository or give the model tools. Ask can include up to
-three recent exchanges with matching context; uncheck the history option to omit them. Requests and
-replies are each limited to 64 KiB. Chat is kept in memory, not saved in the diagram. **Clear chat**
-discards the local conversation. Submitted content is subject to GitHub Copilot's data policies.
+material first. Studio does not search the repository or give the model tools.
+
+The conversation follows the document across changes and selections. Studio keeps up to 20
+completed exchanges (256 KiB) in the browser tab session or VS Code webview state. Reloading the
+recovered workspace restores the discussion, not pending approvals or full-model permission.
+Opening another browser document starts a new session. Chat is not written to the diagram;
+**Clear chat** removes the current local conversation. Attachment contents and model snapshots
+are not saved separately in chat, but questions and replies can quote them.
+
+The next request can include recent questions, replies and proposal outcomes (up to 16 KiB).
+Uncheck **Include previous replies** to omit them. When switching to a narrower scope, broader
+history requires explicit opt-in. The current request takes priority over older replies. Requests
+and replies are each limited to 64 KiB. Submitted content is subject to GitHub Copilot's data policies.
 
 ## The canvas
 
 ### Stencils
 
-Click a stencil to place it and type a name, or drag it to an exact position. Start with **Generic**:
+On an empty sheet, select a shape or the **Trust Boundary** label in the starter diagram to place
+just that stencil. The example connections are not added to your model. You can also select **Choose
+a stencil** to search the catalog, or drag a stencil to an exact position. Start with **Generic**:
 
 | To represent... | Choose |
 | --- | --- |
@@ -149,7 +176,7 @@ original port stay attached. **Undo** restores the previous connection.
 | Copy or duplicate | `Cmd/Ctrl+C`, then `Cmd/Ctrl+V`, or `Cmd/Ctrl+D`. Connections between selected nodes are included; connections to other nodes are not. |
 | Delete | Press `Delete` or `Backspace`. Removing an object also removes its incident flows and their scoped threats and decisions. Undo restores them together. |
 | Resize a boundary | Select it and drag a resize handle. |
-| Pan, zoom, or see the whole page | Drag the canvas or use its zoom and **Fit view** controls. **Minimap** toggles the map. |
+| Pan, zoom, or see the whole page | Drag the canvas or use its zoom and **Fit view** controls. Select the zoom percentage to return to 100%. **Minimap** toggles the map. |
 | Undo or redo | Use the toolbar buttons or `Cmd/Ctrl+Z` and `Cmd/Ctrl+Shift+Z`. |
 
 Studio previews clear positions for overlapping flow labels on the active page (up to 512 shapes
@@ -213,6 +240,10 @@ above its connections. Select a boundary to inspect it or a connected component 
 either direction. Choose one, two, three, or **All** hops. Each component appears once, at its shortest
 distance on this sheet. Numbered badges show that distance on the diagram. Reachability describes
 modeled data transfers, not permissions. Services and zones temporarily open to reveal the selection.
+
+Hover or keyboard-focus a connected component to highlight the shortest connections to it, including
+equally short alternatives. The footer shows both names and the hop count without zooming or moving
+the diagram. Leaving the row restores the full neighborhood. This preview is not a declared workflow.
 
 **Flows** lists individual incoming and outgoing arrows, including parallel connections and the
 boundaries each crosses. Select a row to inspect the flow or its play button to preview it.

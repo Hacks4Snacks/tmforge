@@ -59,6 +59,20 @@ describe('diagram detail', () => {
     expect(both.components.get('x1')?.group.parentId).toBe('parent');
   });
 
+  it('lights every equally short connection to a peer without lighting a cycle or changing the neighborhood', () => {
+    const links = [...edges, edge('alternate', 'x1', 'ds1', 'Alternate'), edge('retry', 'p1', 'p2', 'Retry')];
+    const reach = componentConnections(groups, links, 'p1', 'both', Infinity);
+    const trail = reach.traceTo('ds1')!;
+    expect(trail.traversed).toEqual(new Set(['send', 'alternate', 'invoke', 'retry', 'save']));
+    expect(trail.distance.get('ds1')).toBe(2);
+    expect(trail.distance.get('p1')).toBe(0);
+    expect(reach.traceTo('p2')?.traversed).toEqual(new Set(['invoke', 'retry']));
+    expect(reach.traceTo('p1')).toBeUndefined();
+    expect(reach.traceTo('other')).toBeUndefined();
+    expect(reach.traversed.size).toBe(links.length);
+    expect(componentConnections(groups, links, 'p1', 'in', 2).traceTo('p2')?.traversed).toEqual(new Set(['send', 'reply']));
+  });
+
   it('uses stable distinct colors independent of the outline order and honors palette overrides', () => {
     const sorted = buildOutline([...nodes].reverse(), [], 'name').groups;
     expect(groups.map(group => group.color)).toEqual(groups.map(group => sorted.find(other => other.id === group.id)?.color));

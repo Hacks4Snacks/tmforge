@@ -119,12 +119,14 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
 4. **Reconcile the architecture**: Account for the source diagrams, documentation and wiring in both directions.
    Map each material item, justify its exclusion or link the unresolved question. Establish the trust tiers,
    axes, component placement and security guarantees before assessing risk. Use source names. Trace normal
-   `workflowPaths` in payload order, including distinct outcomes. Reuse equivalent transfers; never invent
-   a direct arrow across missing hops. Recheck the boundaries actually crossed at each handoff.
+   `workflowPaths` in payload order, including distinct outcomes. Model one flow per architectural handoff
+   and record each request on it as a path operation; never invent a direct arrow across missing hops.
+   Recheck the boundaries actually crossed at each handoff.
 5. **Assess**: Build the canonical `analysis.json`, or inspect the original in `verify`. Relate findings to
    the guarantees at stake. Each required STRIDE cell needs a matching finding, an evidence-backed
-   `not-applicable` reason, or `unresolved` linked to missing evidence. Score current residual risk using only
-   proven controls. Unknown controls do not reduce risk.
+   `not-applicable` reason, or `unresolved` under the evidence question that decides it. State each question
+   once with what its answer settles. Score current residual risk using only proven controls. Unknown
+   controls do not reduce risk.
 6. **Review**: Default to the core skill's self-review. Only on an explicit independent-review request, use the
    agent tool once to give [tmforge:strider-reviewer](./strider-reviewer.agent.md) a fresh, read-only
    reconstruction task. Send only scope, exclusions, revision and authorized original source locations.
@@ -168,7 +170,7 @@ Use this format for the final outcome, not while requesting context or waiting f
 - **Artifacts**: paths created or updated; mention pre-existing retained changes only when they affect interpretation.
 - **Risk**: canonical severity counts and at most three highest-priority open or unknown threats.
 - **Verification**: source review method, material corrections, applicable validator verdict and unavailable checks.
-- **Open items**: unresolved coverage, missing sources and what they would settle, or repeatable tooling friction; omit when none.
+- **Open items**: open evidence questions with the cells each holds and what its answer settles, missing sources, or repeatable tooling friction; omit when none.
 
 Do not repeat stable-ID inventories, full evidence lists, command transcripts, or detailed tmforge counts in the chat
 response. They belong in the generated package and machine-readable verifier output.

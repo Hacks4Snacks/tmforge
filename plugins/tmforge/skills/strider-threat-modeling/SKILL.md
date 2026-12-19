@@ -165,7 +165,7 @@ The ledger contains:
 
 - scope inputs, mode, lifecycle, baseline, exclusions, and the ownership decision;
 - evidence, discovery inventory, boundaries, elements, flows, assets, security guarantees and threat actors;
-- STRIDE decisions including unresolved cells linked to specific unknowns;
+- STRIDE decisions, with each unresolved cell linked to the evidence question that decides it;
 - classified threats with independent origin and lifecycle status, implementation status for current controls,
   mitigations, verification steps, assumptions, and unknowns;
 - the review disposition trail recorded against each reviewed threat; and
@@ -194,12 +194,19 @@ inferred promise needs confirmation, not control credit. Trace normal paths befo
   source describes what that person does; an API implies a caller, not a person. Say in `reviewContext` that the
   element is documented and not verified, and record an unknown for its identity and authorization.
 - Draw a directed flow for each handoff that changes participants, data exposed or stored, authority, protection
-  or the risk under review, even within a boundary. Reuse equivalent transfers. Assess the return independently.
+  or the risk under review, even within a boundary. Assess the return independently.
+- A flow is an architectural handoff, not one request. Requests from the same source to the same target that
+  differ only in verb, field, timing or result are operations on one flow: name each in the path's `operations`
+  at the step where it happens. Keep a second flow between the same two elements only when its STRIDE
+  assessment differs, such as another credential or asset with its own finding or evidence question. Each
+  flow adds a diagram label and six coverage decisions, so each must add a decision.
+- An element is a deployed unit, identity, store or outside party. Describe a function, loop or library inside
+  one process as part of that process unless it has its own identity, entry point or stored data.
 - Draw arrows in payload direction. For a receiver-initiated read, name the initiator in `reviewContext` with
   evidence. If it is unclear, say so. A separate request needs its own material security effect.
-- New ledgers declare `workflowPaths` in evidenced order, primary outcome first. Reuse IDs; each target is the
-  next source. Record missing handoffs as unknowns or exclusions, not guessed connections. Use `[]` when no
-  path is evidenced. Keep flow endpoints on the same page.
+- New ledgers declare `workflowPaths` in evidenced order, primary outcome first. Reuse IDs, including within a
+  path; each target is the next source. Record missing handoffs as unknowns or exclusions, not guessed
+  connections. Use `[]` when no path is evidenced. Keep flow endpoints on the same page.
 
 ### Declare trust tiers and boundary axes
 
@@ -212,10 +219,12 @@ crossing and hides the tiers.
 Every boundary must have members and declare the trust change as `axis`: `authority`, `host`,
 `network-segment`, `network-namespace`, or `process-isolation`.
 
-Nest boundaries only where the inner boundary is a strict subset of the parent *on the same axis* and containment is
-enforced by a verified control. Set `parentId` on the inner boundary and list it first in each member's
-`boundaryIds`, followed by every enclosing boundary. List multiple `boundaryIds` for independent axes rather than
-nesting boundaries. Only the first entry is representable on a `.tm7` drawing surface, so order it deliberately.
+Set `parentId` only where the inner boundary is a strict subset of the parent *on the same axis* and containment
+is enforced by a verified control. List that boundary first in each member's `boundaryIds`, followed by every
+enclosing boundary. For independent axes list each boundary in `boundaryIds` without `parentId`. The diagram
+draws a boundary inside another whenever all of its members also belong to the other, so a component's own
+boundary appears inside its tier whatever the order. Two boundaries that share only some members cannot both
+be drawn around them: a shared member is drawn in the one it lists first, and the tables keep the other.
 
 ### Evidence where each component runs
 
@@ -268,13 +277,18 @@ Each coverage cell must be exactly one of:
 
 - `applicable`: references one or more threat IDs for the same target and category;
 - `not-applicable`: has no threat IDs and gives specific evidence **why the category does not apply**; or
-- `unresolved`: applicability depends on a missing fact. Give the rationale, cite the evidence that raised
-  the question, set `threatIds: []` and link `unknownId` to the evidence needed. These are not findings or
-  exclusions. Report the open cells; `verified` is blocked until they are reassessed.
+- `unresolved`: a missing fact decides whether the category applies. The cell holds only `threatIds: []` and
+  the `unknownId` of that evidence question. These are not findings or exclusions; `verified` is blocked
+  until they are reassessed.
+
+State each evidence question once, as an unknown, and point every cell it decides at it. The unknown names
+the missing fact, the `evidenceNeeded`, `evidenceIds` for what raised it and, in `decides`, what each answer
+settles for every STRIDE category it leaves open. Ask about one fact; split a question whose answers come
+from different sources. Decide the cell instead when available evidence settles it or no answer would change
+it. A concrete finding with an uncertain precondition is `applicable` with threat status `unknown`.
 
 Absence of evidence and deferral to another cell do not establish non-applicability. Follow every deferral to
-its supporting decision. A concrete finding with an uncertain precondition can still be `applicable` with
-threat status `unknown`. Relate findings to affected guarantees; explain any guarantee with no finding.
+its supporting decision. Relate findings to affected guarantees; explain any guarantee with no finding.
 
 Do not create generic checklist findings merely to fill a cell. A threat must identify the abuse path, preconditions,
 affected target and asset, current controls, impact, and concrete mitigation. A shared threat may satisfy multiple

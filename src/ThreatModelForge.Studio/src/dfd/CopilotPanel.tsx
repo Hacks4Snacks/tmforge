@@ -1,29 +1,27 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { assistantContext, buildPrompt, MAX_CHAT_BYTES, parseReply, type AssistantMode, type AssistantScope, type AssistantTarget, type Evidence, type Exchange, type Proposal } from './assistant';
+import { assistantContext, buildPrompt, MAX_CHAT_BYTES, parseReply, promptHistory, restoreChat, saveChat, type AssistantMode, type AssistantScope, type AssistantTarget, type CopilotStore, type Evidence, type Exchange, type Proposal } from './assistant';
 import { CopilotAccessError, type AskCopilot, type CopilotAccess } from './editorContext';
 import type { PropertyDescriptorInfo } from './engineClient';
 import { StudioIcon } from './icons';
+import type { WorkflowLedger } from './outline';
 import type { TmForgeModel } from './types';
 import './copilot.css';
 
 interface PanelProps {
   open: boolean;
   ask: AskCopilot;
+  store?: CopilotStore;
   pickEvidence?: () => Promise<Evidence[]>;
   target: AssistantTarget;
   explicitTarget?: AssistantTarget;
   pageId: string;
   model: TmForgeModel;
+  ledger?: WorkflowLedger;
   revision: string;
   schema: PropertyDescriptorInfo[];
   editing: boolean;
   onApply: (proposal: Proposal, signal: AbortSignal) => Promise<void>;
   onClose: () => void;
-}
-
-interface Turn extends Exchange {
-  scope: string;
-  context?: string;
 }
 
 const setupGuide = 'https://github.com/Hacks4Snacks/tmforge/blob/main/src/ThreatModelForge.Studio/README.md#local-copilot';
@@ -58,6 +56,8 @@ function DeviceCode({ code }: { code: string }) {
 }
 
 type SignInState = CopilotAccess | { status: 'checking' } | { status: 'authorizing'; code?: string } | { status: 'failed'; message: string };
+
+const scopeLevel: Record<AssistantScope, number> = { none: 0, selection: 1, page: 2, model: 3 };
 
 function SignIn({ request, initial, onReady }: {
   request: NonNullable<AskCopilot['access']>;
@@ -118,6 +118,13 @@ function SignIn({ request, initial, onReady }: {
 }
 
 function Preview({ proposal, model, pageId }: { proposal: Proposal; model: TmForgeModel; pageId: string }) {
+  if ('model' in proposal) return <ul className="copilot-model-edits">{proposal.edits.map(({ path, label, before, after }, index) =>
+    <li key={index}><details>
+      <summary><strong>{label}</strong></summary>
+      <small>{path}</small>
+      {before !== undefined && <del>{before}</del>}
+      {after !== undefined && <ins>{after}</ins>}
+    </details></li>)}</ul>;
   if ('draft' in proposal) {
     const { name, boundaries, elements, flows } = proposal.draft;
     const names = new Map([...boundaries, ...elements].map(item => [item.alias, item.name]));
@@ -140,18 +147,21 @@ function Preview({ proposal, model, pageId }: { proposal: Proposal; model: TmFor
   })}</ul>;
 }
 
-export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, model, revision, pageId, schema, editing, onApply, onClose }: PanelProps) {
+export function CopilotPanel({ open, ask, store, pickEvidence, target, explicitTarget, model, ledger, revision, pageId, schema, editing, onApply, onClose }: PanelProps) {
   const [access, setAccess] = useState<CopilotAccess>();
   const connected = !ask.access || access?.status === 'ready';
   const [mode, setMode] = useState<AssistantMode>('Ask');
   const [scope, setScope] = useState<AssistantScope>('selection');
   const [question, setQuestion] = useState('');
   const [sources, setSources] = useState<Evidence[]>([]);
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [pending, setPending] = useState<{ proposal: Proposal; revision: string; pageId: string }>();
+  const [conversation, setConversation] = useState(() => restoreChat(store));
+  const [allowWiderHistory, setAllowWiderHistory] = useState(false);
+  const { turns, followUp } = conversation;
+  const setTurns = (entries: Exchange[]) => setConversation(current => ({ ...current, turns: entries }));
+  const [pending, setPending] = useState<{ proposal: Proposal; revision: string; pageId: string; ledger?: WorkflowLedger }>();
   const [busy, setBusy] = useState<'sending' | 'applying' | 'reading'>();
   const [error, setError] = useState('');
-  const [followUp, setFollowUp] = useState(true);
+  const [storageUnavailable, setStorageUnavailable] = useState(false);
   const request = useRef<AbortController | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -160,15 +170,24 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
   const effectiveMode = editing ? mode : 'Ask';
   const hasTarget = target.ids.length > 0 || Boolean(target.finding);
   const effectiveScope = effectiveMode === 'Draft' || (scope === 'selection' && !hasTarget) ? 'none' : scope;
-  const context = assistantContext(model, pageId, target, effectiveScope, schema);
-  const label = effectiveScope === 'page' ? 'Current page' : effectiveScope === 'none' ? 'No model data'
+  const context = assistantContext(model, pageId, target, effectiveScope, schema, ledger);
+  const label = effectiveScope === 'model' ? 'Entire model' : effectiveScope === 'page' ? 'Current page' : effectiveScope === 'none' ? 'No model data'
     : context.finding ? `Finding: ${context.finding.rule ?? context.finding.statement}`
     : context.objects.map(item => item.name).join(', ');
-  const contextKey = JSON.stringify([pageId, context]);
-  const history = turns.slice(-3).filter(turn => turn.context === contextKey).map(({ question, answer }) => ({ question, answer }));
-  const includeHistory = effectiveMode === 'Ask' && history.length > 0;
-  const stale = pending && (revision !== pending.revision || pageId !== pending.pageId);
-  const ready = connected && question.trim() && !pending && !busy && (effectiveMode !== 'Edit' || context.objects.length > 0);
+  const history = open && connected && !busy ? promptHistory(effectiveMode, question.trim(), context, schema, sources, turns) : [];
+  const widerHistory = history.some(turn => scopeLevel[turn.shared ?? 'model'] > scopeLevel[effectiveScope]);
+  const includeHistory = followUp && (!widerHistory || allowWiderHistory);
+  const stale = pending && (revision !== pending.revision || pageId !== pending.pageId || ledger !== pending.ledger);
+  const ready = connected && question.trim() && !pending && !busy && (effectiveMode !== 'Edit' || context.model || context.objects.length > 0);
+
+  useLayoutEffect(() => { setAllowWiderHistory(false); }, [effectiveScope, open]);
+  useEffect(() => {
+    if (!store || busy) return;
+    try {
+      saveChat(store, turns, followUp);
+      setStorageUnavailable(false);
+    } catch { setStorageUnavailable(true); }
+  }, [store, turns, followUp, busy]);
 
   useLayoutEffect(() => {
     if (!open) { setAccess(undefined); return; }
@@ -185,7 +204,10 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     if (open && connected && !busy && !pending) input.current?.focus();
   }, [open, connected, busy, pending]);
   useEffect(() => {
-    if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
+    if (!open || !log.current) return;
+    const preview = log.current.querySelector<HTMLElement>('.copilot-preview');
+    if (preview && !error) preview.scrollIntoView?.({ block: 'nearest' });
+    else log.current.scrollTop = log.current.scrollHeight;
   }, [open, connected, turns, pending, error]);
 
   async function attach(files: File[] = []) {
@@ -209,7 +231,7 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     if (!ready) return;
     const controller = new AbortController();
     request.current = controller;
-    const exchange = { question: question.trim(), scope: label, answer: '' };
+    const exchange = { question: question.trim(), scope: label, shared: effectiveScope, mode: effectiveMode, answer: '' };
     const previous = turns.slice(-19);
     setBusy('sending');
     setError('');
@@ -217,7 +239,7 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     let replyBytes = 0;
     const encoder = new TextEncoder();
     try {
-      const prompt = buildPrompt(effectiveMode, exchange.question, context, schema, sources, includeHistory && followUp ? history : []);
+      const prompt = buildPrompt(effectiveMode, exchange.question, context, schema, sources, includeHistory ? history : []);
       setTurns([...previous, exchange]);
       setQuestion('');
       await ask(prompt, chunk => {
@@ -229,9 +251,9 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
       }, controller.signal);
       controller.signal.throwIfAborted();
       const { answer, proposal } = parseReply(effectiveMode, reply, context, schema);
-      setTurns([...previous, { ...exchange, answer, context: effectiveMode === 'Ask' && !sources.length ? contextKey : undefined }]);
+      setTurns([...previous, { ...exchange, answer, outcome: proposal ? 'proposed' : undefined }]);
       setSources([]);
-      if (proposal) setPending({ proposal, pageId, revision });
+      if (proposal) setPending({ proposal, pageId, revision, ledger });
     } catch (failure) {
       setTurns(turns);
       setQuestion(exchange.question);
@@ -244,6 +266,12 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     }
   }
 
+  function finishProposal(outcome: 'accepted' | 'rejected') {
+    setTurns(turns.map((turn, index) => index === turns.length - 1 ? { ...turn, outcome } : turn));
+    setPending(undefined);
+    setError('');
+  }
+
   async function accept() {
     if (!pending || stale || busy || !editing) return;
     const controller = new AbortController();
@@ -252,7 +280,7 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     setBusy('applying');
     try {
       await onApply(pending.proposal, controller.signal);
-      setPending(undefined);
+      finishProposal('accepted');
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not apply changes.');
     } finally {
@@ -262,6 +290,7 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
   }
 
   const suggestions = effectiveMode === 'Draft' ? ['Draft a diagram from the attached sources.']
+    : effectiveMode === 'Edit' && context.model ? ['Repair workflows after my changes. Preserve the intended routes and ask about ambiguous steps.', 'Update the diagram from the attached sources.']
     : effectiveMode === 'Edit' ? ['Suggest clearer names.', 'Draft a review context note.']
     : context.finding ? ['Explain this finding.', 'Suggest mitigations and evidence to verify them.']
     : !context.objects.length ? ['What should I model first?', 'Review the attached architecture notes.']
@@ -272,8 +301,8 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     <header><StudioIcon name="bolt" /><div className="copilot-title"><h2 id={titleId}>GitHub Copilot</h2>
       {access?.status === 'ready' && <small role="status" title={access.login}>Connected{access.login && ` as @${access.login}`}</small>}
     </div>
-      {connected && <button type="button" className="threat-action" disabled={Boolean(busy)} onClick={() => {
-        setTurns([]); setSources([]); setPending(undefined); setQuestion(''); setError(''); input.current?.focus();
+      {(connected || turns.length > 0) && <button type="button" className="threat-action" disabled={Boolean(busy)} onClick={() => {
+        setConversation({ turns: [], followUp: true }); setSources([]); setPending(undefined); setQuestion(''); setScope('selection'); setMode('Ask'); setError(''); input.current?.focus();
       }}>Clear chat</button>}
       <button type="button" className="rail-button" title="Close Copilot" aria-label="Close Copilot" onClick={onClose}>&times;</button>
     </header>
@@ -281,26 +310,28 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     {connected && <>
     {!pending && <div className="copilot-modes" role="group" aria-label="Copilot mode">
       {(['Ask', 'Edit', 'Draft'] as const).map(option => <button type="button" key={option} aria-pressed={option === effectiveMode}
-        title={option === 'Ask' ? 'Ask about shared context' : option === 'Edit' ? 'Propose names and properties' : 'Propose a new diagram page'}
+        title={option === 'Ask' ? 'Ask about shared context' : option === 'Edit' ? 'Propose changes within the shared scope' : 'Propose a new diagram page'}
         disabled={Boolean(busy || (!editing && option !== 'Ask'))} onClick={() => { setMode(option); setError(''); input.current?.focus(); }}>{option}</button>)}
     </div>}
     <div className="copilot-log" ref={log}>
+      {storageUnavailable && <p>Chat storage is unavailable. This conversation is in memory only.</p>}
       {!turns.length && <div className="copilot-suggestions">{suggestions.map(prompt => <button type="button" key={prompt}
         onClick={() => { setQuestion(prompt); input.current?.focus(); }}>{prompt}</button>)}</div>}
       {turns.map((turn, index) => <div className="copilot-turn" key={index}>
-        <div className="copilot-question"><small>{turn.scope}</small>{turn.question}</div>
+        <div className="copilot-question"><small>{turn.scope}{turn.outcome && ` / ${turn.outcome}`}</small>{turn.question}</div>
         {turn.answer && <div className="copilot-answer">{turn.answer}</div>}
       </div>)}
       {busy && <div role="status">{busy === 'sending' ? 'Responding...' : busy === 'reading' ? 'Reading files...' : 'Checking changes...'}</div>}
       {pending && <section className="copilot-preview" aria-label="Proposed changes">
-        <h3>{'changes' in pending.proposal ? `Proposed edits (${pending.proposal.changes.length})` : 'Proposed diagram'}</h3>
+        <h3>{'model' in pending.proposal ? `Entire model (${pending.proposal.edits.length} changes)` : 'changes' in pending.proposal ? `Proposed edits (${pending.proposal.changes.length})` : 'Proposed diagram'}</h3>
+        {ledger && 'model' in pending.proposal && pending.proposal.replacesPaths && <p>Switch to the embedded workflows. The attached ledger file will not change.</p>}
         {stale ? <p role="alert">The diagram changed. Reject this proposal and ask again.</p> : <Preview proposal={pending.proposal} model={model} pageId={pageId} />}
       </section>}
       {error && <p role="alert">{error}</p>}
     </div>
     {pending ? <div className="copilot-decisions">
       <button className="btn btn-primary" type="button" disabled={Boolean(stale || busy || !editing)} onClick={() => void accept()}>Accept</button>
-      <button className="btn" type="button" disabled={Boolean(busy)} onClick={() => { setPending(undefined); setError(''); }}>Reject</button>
+      <button className="btn" type="button" disabled={Boolean(busy)} onClick={() => finishProposal('rejected')}>Reject</button>
     </div> : <form className="copilot-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
       <div className="copilot-scope">
         <select aria-label="Shared model context" value={effectiveScope} title={label} disabled={Boolean(busy || pending || effectiveMode === 'Draft')}
@@ -308,6 +339,7 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
           <option value="none">No model data</option>
           {hasTarget && <option value="selection">{effectiveScope === 'selection' ? label : 'Selection'}</option>}
           <option value="page">Current page</option>
+          <option value="model">Entire model</option>
         </select>
         <input type="file" hidden multiple ref={picker} aria-label="Select source files" onChange={event => {
           const files = Array.from(event.target.files ?? []); event.target.value = '';
@@ -316,10 +348,17 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
         <button className="btn" type="button" disabled={Boolean(busy) || sources.length >= 5}
           title="Attach text sources for review" onClick={() => pickEvidence ? void attach() : picker.current?.click()}>Attach</button>
       </div>
+      {effectiveMode === 'Edit' && !context.model && <button type="button" className="threat-action" disabled={Boolean(busy)}
+        onClick={() => { setScope('model'); setError(''); input.current?.focus(); }}>Edit entire model</button>}
+      {effectiveMode === 'Edit' && context.model && turns.length > 0 && !question && <button type="button" className="threat-action" disabled={Boolean(busy)}
+        onClick={() => { setQuestion(suggestions[0]); input.current?.focus(); }}><StudioIcon name="branch" />Repair workflows</button>}
       {sources.map((source, index) => <button key={index} type="button" className="copilot-source" disabled={Boolean(busy)}
         aria-label={`Remove ${source.name}`} onClick={() => setSources(sources.filter((_, position) => position !== index))}>{source.name} &times;</button>)}
-      {includeHistory && <label><input type="checkbox" disabled={Boolean(busy)} checked={followUp} onChange={event => setFollowUp(event.target.checked)} /> Include {history.length} previous {history.length === 1 ? 'reply' : 'replies'}</label>}
-      <details><summary>Context sent to Copilot</summary><pre>{JSON.stringify({ context, sources, history: includeHistory && followUp ? history : [] }, null, 2)}</pre></details>
+      {history.length > 0 && <label><input type="checkbox" disabled={Boolean(busy)} checked={includeHistory} onChange={event => {
+        setAllowWiderHistory(widerHistory && event.target.checked);
+        setConversation({ turns, followUp: event.target.checked });
+      }} /> Include {history.length} previous {history.length === 1 ? 'reply' : 'replies'}{widerHistory && ' from broader context'}</label>}
+      <details><summary>Context sent to Copilot</summary><pre>{JSON.stringify({ context, sources, history: includeHistory ? history : [] }, null, 2)}</pre></details>
       <div className="copilot-input">
         <textarea ref={input} rows={3} aria-label="Message Copilot" placeholder={effectiveMode === 'Ask' ? 'Ask Copilot' : effectiveMode === 'Draft' ? 'Describe the new diagram' : 'Describe the change'}
           disabled={Boolean(busy || pending)} value={question} onChange={event => setQuestion(event.target.value)} onKeyDown={event => {

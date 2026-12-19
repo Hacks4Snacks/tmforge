@@ -58,8 +58,8 @@ The package verifier fails `lifecycle.parity` without it. Its `state` must equal
 ```
 
 An `unresolved` coverage cell is valid in a draft and blocks `verified`, even with a matching sidecar.
-Resolve the evidence question and reassess the cell first. A `verified` sidecar also pins the approved
-baseline, which must equal `scope.baseline`:
+Answer its evidence question and reassess every cell that question holds first. A `verified` sidecar also
+pins the approved baseline, which must equal `scope.baseline`:
 
 ```json
 {"state": "verified", "baseline": {"sha": "<scope.baseline.revision>", "date": "<scope.baseline.date>"}}
@@ -76,7 +76,11 @@ pages only where no material connector would be cut. Inspect each affected nativ
 Do not rename, merge, remove or flatten semantic content to fix geometry. Record reasons for exceptions.
 
 The [layout generator](../scripts/layout.py) packs page-local rows and columns including nested boundary titles
-and padding. `--manifest model.tm.json --out candidate.tm.json` preserves controls, stencils and direction;
+and padding. It draws a boundary inside another when all its members belong to both, on any axis, and each
+element in its innermost boundary. Set each manifest element's `boundary` to that innermost boundary; the
+refresh names it when they differ. Where two boundaries share only some members the generator warns which
+memberships it cannot draw, and fails if a boundary would be left empty.
+`--manifest model.tm.json --out candidate.tm.json` preserves controls, stencils and direction;
 `--page PG1` selects a preview. Prefer compact rectangles; 3:1 is a soft preference, not an architectural rule.
 Preview and unseeded generation need no CLI. Restarts with manifest output require `--tmforge`; native comparison
 keeps the unseeded layout on worse crossings, labels, dimensions or per-page soft proportion/routing cost.
@@ -113,8 +117,10 @@ python3 <skill-directory>/scripts/validate_changed_packages.py verify --root <re
 ```
 
 The verifier checks deterministic documents, links, IDs/counts, native validity, stale references and
-geometry. Missing ancestors, misplaced elements (including unbounded actors inside a trust zone) and
-overlaps fail; single-column stacking, connector crossings and aspect ratios warn.
+geometry. Missing ancestors, misplaced elements (including unbounded actors inside a trust zone), a boundary
+with none of its members inside it and overlaps fail. A member drawn outside one of its other boundaries,
+single-column stacking, connector crossings and aspect ratios warn; regenerate the layout to nest a
+boundary that an older drawing left beside the one holding all its members.
 Fix the canonical source and rerun. A clean layout does not establish semantic accuracy.
 
 Session verification catches incidental edits, hand-edited documents and deletions. It exits nonzero on failure.

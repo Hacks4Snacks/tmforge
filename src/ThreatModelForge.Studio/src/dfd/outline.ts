@@ -96,15 +96,34 @@ export function componentConnections(groups: OutlineGroup[], edges: DfdEdge[], r
   }
   const distance = new Map([[root, 0]]);
   const traversed = new Set<string>();
+  const predecessors = new Map<string, { from: string; edge: string }[]>();
   for (const [id, hops] of distance) {
     if (hops === depth) break;
     for (const edge of adjacent.get(id) ?? []) {
       const peer = edge.source === id ? edge.target : edge.source;
       traversed.add(edge.id);
       if (!distance.has(peer)) distance.set(peer, hops + 1);
+      if (distance.get(peer) === hops + 1) {
+        const links = predecessors.get(peer) ?? [];
+        links.push({ from: id, edge: edge.id });
+        predecessors.set(peer, links);
+      }
     }
   }
-  return { components, distance, traversed, incoming, outgoing };
+  function traceTo(peer: string) {
+    const hops = distance.get(peer);
+    if (!hops) return undefined;
+    const trail = new Map([[peer, hops]]);
+    const links = new Set<string>();
+    for (const [target, level] of trail) {
+      for (const { from, edge } of predecessors.get(target) ?? []) {
+        trail.set(from, level - 1);
+        links.add(edge);
+      }
+    }
+    return { distance: trail, traversed: links };
+  }
+  return { components, distance, traversed, incoming, outgoing, traceTo };
 }
 
 /** The label shown for a flow with no name, matching the canvas search index. */
@@ -335,6 +354,26 @@ export function compactWorkflowGuide(paths: ReviewPath[]): NonNullable<TmForgeMo
     return id;
   }), ...(path.links.length ? { links: path.links } : {}) }));
   return { version: 1, paths: ordered, bindings: Object.fromEntries(bindings) };
+}
+
+export function bindWorkflowPaths(value: unknown, flows: ReviewFlow[]) {
+  const paths = readPaths(value);
+  const byId = new Map<string, ReviewFlow>();
+  const ambiguous = new Set<string>();
+  for (const flow of flows) {
+    for (const key of new Set([flow.id, flow.alias || flow.id])) {
+      if (byId.has(key)) ambiguous.add(key);
+      byId.set(key, flow);
+    }
+  }
+  for (const path of paths) {
+    for (const id of path.ids) {
+      if (ambiguous.has(id)) throw new Error(`Ambiguous workflow step: ${id}.`);
+    }
+  }
+  const guide = compactWorkflowGuide(resolveSteps(paths, byId));
+  resolveEmbeddedPaths(guide, flows);
+  return guide;
 }
 
 export function resolveEmbeddedPaths(guide: NonNullable<TmForgeModel['workflowGuide']>, flows: ReviewFlow[]): ReviewPath[] {

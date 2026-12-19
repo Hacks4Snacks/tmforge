@@ -287,6 +287,16 @@ describe('Contextual review controls', () => {
     expect(canvasNodeIds()).toHaveLength(5);
     expect(panel.getByText('0 in · 1 out')).toBeInTheDocument();
     expect(panel.queryByText('Step 2')).toBeNull();
+    const peer = panel.getByText('Bravo').closest('button')!;
+    fireEvent.mouseEnter(peer);
+    expect(nodeEl('b').querySelector('.explorer-hop')).toHaveAttribute('data-peer');
+    expect(nodeEl('c').querySelector('.explorer-hop')).toBeNull();
+    fireEvent.mouseLeave(peer);
+    expect(nodeEl('c').querySelector('.explorer-hop')).toHaveTextContent('2');
+    fireEvent.focus(peer);
+    expect(nodeEl('b').querySelector('.explorer-hop')).toHaveAttribute('data-peer');
+    fireEvent.blur(peer);
+    expect(nodeEl('b').querySelector('.explorer-hop')).not.toHaveAttribute('data-peer');
     fireEvent.click(panel.getByText('Bravo'));
     expect(panel.getByRole('heading', { name: 'Bravo' })).toBeInTheDocument();
     expect(panel.getByText('1 in · 1 out')).toBeInTheDocument();
@@ -609,6 +619,21 @@ describe('Direct stencil placement', () => {
     expect(screen.getByRole('heading', { name: 'Recently used' })).toBeInTheDocument();
   });
 
+  it.each(['Process', 'External Entity', 'Data Store', 'Trust Boundary'])('starts an empty sheet with just the chosen %s', async label => {
+    await mountEditor(chain());
+    fireEvent.click(screen.getByRole('button', { name: 'Add page' }));
+    const starter = () => screen.getByRole('group', { name: 'Start with a stencil' });
+    expect(canvasNodeIds()).toHaveLength(0);
+    fireEvent.click(within(starter()).getByRole('button', { name: `Start with ${label}` }));
+    expect(canvasNodeIds()).toHaveLength(1);
+    expect(screen.queryByRole('group', { name: 'Start with a stencil' })).toBeNull();
+    expect(within(inspector()).getByLabelText('Name')).toHaveFocus();
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue(label);
+    fireEvent.click(undoButton());
+    expect(canvasNodeIds()).toHaveLength(0);
+    expect(starter()).toBeInTheDocument();
+  });
+
   it('places a generic process on first use without opening a pack', async () => {
     await mountEditor(chain());
     expect(screen.queryByRole('group', { name: 'Show or hide stencil packs' })).toBeNull();
@@ -665,12 +690,12 @@ describe('Embedded Copilot', () => {
     fireEvent.click(button('Send to Copilot'));
   };
   const proposal = JSON.stringify({ summary: 'Rename service', changes: [{ id: 'b', field: 'name', value: 'Orders' }] });
-  const prepare = async (ask: AskCopilot) => {
+  const prepare = async (ask: AskCopilot, initial: TmForgeModel | ReturnType<typeof chain> = chain()) => {
     const { offlineEngine } = await import('./engineClient');
     const preflight = vi.fn(async () => ({ success: true, diagnostics: [] }));
     const applyManifest = vi.fn(async () => chain());
     engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, { label: 'Assistant test engine', preflight, applyManifest });
-    await mountEditor(chain(), ask);
+    await mountEditor(initial, ask);
     await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('Assistant test engine'));
     fireEvent.contextMenu(nodeEl('b'));
     fireEvent.click(button('Ask Copilot'));
@@ -680,6 +705,43 @@ describe('Embedded Copilot', () => {
   it('offers no chat without a provider', async () => {
     await mountEditor(chain());
     expect(screen.queryByRole('button', { name: 'Copilot' })).toBeNull();
+  });
+
+  it('reviews a whole-model workflow repair, keeps the thread and undoes topology and guide together', async () => {
+    const edits = [
+      { path: ['diagrams', 0, 'elements', '-'], value: { id: 'queue', name: 'Queue', kind: 'process', x: 120, y: 200 } },
+      { path: ['diagrams', 0, 'flows', 0, 'target'], value: 'queue' },
+      { path: ['diagrams', 0, 'flows', '-'], value: { id: 'handoff', name: 'Handoff', source: 'queue', target: 'b' } },
+      { path: ['workflowPaths', 0, 'flowIds'], value: ['ab', 'handoff', 'bc'] },
+      { path: ['metadata'], value: { Owner: 'Review team' } },
+    ];
+    const ask = vi.fn<AskCopilot>(async (_, write) => write(JSON.stringify({ summary: 'Route through queue', edits })));
+    const { preflight } = await prepare(ask, { ...chain(), workflowGuide: { version: 1, stale: true, paths: [{ name: 'Delivery', flowIds: ['ab', 'bc'] }], bindings: {} } } as TmForgeModel);
+    fireEvent.click(button('Edit'));
+    fireEvent.click(button('Edit entire model'));
+    send('Repair Delivery');
+    const preview = await screen.findByRole('region', { name: 'Proposed changes' });
+    expect(preview).toHaveTextContent('Workflow bindings');
+    expect(preview).toHaveTextContent('Review team');
+    expect(canvasNodeIds()).toHaveLength(3);
+    expect(preflight).not.toHaveBeenCalled();
+    fireEvent.click(button('Accept'));
+    await waitFor(() => expect(canvasNodeIds()).toContain('queue'));
+    expect(preflight).toHaveBeenCalledOnce();
+    expect(button('Workflows')).toBeInTheDocument();
+    fireEvent.click(button('Copilot'));
+    fireEvent.click(button('Ask'));
+    ask.mockImplementationOnce(async (_, write) => write('Path is connected'));
+    send('What changed?');
+    await screen.findByText('Path is connected');
+    const followup = JSON.parse(ask.mock.calls[1][0].split('\n').at(-1)!);
+    expect(followup.history).toMatchObject([{ question: 'Repair Delivery', outcome: 'accepted' }]);
+    expect(followup.context.model.workflowPaths[0].flowIds).toEqual(['ab', 'handoff', 'bc']);
+    expect(followup.context.model.diagrams[0].flows[0].target).toBe('queue');
+    fireEvent.click(undoButton());
+    expect(canvasNodeIds()).not.toContain('queue');
+    expect(button('Workflows: Needs refresh')).toBeInTheDocument();
+    expect(undoButton()).toBeDisabled();
   });
 
   it('checks access only on open, cancels device sign-in and ignores late authorization', async () => {
@@ -1197,6 +1259,47 @@ describe('Hosted Studio documents', () => {
       undo: vi.fn(), redo: vi.fn(), chooseTheme: vi.fn(),
     };
   }
+
+  it('restores a webview conversation without restoring edit permission, evidence or the pending change', async () => {
+    const { Editor } = await import('./Editor');
+    const host = await makeHost();
+    let stored: unknown;
+    host.copilotStore = { read: () => stored, write: value => { stored = value; } };
+    const ask = vi.fn<AskCopilot>(async (_, write) => write(JSON.stringify({ summary: 'New owner', edits: [{ path: ['metadata'], value: { Owner: 'New team' } }] })));
+    host.askCopilot = ask;
+    host.pickEvidence = async () => [{ name: 'private.md', text: 'Sensitive evidence' }];
+    const mount = () => render(<ReactFlowProvider><Editor host={host} /></ReactFlowProvider>);
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    const send = (question: string) => {
+      fireEvent.change(screen.getByLabelText('Message Copilot'), { target: { value: question } });
+      click('Send to Copilot');
+    };
+    const view = mount();
+    click('Copilot');
+    click('Edit');
+    click('Edit entire model');
+    click('Attach');
+    await screen.findByRole('button', { name: 'Remove private.md' });
+    send('Change the owner');
+    await screen.findByRole('button', { name: 'Accept' });
+    expect(JSON.stringify(stored)).not.toMatch(/Sensitive evidence|private.md|New team/);
+    view.unmount();
+    mount();
+    click('Copilot');
+    expect(screen.getByText('New owner')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    expect(screen.getByLabelText('Shared model context')).toHaveValue('none');
+    const include = screen.getByRole('checkbox', { name: /Include 1 previous reply/ });
+    expect(include).not.toBeChecked();
+    fireEvent.click(include);
+    ask.mockImplementationOnce(async (_, write) => write('Unapplied'));
+    send('Was it applied?');
+    await screen.findByText('Unapplied');
+    expect(JSON.parse(ask.mock.calls[1][0].split('\n').at(-1)!).history).toMatchObject([{ question: 'Change the owner', outcome: 'proposed' }]);
+    expect(host.onChange).not.toHaveBeenCalled();
+    click('Clear chat');
+    expect(stored).toBeUndefined();
+  });
 
   it('routes only accepted Copilot edits to the host, and removes the assistant when disabled', async () => {
     const { Editor } = await import('./Editor');

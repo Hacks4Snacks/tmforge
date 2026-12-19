@@ -31,14 +31,22 @@ For the extension build, see [contributor instructions](../README.md#vs-code-ext
 
 The optional browser launcher uses a separate local origin and a per-request GitHub Copilot SDK
 worker. Start the API on port 5205 as above (or stage the browser WASM engine), install the Studio
-npm dependencies, and use Python 3.11+, [GitHub CLI](https://cli.github.com/) and a compatible
-[GitHub Copilot CLI](https://github.com/github/copilot-cli) on `PATH`. From this directory on macOS/Linux:
+npm dependencies, and use Python 3.11+ and [GitHub CLI](https://cli.github.com/) on `PATH`.
+From this directory on macOS/Linux:
 
 ```bash
 python3 -m venv obj/copilot-env
 obj/copilot-env/bin/python -m pip install -r scripts/requirements-copilot.txt
+obj/copilot-env/bin/python -m copilot download-runtime
+obj/copilot-env/bin/python -I scripts/copilot_session.py --check
 TMFORGE_COPILOT_PYTHON="$PWD/obj/copilot-env/bin/python" npm run copilot
 ```
+
+`download-runtime` prepares the runtime pinned by the installed SDK. Studio prefers that cached
+runtime over `copilot` on `PATH` because the standalone CLI may speak a different protocol.
+`TMFORGE_COPILOT_RUNTIME` overrides both. `--check` tests the runtime handshake without checking
+your account or sending a prompt. If it reports a protocol mismatch, check the override and rerun
+`download-runtime` in the same Python environment.
 
 Open `http://127.0.0.1:5211/`. This origin has separate browser recovery storage. Open your model
 there and choose **Copilot**. Studio checks the SDK account and available models. If needed, choose
@@ -48,8 +56,8 @@ manages the shared sign-in and credential storage; Studio never receives an acce
 Use **Check again** after signing in elsewhere or fixing setup. Restart the launcher if its `PATH`
 or Python environment changed. See the [Studio guide](../../docs/studio-guide.md#github-copilot).
 
-`TMFORGE_STUDIO_PORT` changes the local port; `TMFORGE_COPILOT_RUNTIME` selects an installed
-Copilot executable. The launcher does not install software or enable the assistant on other builds.
+`TMFORGE_STUDIO_PORT` changes the local port. The launcher does not install software or enable
+the assistant on other builds.
 
 Use only on a trusted single-user machine. Do not forward or expose this port. The launcher serves
 the compiled UI on loopback, proxies `/v1/` to the local engine, and accepts one same-origin Copilot

@@ -76,6 +76,10 @@ An existing package keeps its `F7: Submit order` labels unless its ledger sets `
 The `.tm7` is the diagram. New Markdown uses tables for membership, trust changes and ordered handoffs.
 Exact legacy reports with Mermaid still pass read-only checks; rerendering removes the diagrams.
 
+A flow is one architectural handoff. Requests that differ only in verb, field or timing share it, and a
+path names each as an `operations` entry on its step. A boundary whose members all belong to another is
+drawn inside it, on any axis; the layout reports a membership it cannot draw and never leaves a boundary empty.
+
 ## CLI setup for diagrams
 
 Installing the plugin does not download or execute tmforge. When a `.tm7` task needs a missing binary, Strider
@@ -102,8 +106,10 @@ It asks for a path or excerpt and offers to continue without it. Decline or requ
 the question explicit. A reference alone never grants access.
 
 Strider reconciles the source inventory with the architecture, establishes trust tiers and security guarantees,
-then traces normal workflows before STRIDE assessment. An `unresolved` cell points to missing evidence. It is
-neither a finding nor a `not-applicable` decision. Drafts can contain these cells; `verified` models cannot.
+then traces normal workflows before STRIDE assessment. An `unresolved` cell waits on a named evidence
+question. It is neither a finding nor a `not-applicable` decision. The report states each question once, with
+what its answer settles and the cells it holds, the most blocking first. Drafts can contain these cells;
+`verified` models cannot.
 
 Strider normally reopens the sources for self-review. Request an **independent architecture review** to have
 `tmforge:strider-reviewer` reconstruct the workflow in a separate context from the same scope and sources.

@@ -296,7 +296,9 @@ class PluginTests(unittest.TestCase):
             self.assertIn("## Architecture Reconciliation", content)
             self.assertIn("## Security Guarantees", content)
             self.assertIn("**Guarantee at stake:**", content)
-            self.assertIn("**Unresolved cells: 4.**", content)
+            self.assertIn(
+                "**Unresolved cells: 4 of 12, held by 2 evidence questions.**", content
+            )
             self.assertIn("[Submit request (F1)](#flow-f1)", content)
 
 
@@ -1306,6 +1308,81 @@ class NestedBoundaryTests(unittest.TestCase):
             "boundary inner has a cyclic parent hierarchy", self.check()["failures"]
         )
 
+    def use_secondary_membership(self) -> None:
+        """A process boundary on its own axis, held entirely within a cluster."""
+        self.geometry = {
+            "boundaries": {
+                "cluster": {"left": 0, "top": 0, "width": 600, "height": 400},
+                "manager": {"left": 300, "top": 60, "width": 240, "height": 280},
+            },
+            "elements": {
+                "api": {"left": 40, "top": 100, "width": 120, "height": 60},
+                "worker": {"left": 360, "top": 120, "width": 120, "height": 60},
+            },
+            "connectors": [],
+        }
+        self.ledger = {
+            "boundaries": [
+                {"id": "cluster", "axis": "authority"},
+                {"id": "manager", "axis": "process-isolation"},
+            ],
+            "elements": [
+                {"id": "api", "boundaryIds": ["cluster"]},
+                {"id": "worker", "boundaryIds": ["cluster", "manager"]},
+            ],
+        }
+
+    def test_secondary_membership_is_drawn_by_nesting_not_an_empty_region(self) -> None:
+        self.use_secondary_membership()
+        report = self.check()
+        self.assertTrue(report["ok"], report["failures"])
+        self.assertEqual(report["warnings"], [])
+        manager = self.geometry["boundaries"]["manager"]
+        manager.update(left=420, width=160)
+        self.assertIn(
+            "element worker straddles the edge of its boundary manager",
+            self.check()["failures"],
+        )
+        # Projecting only the first membership left this boundary beside the cluster.
+        manager["left"] = 700
+        self.assertIn(
+            "boundary manager is drawn empty: none of its 1 member(s) on this page "
+            "is inside it",
+            self.check()["failures"],
+        )
+
+    def test_member_drawn_outside_a_secondary_boundary_is_reported(self) -> None:
+        self.use_secondary_membership()
+        self.ledger["elements"][1]["boundaryIds"] = ["manager", "cluster"]
+        self.geometry["boundaries"]["manager"]["left"] = 700
+        self.geometry["elements"]["worker"]["left"] = 760
+        report = self.check()
+        self.assertTrue(report["ok"], report["failures"])
+        self.assertTrue(
+            any(
+                item.startswith(
+                    "boundary cluster is drawn without 1 of its 2 members (worker)"
+                )
+                for item in report["warnings"]
+            ),
+            report["warnings"],
+        )
+
+    def test_ledger_ids_match_native_aliases_without_regard_to_case(self) -> None:
+        self.use_secondary_membership()
+        for kind in ("boundaries", "elements"):
+            self.geometry[kind] = {
+                key.upper(): box for key, box in self.geometry[kind].items()
+            }
+        self.assertTrue(self.check()["ok"])
+        self.geometry["elements"]["WORKER"]["left"] = 700
+        self.assertTrue(
+            any(
+                "element WORKER is drawn outside its boundary CLUSTER" in failure
+                for failure in self.check()["failures"]
+            )
+        )
+
 
 class PackageContractTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -1358,6 +1435,18 @@ class PackageContractTests(unittest.TestCase):
             self.document, {"model.tm7": self.outputs}
         )
 
+    def resolve_open_cells(self) -> None:
+        """Decide the example's unresolved cells, as a reviewer with the evidence would."""
+        for cell in self.document["coverage"]:
+            if cell.pop("unknownId", None):
+                cell.update(
+                    disposition="not-applicable",
+                    rationale="The revised scope excludes caller attribution.",
+                    evidenceIds=["E001"],
+                )
+        for unknown in self.document["assumptions"]:
+            del unknown["decides"]
+
     def test_inventory_requires_a_single_disposition_and_material_mappings(
         self,
     ) -> None:
@@ -1405,7 +1494,14 @@ class PackageContractTests(unittest.TestCase):
         for change, expected in (
             ({"unknownId": "U999"}, "must reference an unknown"),
             ({"threatIds": ["EXAMPLEREQUE-T-001"]}, "threatIds: must equal []"),
-            ({"disposition": "not-applicable"}, "only unresolved coverage"),
+            (
+                {
+                    "disposition": "not-applicable",
+                    "rationale": "Excluded.",
+                    "evidenceIds": ["E001"],
+                },
+                "only unresolved coverage",
+            ),
         ):
             with self.subTest(change=change):
                 document = copy.deepcopy(self.document)
@@ -1431,6 +1527,200 @@ class PackageContractTests(unittest.TestCase):
             "contradicted by threats",
             "; ".join(self.verifier.validate_document(self.document)),
         )
+
+    def test_an_evidence_question_is_stated_once_for_the_cells_it_decides(self) -> None:
+        def restate(document: dict[str, Any]) -> None:
+            document["coverage"][0]["rationale"] = "Depends on the ingress policy."
+
+        def drop_decision(document: dict[str, Any]) -> None:
+            del document["assumptions"][0]["decides"]
+
+        def stale_decision(document: dict[str, Any]) -> None:
+            document["assumptions"][0]["decides"]["T"] = "Nothing references this."
+
+        def drop_source(document: dict[str, Any]) -> None:
+            del document["assumptions"][0]["evidenceIds"]
+
+        def unknown_source(document: dict[str, Any]) -> None:
+            document["assumptions"][0]["evidenceIds"] = ["E999"]
+
+        for change, expected in (
+            (restate, "coverage[0](F1,S): remove ['rationale']"),
+            (
+                drop_decision,
+                "assumptions.U001: decides must say what the answer settles for ['S']",
+            ),
+            (stale_decision, "assumptions.U001: decides names ['T']"),
+            (
+                drop_source,
+                "assumptions.U001: cite in evidenceIds what raised this question",
+            ),
+            (unknown_source, "assumptions.U001: unknown evidence ids ['E999']"),
+        ):
+            with self.subTest(change=change.__name__):
+                document = copy.deepcopy(self.document)
+                change(document)
+                self.assertIn(
+                    expected, "; ".join(self.verifier.validate_document(document))
+                )
+
+        # A third cell makes U002 the question whose answer settles the most.
+        availability = self.document["coverage"][10]
+        self.assertEqual(
+            (availability["targetId"], availability["category"]), ("P1", "D")
+        )
+        del availability["rationale"], availability["evidenceIds"]
+        availability.update(disposition="unresolved", unknownId="U002")
+        self.document["assumptions"][1]["decides"]["D"] = (
+            "If submissions are recorded, a flood can be traced to its caller."
+        )
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        counts = self.verifier.inventory(self.document)
+        self.assertEqual(
+            (counts["unresolvedCoverage"], counts["unresolvedQuestions"]), (5, 2)
+        )
+        report = self.verifier.render_documents(self.document)["threat-model.md"]
+        self.assertIn(
+            "**Unresolved cells: 5 of 12, held by 2 evidence questions.**", report
+        )
+        questions, decided = report.split("### Open Evidence Questions\n")[1].split(
+            "### Decided Cells\n"
+        )
+        decided = decided.split("\n## ")[0]
+        self.assertLess(questions.index("#### U002:"), questions.index("#### U001:"))
+        self.assertIn(
+            "- Open cells: 2. Also holds: unavailable input SI003; "
+            "unmapped source item 'Ingress identity check'",
+            questions,
+        )
+        self.assertRegex(
+            questions, r"\| Spoofing +\| If the ingress policy [^|]+\| F1, P1 +\|"
+        )
+        self.assertRegex(questions, r"\| Repudiation +\| [^|]+\| F1, P1 +\|")
+        self.assertRegex(questions, r"\| Denial of Service +\| [^|]+\| P1 +\|")
+        self.assertNotIn("unresolved", decided)
+        self.assertEqual(len(re.findall(r"(?m)^\| (?:F1|P1) ", decided)), 7)
+
+    def test_parallel_flows_need_their_own_assessment(self) -> None:
+        submit = self.document["flows"][0]
+        self.document["flows"].append({**submit, "id": "F2", "name": "Correct request"})
+        self.document["inventory"][0]["targetIds"].append("F2")
+        self.document["threats"][0]["targetIds"].append("F2")
+        cells = self.document["coverage"]
+        cells[6:6] = [{**cell, "targetId": "F2"} for cell in cells[:6]]
+        merge = "flows F1, F2: same source A1, target P1 and STRIDE assessment"
+        self.assertIn(merge, "; ".join(self.verifier.validate_document(self.document)))
+
+        # A decision of its own keeps the second flow.
+        self.document["threats"][0]["targetIds"].remove("F2")
+        cells[7].update(
+            disposition="not-applicable",
+            threatIds=[],
+            rationale="A correction replaces values the handler validates again.",
+        )
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+
+        # Ledgers that predate source reconciliation keep validating as they did.
+        cells[7].update(cells[1])
+        cells[7]["targetId"] = "F2"
+        self.document["threats"][0]["targetIds"].append("F2")
+        del self.document["inventory"]
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+
+    def test_operations_name_what_each_step_does_on_a_shared_flow(self) -> None:
+        submit = self.document["flows"][0]
+        self.document["flows"].append(
+            {
+                **submit,
+                "id": "F2",
+                "name": "Return receipt",
+                "sourceId": "P1",
+                "targetId": "A1",
+                "material": False,
+            }
+        )
+        path = self.document["workflowPaths"][0]
+        step = path["operations"][0]
+        path["flowIds"] = ["F1", "F2", "F1"]
+        path["operations"] = [
+            step,
+            {
+                "flowId": "F2",
+                "text": "Acknowledge the request.",
+                "evidenceIds": ["E001"],
+            },
+            {
+                "flowId": "F1",
+                "text": "Send a correction.",
+                "evidenceIds": ["E001", "E003"],
+            },
+        ]
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        for change, expected in (
+            (path["operations"][:2], "describe each of the 3 steps in flowIds once"),
+            (
+                [path["operations"][1], *path["operations"][1:]],
+                "operations[0]: names F2 but step 1 of flowIds is F1",
+            ),
+            (
+                [{**step, "evidenceIds": ["E999"]}, *path["operations"][1:]],
+                "operations[0]: unknown evidence ids ['E999']",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                document = copy.deepcopy(self.document)
+                document["workflowPaths"][0]["operations"] = change
+                self.assertIn(
+                    expected, "; ".join(self.verifier.validate_document(document))
+                )
+        renderer = sys.modules[self.verifier.render_documents.__module__]
+        self.assertFalse(renderer._legacy_eligible({"workflowPaths": [path]}))
+        report = self.verifier.render_documents(self.document)["data-flow.md"]
+        table = report.split("## Workflow Paths\n")[1].split("\n## ")[0]
+        rows = [
+            [cell.strip() for cell in line.split("|")[1:-1]]
+            for line in table.splitlines()
+            if "path-1-step-" in line
+        ]
+        self.assertEqual(
+            [row[3] for row in rows],
+            [step["text"], "Acknowledge the request.", "Send a correction."],
+        )
+        claim = "E001 (source): The handler receives a request and returns a response."
+        self.assertTrue(rows[0][4].startswith(claim))
+        # A source already quoted in this path is cited by ID afterwards.
+        self.assertEqual(rows[1][4], "E001")
+        self.assertTrue(rows[2][4].startswith("E001<br>E003 (contract): "))
+
+    def test_a_boundary_must_keep_a_member_the_diagram_can_draw(self) -> None:
+        template = self.document["boundaries"][0]
+        self.document["boundaries"].extend(
+            {**template, "id": f"TB{index}", "name": name}
+            for index, name in ((2, "Left zone"), (3, "Right zone"), (4, "Shared role"))
+        )
+        self.document["inventory"][0]["targetIds"].extend(["TB2", "TB3", "TB4"])
+        outsider = {
+            "name": "Gateway",
+            "kind": "external",
+            "material": False,
+            "evidenceIds": ["E001"],
+        }
+        memberships = {
+            "X1": ["TB2"],
+            "X2": ["TB2", "TB4"],
+            "X3": ["TB3", "TB4"],
+            "X4": ["TB3"],
+        }
+        self.document["elements"].extend(
+            {**outsider, "id": key, "name": f"Gateway {key}", "boundaryIds": value}
+            for key, value in memberships.items()
+        )
+        errors = self.verifier.validate_document(self.document)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("boundaries.TB4: no member can be drawn inside it", errors[0])
+        # Partial overlap is drawable once one member lists the boundary first.
+        self.document["elements"][-2]["boundaryIds"] = ["TB4", "TB3"]
+        self.assertEqual(self.verifier.validate_document(self.document), [])
 
     def test_nested_transitions_respect_shared_ancestors_and_exemptions(self) -> None:
         self.document["boundaries"].extend(
@@ -1493,9 +1783,8 @@ class PackageContractTests(unittest.TestCase):
         document["scope"]["inputs"].pop()
         document["scope"]["mode"] = "analyze"
         document["scope"]["ownershipDecision"]["action"] = "analysis-only"
-        for cell in document["coverage"]:
-            if cell.pop("unknownId", None):
-                cell["disposition"] = "not-applicable"
+        self.resolve_open_cells()
+        del document["workflowPaths"][0]["operations"]
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
             ledger = package / "analysis.json"
@@ -2107,13 +2396,7 @@ class PackageContractTests(unittest.TestCase):
         self.document["scope"]["exclusions"].append(
             "Caller attribution is out of scope."
         )
-        for cell in self.document["coverage"]:
-            if cell["disposition"] == "unresolved":
-                del cell["unknownId"]
-                cell.update(
-                    disposition="not-applicable",
-                    rationale="The revised scope explicitly excludes caller attribution.",
-                )
+        self.resolve_open_cells()
         self.assertEqual(self.verifier.validate_document(self.document), [])
         report = self.verifier.render_documents(self.document)["threat-model.md"]
         self.assertRegex(report, r"(?m)^\|\s*Revision\s*\|\s*Date\s*\|$")
@@ -2206,7 +2489,7 @@ class PackageContractTests(unittest.TestCase):
                 "|Request data (AS1)",
             ),
             (data_flow, "Runtime|Request handler|P1|process|Service boundary (TB1)"),
-            (report, "Request handler (P1)|Spoofing"),
+            (report, "Request handler (P1)|Tampering"),
             (report, "Submit request (F1), Request handler (P1)"),
         ):
             row = r"\s*\|\s*".join(re.escape(cell) for cell in cells.split("|"))
@@ -3650,6 +3933,95 @@ class FlowLabelSpacingTests(unittest.TestCase):
                 )
         self.assertEqual(refreshed["flows"], manifest["flows"])
         self.assertEqual(document, original)
+
+    def test_boundary_nests_inside_the_one_that_holds_all_its_members(self) -> None:
+        document: dict[str, Any] = {
+            "boundaries": [
+                {"id": "TB1", "name": "Cluster", "axis": "authority"},
+                {"id": "TB2", "name": "Manager", "axis": "process-isolation"},
+            ],
+            "elements": [
+                {"id": "P1", "name": "API", "boundaryIds": ["TB1"]},
+                {"id": "P2", "name": "Reconciler", "boundaryIds": ["TB1", "TB2"]},
+                {"id": "P3", "name": "Webhook", "boundaryIds": ["TB1", "TB2"]},
+            ],
+            "flows": [
+                {"id": "F1", "name": "Notify", "sourceId": "P1", "targetId": "P2"}
+            ],
+        }
+        layout = self.layout.compute_pages(document)[0]
+        self.assertEqual(layout["warnings"], [])
+        boxes = layout["boxes"]
+        geometry = {
+            kind: {
+                item["id"]: dict(
+                    zip(("left", "top", "width", "height"), boxes[item["id"]])
+                )
+                for item in document[kind]
+            }
+            for kind in ("boundaries", "elements")
+        }
+        report = check_layout._check_geometry(
+            Path("preview.tm7"), {**geometry, "connectors": []}, document
+        )
+        self.assertTrue(report["ok"], report["failures"])
+        self.assertEqual(report["warnings"], [])
+        within = check_layout._contains
+        self.assertTrue(
+            within(geometry["boundaries"]["TB1"], geometry["boundaries"]["TB2"])
+        )
+        self.assertTrue(
+            within(geometry["boundaries"]["TB2"], geometry["elements"]["P2"])
+        )
+        self.assertFalse(
+            check_layout._overlaps(
+                geometry["boundaries"]["TB2"], geometry["elements"]["P1"]
+            )
+        )
+        manifest = {
+            "boundaries": [
+                {"alias": item["id"], "name": f"{item['id']}: {item['name']}"}
+                for item in document["boundaries"]
+            ],
+            "elements": [
+                {
+                    "alias": item["id"],
+                    "name": f"{item['id']}: {item['name']}",
+                    "boundary": item["boundaryIds"][-1],
+                    "kind": "process",
+                }
+                for item in document["elements"]
+            ],
+            "flows": [{"alias": "F1", "name": "F1: Notify", "from": "P1", "to": "P2"}],
+        }
+        refreshed = self.layout.manifest_with_layout(document, manifest, [layout])
+        self.assertEqual(
+            [item["boundary"] for item in refreshed["elements"]], ["TB1", "TB2", "TB2"]
+        )
+        manifest["elements"][1]["boundary"] = "TB1"
+        with self.assertRaisesRegex(ValueError, "P2 boundary must be 'TB2'"):
+            self.layout.manifest_with_layout(document, manifest, [layout])
+
+        # Boundaries that share only some members cannot nest. Each shared member
+        # stays with the boundary it lists first and the other membership is reported.
+        document["elements"].append(
+            {"id": "P4", "name": "Probe", "boundaryIds": ["TB2"]}
+        )
+        partial = self.layout.compute_pages(document)[0]
+        self.assertTrue(
+            any(
+                item.startswith(
+                    "boundary TB2 is drawn without 2 of its 3 members (P2, P3)"
+                )
+                for item in partial["warnings"]
+            ),
+            partial["warnings"],
+        )
+        document["boundaries"].append({"id": "TB3", "name": "Site", "axis": "host"})
+        document["elements"][2]["boundaryIds"] = ["TB3", "TB2"]
+        document["elements"][3]["boundaryIds"] = ["TB3"]
+        with self.assertRaisesRegex(ValueError, "boundary TB2 would be drawn empty"):
+            self.layout.compute_pages(document)
 
     def test_nonadjacent_label_increases_all_spanned_gaps(self) -> None:
         gaps = self.layout.column_gaps(self.members, self.columns, [self.flow])

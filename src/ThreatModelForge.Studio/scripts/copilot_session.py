@@ -18,6 +18,12 @@ def emit(**fields: str | bool | None) -> None:
     print(json.dumps(fields), flush=True)
 
 
+def report_failure(**fields: str) -> None:
+    emit(**fields)
+    if sys.argv[1:] == ["--check"]:
+        raise SystemExit(1)
+
+
 async def sign_in() -> bool:
     gh = shutil.which("gh")
     if not gh:
@@ -124,13 +130,26 @@ async def respond(session, prompt):
         await session.disconnect()
 
 
+def find_runtime() -> str | None:
+    if override := os.environ.get("TMFORGE_COPILOT_RUNTIME"):
+        return shutil.which(override)
+
+    from copilot._cli_download import ensure_runtime_wrapper
+
+    os.environ["COPILOT_SKIP_CLI_DOWNLOAD"] = "1"
+    try:
+        return ensure_runtime_wrapper()
+    except (RuntimeError, OSError):
+        return shutil.which("copilot")
+
+
 async def run(prompt: str | None, *, check: bool = False) -> None:
     from copilot import CopilotClient, RuntimeConnection
     from copilot.generated.rpc import PermissionDecisionReject
 
-    executable = shutil.which(os.environ.get("TMFORGE_COPILOT_RUNTIME") or "copilot")
+    executable = find_runtime()
     if not executable:
-        emit(status="missingRuntime")
+        report_failure(status="missingRuntime")
         return
 
     def reject(request, invocation):
@@ -143,9 +162,9 @@ async def run(prompt: str | None, *, check: bool = False) -> None:
             base_directory=folder,
             connection=RuntimeConnection.for_stdio(path=executable),
         )
-        if check:
-            return
         async with client:
+            if check:
+                return
             if (
                 not await check_access(client, list_models=prompt is None)
                 or prompt is None
@@ -175,7 +194,8 @@ async def main():
             signal.SIGTERM, asyncio.current_task().cancel
         )
     if sys.argv[1:] == ["--check"]:
-        await run(None, check=True)
+        async with asyncio.timeout(30):
+            await run(None, check=True)
         return
     if sys.argv[1:] in (["--status"], ["--login"]):
         if sys.argv[1:] == ["--login"] and not await sign_in():
@@ -197,10 +217,15 @@ if __name__ == "__main__":
     except asyncio.CancelledError:
         pass
     except ImportError:
-        emit(status="missingSdk")
+        report_failure(status="missingSdk")
     except TimeoutError:
-        emit(error="Copilot timed out. Try again.")
-    except Exception:
-        emit(
-            error="Copilot request failed. Check the SDK, CLI version, GitHub sign-in and Copilot access."
-        )
+        report_failure(error="Copilot timed out. Try again.")
+    except Exception as failure:
+        if str(failure).startswith("SDK protocol version mismatch:"):
+            report_failure(
+                error="The Copilot runtime is incompatible with the Studio SDK. Run python -m copilot download-runtime in Studio's Python environment and check any TMFORGE_COPILOT_RUNTIME override."
+            )
+        else:
+            report_failure(
+                error="Copilot request failed. Check the SDK, CLI version, GitHub sign-in and Copilot access."
+            )

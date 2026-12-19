@@ -6,6 +6,7 @@ import json
 import math
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -241,6 +242,25 @@ def _covers(outer: dict[str, object], inner: dict[str, object]) -> bool:
     return ox1 <= ix1 and oy1 <= iy1 and ox2 >= ix2 and oy2 >= iy2
 
 
+def _native_alias(shapes: dict[str, dict[str, object]]) -> Callable[[str], str]:
+    """Resolve a ledger ID to the alias a file records, which may differ only in case.
+
+    tmforge matches aliases without regard to case, so a manifest may record ``tb1`` for
+    ledger ``TB1``. Without this the membership checks would silently skip that shape.
+    """
+    folded: dict[str, list[str]] = {}
+    for key in shapes:
+        folded.setdefault(key.casefold(), []).append(key)
+
+    def resolve(identifier: str) -> str:
+        matches = folded.get(identifier.casefold(), [])
+        if identifier not in shapes and len(matches) == 1:
+            return matches[0]
+        return identifier
+
+    return resolve
+
+
 def boundary_proportions(
     boundaries: dict[str, dict[str, object]],
 ) -> tuple[dict[str, object], list[str]]:
@@ -337,17 +357,24 @@ def _check_geometry(
     failures: list[str] = []
     warnings: list[str] = []
 
-    home: dict[str, str | None] = {}
+    boundary_key, element_key = _native_alias(boundaries), _native_alias(elements)
+    listed: dict[str, list[str]] = {}
     parents: dict[str, str] = {}
     if ledger:
         for element in ledger.get("elements", []):
-            ids = element.get("boundaryIds") or []
-            # Only the first boundary is representable in a .tm7 drawing surface.
             if "boundaryIds" in element:
-                home[element["id"]] = ids[0] if ids else None
+                listed[element_key(element["id"])] = [
+                    boundary_key(item) for item in element.get("boundaryIds") or []
+                ]
         for boundary in ledger.get("boundaries", []):
             if boundary.get("parentId"):
-                parents[boundary["id"]] = boundary["parentId"]
+                parents[boundary_key(boundary["id"])] = boundary_key(
+                    boundary["parentId"]
+                )
+    members: dict[str, set[str]] = {}
+    for alias, ids in listed.items():
+        for boundary_id in ids:
+            members.setdefault(boundary_id, set()).add(alias)
 
     ancestors: dict[str, set[str]] = {}
     for alias, boundary in sorted(boundaries.items()):
@@ -370,31 +397,57 @@ def _check_geometry(
                 )
             ancestor_id = parents.get(ancestor_id)
 
-    for alias, boundary_id in sorted(home.items()):
+    # Geometry is the trust claim a reader and the analyzer act on. An element must sit
+    # inside the boundary it lists first and inside nothing it is not a member of. Its
+    # other memberships are drawn when the boundaries nest; one that cannot be drawn is
+    # reported, and a boundary left with no member inside it is a false empty region.
+    inside: dict[str, list[str]] = {}
+    outside: dict[str, list[str]] = {}
+    for alias, ids in sorted(listed.items()):
         element = elements.get(alias)
         if element is None:
             continue
-        if boundary_id is not None:
+        if ids and ids[0] not in boundaries:
+            failures.append(f"element {alias} has no boundary {ids[0]} on this page")
+            continue
+        belongs = set(ids)
+        for position, boundary_id in enumerate(ids):
+            belongs |= ancestors.get(boundary_id, set())
             boundary = boundaries.get(boundary_id)
             if boundary is None:
-                failures.append(
-                    f"element {alias} has no boundary {boundary_id} on this page"
-                )
                 continue
-            if not _contains(boundary, element):
+            if _contains(boundary, element):
+                inside.setdefault(boundary_id, []).append(alias)
+            elif position == 0:
                 failures.append(
                     f"element {alias} is drawn outside its boundary {boundary_id}; the "
                     f"diagram asserts a trust relationship the ledger does not make"
                 )
+            elif _overlaps(element, boundary):
+                failures.append(
+                    f"element {alias} straddles the edge of its boundary {boundary_id}"
+                )
+            else:
+                outside.setdefault(boundary_id, []).append(alias)
         for other_id, other in sorted(boundaries.items()):
-            if boundary_id is not None and (
-                other_id == boundary_id or other_id in ancestors[boundary_id]
-            ):
-                continue
-            if _overlaps(element, other):
+            if other_id not in belongs and _overlaps(element, other):
                 failures.append(
                     f"element {alias} overlaps boundary {other_id} it does not belong to"
                 )
+    for boundary_id, missing in sorted(outside.items()):
+        total = len(missing) + len(inside.get(boundary_id, []))
+        if boundary_id not in inside:
+            failures.append(
+                f"boundary {boundary_id} is drawn empty: none of its {total} member(s) "
+                f"on this page is inside it"
+            )
+        else:
+            warnings.append(
+                f"boundary {boundary_id} is drawn without {len(missing)} of its {total} "
+                f"members ({', '.join(missing)}); regenerate the layout to nest "
+                f"boundaries that share all their members, and read a partly shared "
+                f"membership from the tables"
+            )
 
     keys = sorted(elements)
     for index, alias in enumerate(keys):
@@ -407,8 +460,17 @@ def _check_geometry(
         for other_alias in boundary_keys[index + 1 :]:
             if other_alias in ancestors[alias] or alias in ancestors[other_alias]:
                 continue
-            if _overlaps(boundaries[alias], boundaries[other_alias]):
-                failures.append(f"boundaries {alias} and {other_alias} overlap")
+            if not _overlaps(boundaries[alias], boundaries[other_alias]):
+                continue
+            # Nesting is sound when every member of the inner boundary is in the outer.
+            if any(
+                _contains(boundaries[outer], boundaries[inner])
+                and members.get(inner)
+                and members[inner] <= members.get(outer, set())
+                for inner, outer in ((alias, other_alias), (other_alias, alias))
+            ):
+                continue
+            failures.append(f"boundaries {alias} and {other_alias} overlap")
 
     segments: list[tuple[float, float, float, float]] = []
     for position, connector in enumerate(connectors, start=1):

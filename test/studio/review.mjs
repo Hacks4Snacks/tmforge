@@ -276,6 +276,8 @@ export async function checkDiagramDetail(page, origin = 'http://localhost:5199/'
   assert.equal(await page.locator('.canvas .outer-boundary').count(), 1);
   assert.equal(await page.locator('.canvas .react-flow__edge-path[marker-start][marker-end]').count(), 1);
   assert.equal(await button('2 flows').getAttribute('title'), 'Crosses Frontends, Backends');
+  const totals = page.getByRole('group', { name: 'Sheet totals and zoom' });
+  assert.deepEqual(await totals.locator(':scope > span').allTextContents(), ['5components', '5flows', '3boundaries']);
   await button('2 flows').click();
   const panel = page.locator('.detail-panel');
   assert.match(await panel.innerText(), /Crosses Frontends · Backends/);
@@ -348,6 +350,17 @@ export async function checkDiagramDetail(page, origin = 'http://localhost:5199/'
   assert.match(await explorer.innerText(), /2 in · 1 out/);
   assert.equal(await explorer.getByRole('button', { name: /^Play Order retry from step/ }).count(), 4);
   assert(await explorer.evaluate(element => element.scrollWidth <= element.clientWidth), 'Component Explorer overflows horizontally');
+  const camera = () => page.locator('.canvas .react-flow__viewport').evaluate(view => view.style.transform);
+  const framing = await camera();
+  const peer = explorer.locator('.explorer-hops button').filter({ hasText: 'Records' });
+  await peer.focus();
+  await page.locator('.canvas [data-id="store"] [data-peer]').waitFor();
+  assert.deepEqual(await totals.locator('.sheet-trace > *').allTextContents(), ['Gateway', '2 hops', 'Records']);
+  assert(await totals.evaluate(element => element.scrollWidth <= element.clientWidth));
+  assert.deepEqual(await page.locator('.canvas .edge-label-wrap[data-reached]').evaluateAll(labels => labels.map(label => label.dataset.flowId).sort()), ['reply', 'write']);
+  assert.equal(await camera(), framing);
+  await peer.blur();
+  await page.waitForFunction(() => document.querySelectorAll('.canvas .edge-label-wrap[data-reached]').length === 5);
   await button('Play Order retry from step 5').click();
   const player = page.getByRole('region', { name: 'Flow walkthrough' });
   assert.match(await player.innerText(), /Step 5 of 5/);
@@ -355,6 +368,8 @@ export async function checkDiagramDetail(page, origin = 'http://localhost:5199/'
   await button('Close walkthrough').click();
   await page.locator('.detail-card').filter({ hasText: 'Fulfillment' }).waitFor();
   assert.equal(await page.locator('.explorer-hop').count(), 0);
+  await totals.getByTitle('Reset zoom to 100%').click();
+  await button('Zoom 100%, reset to 100%').waitFor();
   assert(await button('Undo').isDisabled());
   assert(await page.locator('.save-status.clean').isVisible());
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));

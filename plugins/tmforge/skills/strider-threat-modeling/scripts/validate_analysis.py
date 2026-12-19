@@ -289,6 +289,66 @@ def unresolved_count(document: JsonObject) -> int:
     )
 
 
+def unresolved_questions(document: JsonObject) -> dict[str, list[JsonObject]]:
+    """Group unresolved cells by the evidence question that decides them."""
+    questions: dict[str, list[JsonObject]] = {}
+    for cell in as_object_list(document.get("coverage")) or []:
+        if cell.get("disposition") == "unresolved":
+            questions.setdefault(str(cell.get("unknownId")), []).append(cell)
+    return questions
+
+
+def check_parallel_flows(
+    flows: dict[str, JsonObject],
+    coverage: list[JsonObject],
+    threat_index: dict[str, JsonObject],
+    error: Callable[[str], None],
+) -> None:
+    """Reject flows between the same elements that the analysis does not tell apart.
+
+    A flow is an architectural handoff. Recording each request as its own flow multiplies
+    the diagram and six coverage cells per flow without adding a decision. Two material
+    flows with the same source and target are therefore distinct only when their STRIDE
+    assessment differs: a disposition, a finding or an evidence question. Otherwise they
+    are one flow, and each request is an operation on a workflow path.
+    """
+    findings: dict[str, list[str]] = {}
+    for threat_id in sorted(threat_index, key=natural_key):
+        for target_id in as_string_list(threat_index[threat_id].get("targetIds")) or []:
+            findings.setdefault(target_id, []).append(threat_id)
+    cells: dict[str, list[tuple[object, ...]]] = {}
+    for cell in coverage:
+        cells.setdefault(str(cell.get("targetId")), []).append(
+            (
+                cell.get("category"),
+                cell.get("disposition"),
+                tuple(sorted(as_string_list(cell.get("threatIds")) or [])),
+                cell.get("unknownId"),
+            )
+        )
+    groups: dict[tuple[object, ...], list[str]] = {}
+    for flow_id in sorted(flows, key=natural_key):
+        flow = flows[flow_id]
+        if flow.get("material") is not True:
+            continue
+        assessment = (
+            flow.get("sourceId"),
+            flow.get("targetId"),
+            tuple(cells.get(flow_id, [])),
+            tuple(findings.get(flow_id, [])),
+        )
+        groups.setdefault(assessment, []).append(flow_id)
+    for (source_id, target_id, *_), flow_ids in groups.items():
+        if len(flow_ids) > 1:
+            error(
+                f"flows {', '.join(flow_ids)}: same source {source_id}, target "
+                f"{target_id} and STRIDE assessment. Requests that differ only in verb, "
+                "field, timing or result are one flow: merge them and name each request "
+                "in workflowPaths[].operations, or record the finding or evidence "
+                "question that sets one apart."
+            )
+
+
 def check_triage(
     threat_id: str,
     threat: JsonObject,
@@ -574,6 +634,88 @@ def boundary_transitions(source: JsonObject, target: JsonObject) -> dict[str, st
         **{key: "Leave" for key in origin if key not in destination},
         **{key: "Enter" for key in reversed(destination) if key not in origin},
     }
+
+
+def boundary_projection(
+    boundaries: list[JsonObject], elements: list[JsonObject]
+) -> tuple[dict[str, str | None], dict[str, str | None], dict[str, list[str]]]:
+    """Decide how one page's boundary memberships are drawn.
+
+    A diagram can nest rectangles but cannot overlap them partly. Each boundary is drawn
+    inside the smallest boundary that holds all of its members, whatever its axis, and
+    each element inside its innermost boundary. That keeps a flow's drawn crossings
+    equal to the ones its endpoints' memberships imply. When two of an element's
+    boundaries share only some members, neither can contain the other, so the element
+    stays with the one it lists first.
+
+    Returns ``(parents, homes, undrawn)``: the boundary each boundary is drawn inside,
+    the boundary each element is drawn in, and for each boundary the members that are
+    drawn outside it.
+    """
+    declared = {str(item["id"]): item.get("parentId") for item in boundaries}
+    listed = {
+        str(item["id"]): [str(key) for key in item.get("boundaryIds") or []]
+        for item in elements
+    }
+    held: dict[str, set[str]] = {key: set() for key in declared}
+    for element_id, keys in listed.items():
+        for key in keys:
+            held.setdefault(key, set()).add(element_id)
+
+    above: dict[str, list[str]] = {}
+    for key in held:
+        chain: list[str] = []
+        current = declared.get(key)
+        while isinstance(current, str) and current in held:
+            if current == key or current in chain:
+                raise ValueError(f"boundary {key} has a cyclic parent hierarchy")
+            chain.append(current)
+            current = declared.get(current)
+        above[key] = chain
+    # A declared parent holds its descendants' members even if a member omits it.
+    reach = {key: set(members) for key, members in held.items()}
+    for key, chain in above.items():
+        for ancestor in chain:
+            reach[ancestor] |= held[key]
+
+    # Outermost first, so every candidate container is settled before its contents.
+    ranked = sorted(
+        held, key=lambda key: (-len(reach[key]), len(above[key]), natural_key(key))
+    )
+    parents: dict[str, str | None] = {}
+    lineage: dict[str, list[str]] = {}
+    for index, key in enumerate(ranked):
+        options = [
+            other
+            for other in ranked[:index]
+            if other in above[key] or (reach[key] and reach[key] <= reach[other])
+        ]
+        if above[key]:
+            # Stay inside the declared parent, which asserts enforced containment.
+            options = [
+                other
+                for other in options
+                if other == above[key][0] or above[key][0] in lineage[other]
+            ]
+        parent = options[-1] if options else None
+        parents[key] = parent
+        lineage[key] = [key, *lineage[parent]] if parent else [key]
+
+    homes: dict[str, str | None] = {}
+    for element_id, keys in listed.items():
+        options = [key for key in keys if keys[0] in lineage[key]]
+        homes[element_id] = (
+            max(options, key=lambda key: len(lineage[key])) if options else None
+        )
+    undrawn: dict[str, list[str]] = {}
+    for key, members in held.items():
+        outside = sorted(
+            (member for member in members if key not in lineage[str(homes[member])]),
+            key=natural_key,
+        )
+        if outside:
+            undrawn[key] = outside
+    return parents, homes, undrawn
 
 
 def check_crossing_consistency(
@@ -1049,7 +1191,8 @@ def validate_document(document: object) -> list[str]:
     errors.extend(schema_field_errors(root))
     if errors:
         return errors
-    errors.extend(page_errors(root))
+    page_problems = page_errors(root)
+    errors.extend(page_problems)
     errors.extend(label_errors(root))
     if root.get("schemaVersion") != 1:
         error("schemaVersion must be 1")
@@ -1364,7 +1507,8 @@ def validate_document(document: object) -> list[str]:
         ):
             error(f"{owner}: assumptions alone do not establish handoff order")
         previous = None
-        for step, flow_id in enumerate(as_string_list(path.get("flowIds")) or []):
+        flow_ids = as_string_list(path.get("flowIds")) or []
+        for step, flow_id in enumerate(flow_ids):
             flow = flows.get(flow_id)
             if flow is None:
                 error(f"{owner}.flowIds[{step}]: unknown flow {flow_id}")
@@ -1374,6 +1518,26 @@ def validate_document(document: object) -> list[str]:
                     f"but {flow_id} starts at {flow['sourceId']}"
                 )
             previous = flow
+
+        operations = as_object_list(path.get("operations"))
+        if operations is not None and len(operations) != len(flow_ids):
+            error(
+                f"{owner}.operations: describe each of the {len(flow_ids)} steps in "
+                "flowIds once, in the same order"
+            )
+        for step, operation in enumerate(operations or []):
+            step_owner = f"{owner}.operations[{step}]"
+            if step < len(flow_ids) and operation.get("flowId") != flow_ids[step]:
+                error(
+                    f"{step_owner}: names {operation.get('flowId')} but step "
+                    f"{step + 1} of flowIds is {flow_ids[step]}"
+                )
+            check_evidence_ids(step_owner, operation)
+            if all(
+                evidence.get(ref, {}).get("type") == "assumption"
+                for ref in as_string_list(operation.get("evidenceIds")) or []
+            ):
+                error(f"{step_owner}: assumptions alone do not establish an operation")
 
         destinations: set[str] = set()
         for link_index, link in enumerate(as_object_list(path.get("links")) or []):
@@ -1441,6 +1605,24 @@ def validate_document(document: object) -> list[str]:
                 f"renders as an empty region and usually means elements were assigned on "
                 f"a different axis than the one this boundary declares."
             )
+
+    for _, view in [] if page_problems else page_views(root):
+        try:
+            undrawn = boundary_projection(
+                as_object_list(view.get("boundaries")) or [],
+                as_object_list(view.get("elements")) or [],
+            )[2]
+        except ValueError:
+            continue  # the cyclic hierarchy is already reported
+        for boundary_id in sorted(undrawn, key=natural_key):
+            if len(undrawn[boundary_id]) == len(boundary_members.get(boundary_id, [])):
+                error(
+                    f"boundaries.{boundary_id}: no member can be drawn inside it. Each "
+                    f"member lists first another boundary that shares only some of "
+                    f"{boundary_id}'s members, so the diagram would show an empty "
+                    f"region. List {boundary_id} first in boundaryIds on at least one "
+                    f"member."
+                )
 
     for flow_id, flow in flows.items():
         if flow.get("sourceId") not in elements:
@@ -1615,6 +1797,7 @@ def validate_document(document: object) -> list[str]:
     )
 
     seen_cells: set[tuple[str, str]] = set()
+    open_categories: dict[str, set[str]] = {}
     for position, cell in enumerate(coverage):
         target_id = cell.get("targetId")
         category = cell.get("category")
@@ -1632,7 +1815,6 @@ def validate_document(document: object) -> list[str]:
         if key in seen_cells:
             error(f"{owner}: duplicate coverage cell")
         seen_cells.add(key)
-        check_evidence_ids(owner, cell)
 
         disposition = cell.get("disposition")
         threat_refs = as_string_list(cell.get("threatIds"))
@@ -1647,10 +1829,20 @@ def validate_document(document: object) -> list[str]:
             error(f"{owner}: invalid disposition {disposition!r}")
         if disposition == "unresolved":
             check_unknown(owner, cell)
+            open_categories.setdefault(str(cell.get("unknownId")), set()).add(category)
+            restated = sorted({"rationale", "evidenceIds"} & cell.keys())
+            if restated:
+                error(
+                    f"{owner}: remove {restated}; an unresolved cell holds only its "
+                    f"unknownId, and {cell.get('unknownId')} states the question, what "
+                    "raised it and what the answer decides once"
+                )
             if scope.get("lifecycle") == "verified":
                 error(f"{owner}: verified lifecycle cannot have unresolved coverage")
-        elif "unknownId" in cell:
+            continue
+        if "unknownId" in cell:
             error(f"{owner}: only unresolved coverage can reference an unknown")
+        check_evidence_ids(owner, cell)
         rationale = cell.get("rationale")
         if not isinstance(rationale, str) or not rationale.strip():
             error(f"{owner}: rationale must be non-empty")
@@ -1679,6 +1871,33 @@ def validate_document(document: object) -> list[str]:
         error(f"missing required coverage cells: {missing_cells}")
 
     check_coverage_threat_agreement(coverage, threat_index, error)
+
+    for assumption_id, assumption in assumptions.items():
+        owner = f"assumptions.{assumption_id}"
+        if "evidenceIds" in assumption:
+            check_evidence_ids(owner, assumption)
+        decides = as_object(assumption.get("decides")) or {}
+        held = open_categories.get(assumption_id, set())
+        if held and "evidenceIds" not in assumption:
+            error(
+                f"{owner}: cite in evidenceIds what raised this question; unresolved "
+                "coverage depends on it"
+            )
+        missing_decisions = [key for key in CATEGORIES if key in held - decides.keys()]
+        if missing_decisions:
+            error(
+                f"{owner}: decides must say what the answer settles for "
+                f"{missing_decisions}; unresolved cells in those categories reference it"
+            )
+        unused = [key for key in CATEGORIES if key in decides.keys() - held]
+        if unused:
+            error(
+                f"{owner}: decides names {unused}, but no unresolved cell in those "
+                "categories references this unknown"
+            )
+
+    if "inventory" in root:
+        check_parallel_flows(flows, coverage, threat_index, error)
 
     counts: Counter[str] = Counter()
     for threat in threat_index.values():
@@ -2039,6 +2258,7 @@ def main() -> int:
                 ),
                 "threatCount": len(threats),
                 "unresolvedCoverageCount": unresolved_count(document),
+                "unresolvedQuestionCount": len(unresolved_questions(document)),
                 "riskCounts": summary.get("riskCounts"),
             },
             indent=2,

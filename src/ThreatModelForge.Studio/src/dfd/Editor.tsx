@@ -58,7 +58,7 @@ import { ShareDialog, type ShareRequest } from './ShareDialog';
 import { SHARE_PREFIX } from './shareLink';
 import { DfdActionsContext, DfdReadOnlyContext, type AskCopilot, type DfdActions, type EditorHost } from './editorContext';
 import { CopilotPanel } from './CopilotPanel';
-import { draftPage, editGraph, type AssistantTarget, type Proposal } from './assistant';
+import { draftPage, editGraph, tabChat, type AssistantTarget, type Proposal } from './assistant';
 import { Toaster, toast } from './toast';
 import type { DfdEdge, DfdKind, DfdNode, ThreatTriage, TmForgeModel, TmForgeAnalysis, TmForgeExpectedRulePack } from './types';
 
@@ -93,6 +93,26 @@ const KIND_COLOR: Record<DfdKind, string> = {
 
 function minimapColor(node: { type?: string }) {
   return KIND_COLOR[node.type as DfdKind] ?? 'var(--external)';
+}
+
+function SheetReadout({ components, flows, boundaries, trace }: {
+  components: number; flows: number; boundaries: number;
+  trace?: { root: string; peer: string; hops: number };
+}) {
+  const zoom = useStore(state => Math.round(state.transform[2] * 100));
+  const { zoomTo } = useReactFlow();
+  return <div className="sheet-readout" role="group" aria-label="Sheet totals and zoom">
+    {trace ? <div className="sheet-trace">
+      <strong title={trace.root}>{trace.root}</strong>
+      <span>{trace.hops} {trace.hops === 1 ? 'hop' : 'hops'}</span>
+      <strong title={trace.peer}>{trace.peer}</strong>
+    </div> : <>
+      <span title="Components"><StudioIcon name="network" />{components}<span>{components === 1 ? 'component' : 'components'}</span></span>
+      <span title="Data flows"><StudioIcon name="forward" />{flows}<span>{flows === 1 ? 'flow' : 'flows'}</span></span>
+      <span title="Trust boundaries"><StencilIcon base="boundary" size={15} />{boundaries}<span>{boundaries === 1 ? 'boundary' : 'boundaries'}</span></span>
+    </>}
+    <button type="button" aria-label={`Zoom ${zoom}%, reset to 100%`} title="Reset zoom to 100%" onClick={() => void zoomTo(1)}>{zoom}%</button>
+  </div>;
 }
 
 export const STORAGE_KEY = 'tmforge.studio.workspace.v2';
@@ -146,6 +166,7 @@ interface NativeSource {
 
 interface ClearRecovery {
   model: TmForgeModel;
+  copilotSessionId?: string;
   activePageId: string;
   savedJson: string;
   fileName: string | null;
@@ -157,6 +178,7 @@ const EMPTY_MODEL_JSON = JSON.stringify(modelFromPages([]));
 
 interface StoredWorkspace {
   pages: PageGraph[];
+  copilotSessionId?: string;
   activePageId: string;
   analysis?: TmForgeAnalysis;
   threats?: ThreatTriage[];
@@ -183,6 +205,7 @@ export function loadStoredWorkspace(): StoredWorkspace | null {
         const pages = pagesFromModel(parsed.model);
         const activePageId = pages.some((p) => p.id === parsed.activePageId) ? parsed.activePageId! : pages[0].id;
         return { pages, activePageId, analysis: parsed.model.analysis, threats: parsed.model.threats, metadata: parsed.model.metadata, notes: parsed.model.notes, workflowGuide: parsed.model.workflowGuide,
+          copilotSessionId: 'copilotSessionId' in parsed && typeof parsed.copilotSessionId === 'string' && /^[\da-f-]{36}$/i.test(parsed.copilotSessionId) ? parsed.copilotSessionId : undefined,
           nativeSource: parsed.nativeSource, savedJson: parsed.savedJson ?? (parsed.v === 2 && !parsed.fileName && !parsed.nativeSource ? EMPTY_MODEL_JSON : undefined),
           beforeClear: parsed.beforeClear?.model?.schema === 'tmforge-json' && JSON.stringify(parsed.model) === EMPTY_MODEL_JSON ? parsed.beforeClear : undefined,
           fileName: typeof parsed.fileName === 'string' ? parsed.fileName : undefined,
@@ -534,6 +557,8 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     const initialPages = pagesFromModel(host.model);
     return { pages: initialPages, activePageId: initialPages[0].id, analysis: host.model.analysis, threats: host.model.threats, metadata: host.model.metadata, notes: host.model.notes, workflowGuide: host.model.workflowGuide };
   });
+  const [copilotSessionId, setCopilotSessionId] = useState(() => !host && assistant ? initialWorkspace.copilotSessionId ?? crypto.randomUUID() : undefined);
+  const copilotStore = useMemo(() => copilotSessionId ? tabChat(copilotSessionId) : host?.copilotStore, [copilotSessionId, host?.copilotStore]);
   const initialActive = initialWorkspace.pages.find(page => page.id === initialWorkspace.activePageId) ?? initialWorkspace.pages[0];
   const [pages, setPages] = useState<PageGraph[]>(initialWorkspace.pages);
   const [activePageId, setActivePageId] = useState<string>(initialActive.id);
@@ -862,7 +887,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const liveDraft = useRef(draftState);
   liveDraft.current = draftState;
   const historyState = { pages: allPages, activePageId, threatTriage, threats, findings, analysisBasis, flagged: flaggedIdsRef.current, notes, metadata, disabledRulePacks, disabledRuleIds, expectedPacks, nativeSource,
-    key: documentKey.current, fileName, format: fileFormatRef.current, handle: fileHandleRef.current, savedJson, clearRecovery, workflowGuide };
+    key: documentKey.current, fileName, format: fileFormatRef.current, handle: fileHandleRef.current, savedJson, clearRecovery, copilotSessionId, workflowGuide, workflowLedger: workflows.ledger };
   const history = useUndoRedo(nodes, edges, setNodes, setEdges, {
     value: historyState,
     initialUndo: () => {
@@ -874,7 +899,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
         return { nodes: active.nodes, edges: active.edges, document: { ...historyState, pages: restored, activePageId: active.id,
           threatTriage: prior.model.threats ?? [], notes: prior.model.notes, metadata: prior.model.metadata, nativeSource: prior.nativeSource, workflowGuide: prior.model.workflowGuide,
           disabledRulePacks: prior.model.analysis?.disabledPacks ?? [], disabledRuleIds: prior.model.analysis?.disabledRuleIds ?? [], expectedPacks: prior.model.analysis?.expectedPacks ?? [],
-          key: Symbol(), handle: null, fileName: prior.fileName, format: prior.saveFormat, savedJson: prior.savedJson, clearRecovery: undefined } };
+          key: Symbol(), handle: null, fileName: prior.fileName, format: prior.saveFormat, savedJson: prior.savedJson, clearRecovery: undefined, copilotSessionId: prior.copilotSessionId } };
       } catch { return; }
     },
     restore: snapshot => {
@@ -887,6 +912,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       }
       setThreatTriage(snapshot.threatTriage);
       setNotes(snapshot.notes);
+      if (snapshot.key === documentKey.current && snapshot.workflowGuide !== workflowGuide) workflows.restoreLedger(snapshot.workflowLedger);
       setWorkflowGuide(snapshot.workflowGuide);
       setMetadata(snapshot.metadata);
       setDisabledRulePacks(snapshot.disabledRulePacks);
@@ -905,6 +931,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       const source = snapshot.nativeSource;
       if (snapshot.key !== documentKey.current) {
         documentKey.current = snapshot.key;
+        setCopilotSessionId(snapshot.copilotSessionId);
         fileHandleRef.current = snapshot.handle;
         fileFormatRef.current = snapshot.format;
         setFileName(snapshot.fileName);
@@ -1117,12 +1144,12 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   }, [host, currentJson, currentModel, nodes]);
 
   const workspaceJson = useMemo(
-    () => JSON.stringify({ v: 2, activePageId, model: currentModel, savedJson, ...(fileName ? { fileName, saveFormat: fileFormatRef.current } : {}), ...(nativeSource ? { nativeSource } : {}),
+    () => JSON.stringify({ v: 2, activePageId, model: currentModel, savedJson, copilotSessionId, ...(fileName ? { fileName, saveFormat: fileFormatRef.current } : {}), ...(nativeSource ? { nativeSource } : {}),
       ...(clearRecovery && currentJson === EMPTY_MODEL_JSON ? { beforeClear: clearRecovery } : {}) }),
-    [activePageId, currentModel, currentJson, nativeSource, savedJson, fileName, clearRecovery],
+    [activePageId, currentModel, currentJson, nativeSource, savedJson, fileName, clearRecovery, copilotSessionId],
   );
-  const layoutStateRef = useRef({ workspaceJson, nodes, edges });
-  layoutStateRef.current = { workspaceJson, nodes, edges };
+  const layoutStateRef = useRef({ workspaceJson, nodes, edges, ledger: workflows.ledger });
+  layoutStateRef.current = { workspaceJson, nodes, edges, ledger: workflows.ledger };
   useEffect(() => {
     const pane = canvasPane.current;
     if (compactPanel !== 'inspector' || !pane || !placementToFrame.current || !selection.nodes.includes(placementToFrame.current)) return;
@@ -2383,6 +2410,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       setCompactPanel('canvas');
       setRailOverride(null);
       documentKey.current = Symbol();
+      if (!host && assistant) setCopilotSessionId(crypto.randomUUID());
       setReplacement(null);
       setClearRecovery(undefined);
       setNativeSource(source);
@@ -2424,7 +2452,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       );
       if (!host) window.setTimeout(() => fitView({ ...PAGE_FIT, duration: 300 }), 0);
     },
-    [setNodes, setEdges, fitView, reset, host, activePageId],
+    [setNodes, setEdges, fitView, reset, host, assistant, activePageId],
   );
 
   const interruptEditorWork = useCallback(() => {
@@ -2577,7 +2605,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     if (currentJson === EMPTY_MODEL_JSON && !fileName && !dirty) return;
     const page = implicitPage();
     if (!host) {
-      const prior = { model: currentModel, activePageId, savedJson, fileName, saveFormat: fileFormatRef.current, nativeSource };
+      const prior = { model: currentModel, activePageId, savedJson, fileName, saveFormat: fileFormatRef.current, nativeSource, copilotSessionId };
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: 2, activePageId: page.id, model: modelFromPages([]), beforeClear: prior }));
       } catch {
@@ -2586,6 +2614,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       }
       takeSnapshot();
       documentKey.current = Symbol();
+      if (assistant) setCopilotSessionId(crypto.randomUUID());
       setClearRecovery(prior);
     }
     setNativeSource(undefined);
@@ -2617,7 +2646,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     analysisScroll.current = { rules: 0, results: 0 };
     setRulesVisited(false);
     setSelection({ nodes: [], edges: [] });
-  }, [currentJson, currentModel, activePageId, fileName, savedJson, nativeSource, dirty, host, takeSnapshot, setNodes, setEdges]);
+  }, [currentJson, currentModel, activePageId, fileName, savedJson, nativeSource, dirty, host, assistant, copilotSessionId, takeSnapshot, setNodes, setEdges]);
 
   const applyReplacement = useCallback((action: WorkspaceReplacement) => {
     setReplacement(null);
@@ -2829,22 +2858,52 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     const before = layoutStateRef.current.workspaceJson;
     const active = allPages.find(page => page.id === activePageId)!;
     const draft = 'draft' in proposal;
+    const full = 'model' in proposal;
     if (draft && allPages.length >= 32) throw new Error('The model already has 32 pages.');
-    const next = draft ? draftPage(proposal.draft.name, await engine.applyManifest(JSON.stringify(proposal.draft)))
-      : editGraph(active, proposal.changes);
+    let updated: PageGraph[], next: PageGraph, candidate: TmForgeModel;
+    if (full) {
+      candidate = proposal.model;
+      updated = pagesFromModel(candidate);
+      next = updated.find(page => page.id === active.id) ?? updated[0];
+      if (candidate.threats?.length) {
+        const targets = new Set<string>();
+        for (const page of updated) {
+          const scopes = await analysisScope([...page.nodes, ...page.edges].map(item => item.id), page.id);
+          for (const id of scopes.keys()) targets.add(id);
+        }
+        const orphan = candidate.threats.find(threat => threatTargets(threat).some(id => !targets.has(scopeKey(id))));
+        if (orphan) throw new Error(`Threat ${orphan.id} refers to a missing object. Ask Copilot to update the threat in the same proposal.`);
+      }
+    } else {
+      next = draft ? draftPage(proposal.draft.name, await engine.applyManifest(JSON.stringify(proposal.draft)))
+        : editGraph(active, proposal.changes);
+      updated = draft ? [...allPages, next] : allPages.map(page => page.id === active.id ? next : page);
+      candidate = modelFromPages(updated, currentModel.analysis, threatTriage, metadata, notes, workflowGuide);
+    }
     signal.throwIfAborted();
-    const updated = draft ? [...allPages, next] : allPages.map(page => page.id === active.id ? next : page);
-    const candidate = modelFromPages(updated, currentModel.analysis, threatTriage, metadata, notes, workflowGuide);
     const json = JSON.stringify(candidate);
     if (json === currentJson) throw new Error('The proposed values already match the diagram.');
     const checked = await engine.preflight(new TextEncoder().encode(json), 'tmforge-json');
     signal.throwIfAborted();
     if (!checked.success) throw new Error(checked.diagnostics[0]?.message ?? 'Studio could not validate the changes.');
-    if (documentKey.current !== reviewDocumentKey || before !== layoutStateRef.current.workspaceJson || reviewActiveRef.current || threatDraft.current) {
+    if (documentKey.current !== reviewDocumentKey || before !== layoutStateRef.current.workspaceJson
+      || workflows.ledger !== layoutStateRef.current.ledger || reviewActiveRef.current || threatDraft.current) {
       throw new Error('The workspace changed. Review the current diagram before trying again.');
     }
     takeSnapshot();
-    if (draft) {
+    if (full) {
+      analysisRequestRef.current++;
+      setPendingAnalysis(undefined);
+      setThreatTriage(candidate.threats ?? []);
+      setNotes(candidate.notes);
+      setMetadata(candidate.metadata);
+      setWorkflowGuide(candidate.workflowGuide);
+      if (workflows.ledger && proposal.replacesPaths) workflows.restoreEmbedded();
+      setDisabledRulePacks(candidate.analysis?.disabledPacks ?? []);
+      setDisabledRuleIds(candidate.analysis?.disabledRuleIds ?? []);
+      setExpectedPacks(candidate.analysis?.expectedPacks ?? []);
+    }
+    if (draft || full) {
       setPages(updated);
       setActivePageId(next.id);
       setSelection({ nodes: [], edges: [] });
@@ -3081,7 +3140,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
         </aside>
         <div className="canvas">
           {diagram.enabled && <DiagramDetail view={diagram} outline={outline} edges={edges} onChange={changeDetail} onSelect={selectDetail} />}
-          <div ref={canvasPane} className="canvas-flow" data-summary={projection ? 'true' : undefined} data-exploring={reach ? 'true' : undefined}
+          <div ref={canvasPane} className="canvas-flow" data-summary={projection ? 'true' : undefined} data-exploring={diagram.peer ? 'trace' : reach ? 'true' : undefined}
             onContextMenu={askCopilot && (event => {
               const id = (event.target as Element).closest<HTMLElement>('.edge-label-wrap')?.dataset.flowId;
               if (id && !event.defaultPrevented && !(event.target instanceof HTMLInputElement)) {
@@ -3094,7 +3153,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             onDrop={readOnly ? undefined : onDrop} onDragOver={readOnly ? undefined : onDragOver}>
           <TraceContext.Provider value={trace}>
           <DetailContext.Provider value={diagram.enabled || reach ? { cards: projection?.cards, crossings: projection?.crossings,
-            distance: reach?.distance, traversed: diagram.traversed, inspect: diagram.inspect, select: selectDetail } : null}>
+            distance: diagram.distance, peer: diagram.peer, traversed: diagram.traversed, inspect: diagram.inspect, select: selectDetail } : null}>
           <DfdReadOnlyContext.Provider value={readOnly}>
           <FlowLanesContext.Provider value={projection ? noLanes : canvasLanes}>
           <ReactFlow<DfdNode, DfdEdge>
@@ -3139,6 +3198,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             fitViewOptions={PAGE_FIT}
           >
             <Background variant={BackgroundVariant.Dots} gap={GRID_SIZE} size={1} color="var(--dots)" bgColor="var(--bg)" />
+            <Background id="major" variant={BackgroundVariant.Lines} gap={GRID_SIZE * 6} lineWidth={1} color="var(--draft-line)" bgColor="transparent" />
             {nodes.length > 0 && showMinimap && !reviewing && !walking && <MiniMap
               pannable
               zoomable
@@ -3170,18 +3230,25 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
           />
           {nodes.length === 0 && (
             <div className="canvas-empty">
-              <div className="canvas-example" aria-hidden="true">
-                <span className="example-external"><StencilIcon base="external" size={22} /></span>
-                <span className="example-process"><StencilIcon base="process" size={24} /></span>
-                <span className="example-store"><StencilIcon base="datastore" size={22} /></span>
-              </div>
+              {!disabledPacks.includes('generic') && <div className="starter-trace" role="group" aria-label="Start with a stencil">
+                <div className="starter-wire" aria-hidden="true" />
+                {(['boundary', 'external', 'process', 'datastore'] as const).map(kind => {
+                  const stencil = stencilById.get(kind);
+                  return stencil && <button type="button" key={kind} className={`starter-item starter-${kind}`}
+                    aria-label={`Start with ${stencil.label}`} title={`Add ${stencil.label}`} onClick={() => placeStencil(stencil)}>
+                    <span className="starter-glyph"><StencilIcon base={kind} size={kind === 'boundary' ? 16 : 32} /></span>
+                    <span className="starter-label">{stencil.label}</span>
+                    <span className="starter-add"><StudioIcon name="plus" /></span>
+                  </button>;
+                })}
+              </div>}
               <h2>Start your threat model</h2>
               <div className="canvas-empty-actions">
-                <button className="btn btn-primary" onClick={openStencils}>Choose a stencil</button>
-                <button className="btn" onClick={openFile}>Open a file</button>
+                <button className="btn btn-primary" onClick={openStencils}><StudioIcon name="plus" />Choose a stencil</button>
+                <button className="btn" onClick={openFile}><StudioIcon name="open" />Open a file</button>
               </div>
               {engineOnline && <button className="btn webshop-example" disabled={loadingExample} onClick={exploreWebshop}>
-                {loadingExample ? 'Opening webshop...' : 'Explore webshop'}
+                <StudioIcon name="play" />{loadingExample ? 'Opening webshop...' : 'Explore webshop'}
               </button>}
             </div>
           )}
@@ -3197,10 +3264,14 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             onDelete={deletePage}
             onReorder={reorderPage}
           />
+          {hasOutline && !walking && <SheetReadout components={outline.groups.reduce((count, group) => count + group.objects.length, 0)}
+            flows={edges.length} boundaries={outline.groups.filter(group => group.id).length}
+            trace={reach && component && diagram.peer ? { root: reach.components.get(component.id)!.item.name,
+              peer: reach.components.get(diagram.peer)!.item.name, hops: reach.distance.get(diagram.peer)! } : undefined} />}
           </div>
         </div>
-        {askCopilot && chat?.document === reviewDocumentKey && <CopilotPanel open={chatOpen} ask={askCopilot}
-          pickEvidence={host?.pickEvidence}
+        {askCopilot && chat?.document === reviewDocumentKey && <CopilotPanel key={copilotSessionId} open={chatOpen} ask={askCopilot} store={copilotStore}
+          pickEvidence={host?.pickEvidence} ledger={workflows.ledger}
           model={currentModel} pageId={activePageId} revision={currentJson} schema={propertySchema}
           explicitTarget={chat.selection === railKey ? chat.target : undefined}
           target={chat.selection === railKey && chat.target ? chat.target : { ids: [...selection.nodes, ...selection.edges] }}
@@ -3213,7 +3284,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
         {railVisible && <Inspector
           onExplore={component ? open => setExplore(open ? explore ?? { direction: 'out', depth: 1 } : undefined) : undefined}
           explorer={component && explore && connections && <ComponentExplorer key={component.id} node={component} pageId={activePageId} outline={outline}
-            options={explore} connections={connections} workflows={workflows} onChange={setExplore} onSelect={selectDetail}
+            options={explore} connections={connections} workflows={workflows} onChange={setExplore} onSelect={selectDetail} onPreview={diagram.previewPeer}
             review={{ triage: threatTriage, threats, findings, pending: pendingAnalysis !== undefined, analyze: () => void runAnalyze(),
               status: analysisStale ? 'stale' : analysisBasis ? 'current' : engineOnline ? 'not-run' : 'unavailable' }}
             onPlayFlow={id => {

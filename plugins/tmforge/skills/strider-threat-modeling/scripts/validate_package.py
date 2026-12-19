@@ -30,6 +30,7 @@ from validate_analysis import (
     display_id,
     load_document,
     unresolved_count,
+    unresolved_questions,
     uses_name_labels,
     validate_document,
 )
@@ -601,6 +602,7 @@ def inventory(document: JsonObject) -> dict[str, int]:
     )
     counts = {name: len(as_object_list(document.get(name)) or []) for name in names}
     counts["unresolvedCoverage"] = unresolved_count(document)
+    counts["unresolvedQuestions"] = len(unresolved_questions(document))
     return counts
 
 
@@ -847,8 +849,11 @@ def verify_package(
                 make_check(
                     "coverage.unresolved",
                     "warning",
-                    f"{unresolved} unresolved STRIDE cells block verified status",
+                    f"{unresolved} unresolved STRIDE cells in "
+                    f"{len(unresolved_questions(document))} evidence question(s) "
+                    "block verified status",
                     count=unresolved,
+                    questions=sorted(unresolved_questions(document)),
                 )
             )
         expected = render_documents(document, ledger_path.name)
@@ -1083,8 +1088,12 @@ else:
             if cell.get("disposition") == "unresolved":
                 del cell["unknownId"]
                 cell.update(
-                    disposition="not-applicable", rationale=scope["exclusions"][0]
+                    disposition="not-applicable",
+                    rationale=scope["exclusions"][0],
+                    evidenceIds=["E001"],
                 )
+        for unknown in as_object_list(document.get("assumptions")) or []:
+            unknown.pop("decides", None)
         baseline = {
             "revision": "a" * 40,
             "date": "2026-09-16",

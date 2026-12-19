@@ -102,7 +102,7 @@ export function CanvasSearch({ items, onJump, actions = [], shortcut = false }: 
       if (!event.currentTarget.contains(event.relatedTarget)) { close(); returnFocus.current = null; }
     }}>
       <div className="canvas-search-field">
-      <StudioIcon name="inspect" />
+      <StudioIcon name="search" />
       <input
         ref={input}
         className="canvas-search-input"

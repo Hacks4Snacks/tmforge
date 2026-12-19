@@ -19,7 +19,10 @@ text editor to Studio.
 
 In a trusted workspace, open a diagram and choose **Copilot** beside Studio search. Right-click an
 object or flow to ask about it, or choose **Explain** on a finding. **Edit** previews names and
-property changes; **Draft** proposes a new page from a description or text files you attach.
+property changes. Choose **Edit entire model** to share all pages, properties, notes, workflows,
+analysis settings and threat decisions and propose changes to them. For example, ask Copilot to
+insert a queue, reconnect a flow and repair its workflow steps together. Expand each change to
+compare the old and new values. **Draft** proposes a new page from a description or attached files.
 Only **Accept** applies a validated proposal. Use **Undo** to reverse it. VS Code handles model
 permissions and GitHub sign-in; this panel needs no local Copilot server or CLI.
 
@@ -119,7 +122,9 @@ part of the conversation and may reach your selected model provider. Use only ma
 authorized to share. Using Studio without Copilot does not send the model to that provider.
 For the embedded panel, review **Context sent to Copilot** before sending. It includes selected
 model data, any enabled conversation history and the contents of explicitly attached files.
-The panel does not run tools or scan your workspace. Chat is not stored in model files.
+The panel does not run tools or scan your workspace. The webview keeps up to 20 completed
+exchanges for this document, including review outcomes, outside the model file. **Clear chat**
+removes the local conversation. Reopening the webview does not restore pending approvals.
 
 ## Support
 

@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import markUrl from '../assets/favicon.ico';
-import { UndoIcon, RedoIcon, StudioIcon } from './icons';
+import { ForgeMark, UndoIcon, RedoIcon, StudioIcon } from './icons';
 
 interface ExportFormat {
   id: string;
@@ -206,14 +205,11 @@ export function Toolbar(props: ToolbarProps) {
     }} onKeyDown={event => {
       if (moreOpen && event.key === 'Escape') { event.preventDefault(); setMoreOpen(false); moreTrigger.current?.focus(); }
     }}>
-      <img className="toolbar-mark" src={markUrl} width={32} height={32} alt="" draggable={false} />
+      <ForgeMark />
       <div className="toolbar-title">
-        <h1 className="toolbar-brand">
-          {props.fileName ? <span className="file-chip" title={`Editing ${props.fileName}`}>{props.fileName}</span>
-            : <>Threat Model Forge <small>Studio</small></>}
-        </h1>
+        <h1 className="toolbar-brand" aria-label="Threat Model Forge Studio">TMForge <small>Studio</small></h1>
         <div className="toolbar-identity">
-          {props.fileName && <span className="toolbar-product">TMForge Studio</span>}
+          {props.fileName && <span className="file-chip" title={`Editing ${props.fileName}`}>{props.fileName}</span>}
           <span className={`save-status ${props.dirty ? 'dirty' : 'clean'}${untitled ? ' untitled' : ''}`} title={untitled ? 'Untitled model' : props.dirty ? 'You have unsaved changes' : 'All changes saved'}>
             {untitled ? 'Untitled model' : props.dirty ? '● Unsaved' : '✓ Saved'}
           </span>
@@ -225,9 +221,9 @@ export function Toolbar(props: ToolbarProps) {
       </span>
 
       <div className="toolbar-group toolbar-primary">
-        <button className="btn" onClick={props.onImport}>Open File</button>
-        <button className="btn" onClick={props.onSave}
-          title={props.fileName ? `Save to ${props.fileName} (⌘S)` : 'Save to a file (⌘S)'}>Save</button>
+        <button className="btn btn-icon" aria-label="Open File" title="Open file" onClick={props.onImport}><StudioIcon name="open" /></button>
+        <button className="btn btn-icon" aria-label="Save" onClick={props.onSave}
+          title={props.fileName ? `Save to ${props.fileName} (⌘S)` : 'Save to a file (⌘S)'}><StudioIcon name="save" /></button>
         <button className="btn btn-primary analyze-command" onClick={props.onAnalyze} disabled={props.analyzing} aria-busy={Boolean(props.analyzing)}
           title="Analyze the model: generate the categorized threat register and check model hygiene">
           <span className="analyze-measure" aria-hidden="true">{busyLabel}</span>
@@ -244,7 +240,7 @@ export function Toolbar(props: ToolbarProps) {
       </div>
 
       <button ref={moreTrigger} type="button" className="btn btn-icon toolbar-more" aria-label="More commands" title="More commands"
-        aria-expanded={moreOpen} aria-controls={moreId} onClick={() => setMoreOpen(!moreOpen)}>⋯</button>
+        aria-expanded={moreOpen} aria-controls={moreId} onClick={() => setMoreOpen(!moreOpen)}><StudioIcon name="more" /></button>
       <div ref={secondary} id={moreId} className="toolbar-secondary" data-open={moreOpen} role="group" aria-label="More Studio commands">
       <span className="toolbar-div" />
 
@@ -300,7 +296,7 @@ export function Toolbar(props: ToolbarProps) {
         aria-pressed={props.theme === 'dark'}
         title={props.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
       >
-        {props.theme === 'dark' ? '☀' : '☾'}
+        <StudioIcon name={props.theme === 'dark' ? 'sun' : 'moon'} />
       </button>
       </div>
     </header>

@@ -12,8 +12,11 @@ import type { DfdEdge, DfdKind, DfdNode } from './types';
  */
 
 /** Label font — mirrors `.dfd-node` (13px / 600) over the app's system font stack, for measurement. */
-const LABEL_FONT =
-  "600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const LABEL_FONT = '600 13px';
+
+function diagramFont(size: string) {
+  return `${size} ${getComputedStyle(document.body).fontFamily || 'sans-serif'}`;
+}
 
 /** Rendered line box of one wrapped label line (13px × 1.2 line-height). */
 const LINE_HEIGHT = 16;
@@ -67,7 +70,7 @@ function context(): CanvasRenderingContext2D | null {
     try {
       measureCtx = document.createElement('canvas').getContext('2d') ?? null;
       if (measureCtx) {
-        measureCtx.font = LABEL_FONT;
+        measureCtx.font = diagramFont(LABEL_FONT);
       }
     } catch {
       measureCtx = null;
@@ -87,8 +90,7 @@ export function textWidth(text: string): number {
 }
 
 /** Edge-label font — mirrors `.edge-label` (11px / 600); flow labels are measured to size their pills. */
-const EDGE_LABEL_FONT =
-  "600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const EDGE_LABEL_FONT = '600 11px';
 
 let edgeMeasureCtx: CanvasRenderingContext2D | null | undefined;
 
@@ -98,7 +100,7 @@ function edgeContext(): CanvasRenderingContext2D | null {
     try {
       edgeMeasureCtx = document.createElement('canvas').getContext('2d') ?? null;
       if (edgeMeasureCtx) {
-        edgeMeasureCtx.font = EDGE_LABEL_FONT;
+        edgeMeasureCtx.font = diagramFont(EDGE_LABEL_FONT);
       }
     } catch {
       edgeMeasureCtx = null;
@@ -118,8 +120,7 @@ export function edgeLabelWidth(text: string): number {
 }
 
 /** Boundary-title font — mirrors `.dfd-boundary-label` (12px / 700). */
-const BOUNDARY_LABEL_FONT =
-  "700 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+const BOUNDARY_LABEL_FONT = '700 12px';
 
 let boundaryMeasureCtx: CanvasRenderingContext2D | null | undefined;
 
@@ -129,7 +130,7 @@ function boundaryContext(): CanvasRenderingContext2D | null {
     try {
       boundaryMeasureCtx = document.createElement('canvas').getContext('2d') ?? null;
       if (boundaryMeasureCtx) {
-        boundaryMeasureCtx.font = BOUNDARY_LABEL_FONT;
+        boundaryMeasureCtx.font = diagramFont(BOUNDARY_LABEL_FONT);
       }
     } catch {
       boundaryMeasureCtx = null;

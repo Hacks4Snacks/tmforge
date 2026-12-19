@@ -17,8 +17,10 @@ import check_layout
 from generate_suppressions import require_distinct_output, write_sidecar
 from validate_analysis import (
     as_object_list,
+    boundary_projection,
     display_id,
     load_document,
+    natural_key,
     page_views,
     uses_name_labels,
 )
@@ -59,23 +61,6 @@ MAX_GROUP_COLUMNS = 6
 ASPECT_CROSSING_WEIGHT = 10.0
 
 
-def _groups(elements: list[dict[str, Any]]) -> dict[str, list[str]]:
-    """Map each layout group to its member aliases.
-
-    Only the first boundary is representable in a ``.tm7`` drawing surface, so an element
-    is grouped by ``boundaryIds[0]``. An element in no boundary becomes its own group so
-    it can still be placed and layered.
-    """
-    members: dict[str, list[str]] = {}
-    for element in elements:
-        boundary_ids = element.get("boundaryIds") or []
-        group = boundary_ids[0] if boundary_ids else "_" + element["id"]
-        members.setdefault(group, []).append(element["id"])
-    for group in members:
-        members[group].sort()
-    return members
-
-
 def _group_of(members: dict[str, list[str]]) -> dict[str, str]:
     return {alias: group for group, aliases in members.items() for alias in aliases}
 
@@ -83,17 +68,30 @@ def _group_of(members: dict[str, list[str]]) -> dict[str, str]:
 def _group_order(
     elements: list[dict[str, Any]], boundaries: list[dict[str, Any]]
 ) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, float]]:
-    order = _groups(elements)
+    """Return root groups with their leaves, each group's children and title widths.
+
+    Membership follows ``boundary_projection``: a boundary sits inside the smallest
+    boundary holding all its members and an element inside its innermost boundary, so a
+    secondary membership is drawn as nesting instead of an empty rectangle. An element in
+    no boundary becomes its own group so it can still be placed and layered.
+    """
     declared = {boundary["id"]: boundary for boundary in boundaries}
+    for alias, boundary in declared.items():
+        parent = boundary.get("parentId")
+        if parent and parent not in declared:
+            raise ValueError(f"boundary {alias} parent {parent} is not declared")
+    parents, homes, _ = boundary_projection(boundaries, elements)
+    order: dict[str, list[str]] = {}
+    for element in elements:
+        home = homes[element["id"]]
+        order.setdefault(home or "_" + element["id"], []).append(element["id"])
     nested: set[str] = set()
     titles: dict[str, float] = {}
-    for alias, boundary in declared.items():
+    for alias, parent in parents.items():
         order.setdefault(alias, [])
-        titles[alias] = _label_width(boundary)
-        parent = boundary.get("parentId")
+        if alias in declared:
+            titles[alias] = _label_width(declared[alias])
         if parent:
-            if parent not in declared:
-                raise ValueError(f"boundary {alias} parent {parent} is not declared")
             order.setdefault(parent, []).append(alias)
             nested.add(alias)
     order = {alias: sorted(items) for alias, items in order.items()}
@@ -617,6 +615,30 @@ def compute(
     )
 
 
+def undrawn_memberships(
+    boundaries: list[dict[str, Any]], elements: list[dict[str, Any]]
+) -> list[str]:
+    """Name each membership the page cannot draw; refuse to draw a boundary empty."""
+    _, _, undrawn = boundary_projection(boundaries, elements)
+    warnings: list[str] = []
+    for alias in sorted(undrawn, key=natural_key):
+        outside = undrawn[alias]
+        total = sum(alias in (item.get("boundaryIds") or []) for item in elements)
+        if len(outside) == total:
+            raise ValueError(
+                f"boundary {alias} would be drawn empty: each member is drawn in another "
+                f"boundary it lists first, which shares only some of {alias}'s members. "
+                f"List {alias} first in boundaryIds on at least one member."
+            )
+        warnings.append(
+            f"boundary {alias} is drawn without {len(outside)} of its {total} members "
+            f"({', '.join(outside)}): it shares only some members with the boundary each "
+            "of them lists first, and a page can nest boundaries but not overlap them "
+            "partly. The membership tables remain complete."
+        )
+    return warnings
+
+
 def compute_pages(
     document: dict[str, Any],
     restarts: int = 0,
@@ -650,12 +672,14 @@ def compute_pages(
             # Blank display IDs make every width below measure the name alone.
             boundaries = [{**item, "displayId": ""} for item in boundaries]
             flows = [{**item, "displayId": ""} for item in flows]
+        projection_warnings = undrawn_memberships(boundaries, elements)
         boxes, (crossings, length) = compute(
             elements, flows, restarts=restarts, seed=seed, boundaries=boundaries
         )
         width = max((box[0] + box[2] for box in boxes.values()), default=0.0)
         height = max((box[1] + box[3] for box in boxes.values()), default=0.0)
         warnings = label_obstructions(elements, flows, boxes)
+        warnings.extend(projection_warnings)
         proportions, proportion_warnings = check_layout.boundary_proportions(
             {
                 boundary["id"]: {
@@ -709,6 +733,14 @@ def manifest_with_layout(
     result = copy.deepcopy(manifest)
     named = uses_name_labels(document)
     boxes = {alias: box for layout in layouts for alias, box in layout["boxes"].items()}
+    homes: dict[str, str | None] = {}
+    for _, view in page_views(document):
+        homes.update(
+            boundary_projection(
+                as_object_list(view.get("boundaries")) or [],
+                as_object_list(view.get("elements")) or [],
+            )[1]
+        )
     for kind in ("boundaries", "elements", "flows"):
         canonical = {item["id"]: item for item in document.get(kind, [])}
         items = result.get(kind, [])
@@ -759,15 +791,15 @@ def manifest_with_layout(
                         f"manifest flow {alias} endpoints differ from the ledger"
                     )
                 continue
-            if kind == "elements" and item.get("boundary") != next(
-                iter(source.get("boundaryIds", [])), None
-            ):
+            if kind == "elements" and item.get("boundary") != homes.get(alias):
                 raise ValueError(
-                    f"manifest element {alias} boundary differs from the ledger's first boundary"
+                    f"manifest element {alias} boundary must be {homes.get(alias)!r}, "
+                    "the innermost boundary the layout draws it in"
                 )
             if alias not in boxes:
                 raise ValueError(
-                    f"no generated geometry for {alias}; layout projects the first boundary of each element"
+                    f"no generated geometry for {alias}; layout draws every boundary "
+                    "and element on its declared page"
                 )
             item.update(
                 zip(
