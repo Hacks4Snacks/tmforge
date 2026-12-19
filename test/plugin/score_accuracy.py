@@ -1,10 +1,11 @@
-"""Compare blind Strider reviews against finding and optional architecture keys."""
+"""Compare blind Strider package reviews against finding and optional architecture keys."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import shlex
 import sys
 from collections import Counter
 from pathlib import Path
@@ -17,7 +18,10 @@ sys.path.insert(
     ),
 )
 from validate_analysis import validate_document
+from validate_changed_packages import package_files
+from validate_package import file_sha256, verify_package
 
+READABILITY = ("labels", "routes", "boundaries")
 MISSING_METRICS = {
     "actor": "missingActors",
     "component": "missingComponents",
@@ -73,6 +77,9 @@ def read_key(path: Path) -> tuple[dict, dict]:
 
 
 def read_run(run: Path) -> tuple[dict, dict]:
+    models = [path for path in package_files(run) if path.suffix == ".tm7"]
+    if not models:
+        raise ValueError(f"{run}: comparison requires a retained .tm7 model")
     raw = (run / "analysis.json").read_bytes()
     ledger = json.loads(raw)
     errors = validate_document(ledger)
@@ -80,6 +87,15 @@ def read_run(run: Path) -> tuple[dict, dict]:
         raise ValueError(f"{run}: invalid ledger: {'; '.join(errors)}")
     return ledger, {
         "sha256": hashlib.sha256(raw).hexdigest(),
+        "native": {
+            path.relative_to(run).as_posix(): {
+                "sha256": file_sha256(path),
+                "viewer": None,
+                **dict.fromkeys(READABILITY),
+                "notes": None,
+            }
+            for path in models
+        },
         "findings": dict.fromkeys(t["id"] for t in ledger["threats"]),
         "architecture": dict.fromkeys(
             item["id"]
@@ -92,6 +108,42 @@ def read_run(run: Path) -> tuple[dict, dict]:
             for index, _ in enumerate(t["currentControls"], 1)
         ),
     }
+
+
+def ballot(run: Path, tmforge: str) -> dict:
+    """Check native readback before asking a reviewer to grade the saved files."""
+    invocation = shlex.split(tmforge)
+    if not invocation:
+        raise ValueError("--tmforge must name the approved CLI")
+    _, template = read_run(run)
+    report = verify_package(run, tmforge_invocation=invocation)
+    failures = [
+        f"{check['name']}: {check['detail']}"
+        for check in report["checks"]
+        if check["status"] == "fail"
+        or (check["name"].startswith("layout.") and check["status"] == "skipped")
+    ]
+    if failures:
+        raise ValueError(f"{run}: package verification failed: {'; '.join(failures)}")
+    return template
+
+
+def grade_native(run: Path, models: dict, grades: object) -> int:
+    if not isinstance(grades, dict) or grades.keys() != models.keys():
+        raise ValueError(f"{run}: review must cover exactly the retained .tm7 files")
+    unreadable = 0
+    for name, model in models.items():
+        grade = grades[name]
+        if not isinstance(grade, dict) or grade.get("sha256") != model["sha256"]:
+            raise ValueError(f"{run}: review is not for this revision of {name}")
+        for field in ("viewer", "notes"):
+            if not isinstance(grade.get(field), str) or not grade[field].strip():
+                raise ValueError(f"{run}: {name} needs native review {field}")
+        for field in READABILITY:
+            if grade.get(field) not in ("pass", "fail"):
+                raise ValueError(f"{run}: missing or invalid grade for {name} {field}")
+        unreadable += any(grade[field] == "fail" for field in READABILITY)
+    return unreadable
 
 
 def missing_architecture(ledger: dict, grades: dict, expected: dict) -> list[str]:
@@ -121,11 +173,12 @@ def missing_architecture(ledger: dict, grades: dict, expected: dict) -> list[str
 
 def score(
     run: Path, expected: dict, architecture_key: dict
-) -> tuple[Counter, list[str]]:
+) -> tuple[Counter, list[str], dict]:
     ledger, template = read_run(run)
     review = read_object(run / "review.json")
     if review.get("sha256") != template["sha256"]:
         raise ValueError(f"{run}: review is not for this ledger revision")
+    unreadable = grade_native(run, template["native"], review.get("native"))
     for group, allowed in (
         ("findings", {*expected, "extra", "unmatched"}),
         ("architecture", {*architecture_key, "supported", "unsupported"}),
@@ -143,6 +196,8 @@ def score(
     architecture = Counter(review["architecture"].values())
     controls = Counter(review["controls"].values())
     counts = Counter(
+        nativeModels=len(template["native"]),
+        unreadableModels=unreadable,
         reported=findings.total(),
         supported=matched + findings["extra"],
         matched=matched,
@@ -160,7 +215,7 @@ def score(
             counts[metric] = sum(
                 architecture_key[key]["kind"] == kind for key in missing
             )
-    return counts, missing
+    return counts, missing, review["native"]
 
 
 def metrics(counts: Counter) -> dict:
@@ -200,9 +255,9 @@ def compare(key: Path, inline: list[Path], references: list[Path]) -> dict:
             seen.add(run.resolve())
             if read_object(run / "run.json") != settings:
                 raise ValueError(f"{run}: run settings differ from {inline[0]}")
-            counts, missing = score(run, expected, architecture)
+            counts, missing, native = score(run, expected, architecture)
             totals.update(counts)
-            trial = {"run": str(run), **metrics(counts)}
+            trial = {"run": str(run), "native": native, **metrics(counts)}
             if architecture:
                 trial["missingArchitectureIds"] = missing
             trials.append(trial)
@@ -214,9 +269,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     review = commands.add_parser(
-        "ballot", help="print a blank review for a run directory"
+        "ballot", help="verify a native package and print a blank review"
     )
     review.add_argument("run", type=Path)
+    review.add_argument("--tmforge", required=True, help="approved tmforge invocation")
     comparison = commands.add_parser("compare", help="score reviewed runs for one case")
     comparison.add_argument("key", type=Path)
     comparison.add_argument("--inline", nargs="+", type=Path, required=True)
@@ -224,7 +280,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == "ballot":
-            _, result = read_run(args.run)
+            result = ballot(args.run, args.tmforge)
         else:
             result = compare(args.key, args.inline, args.references)
     except (OSError, ValueError) as error:

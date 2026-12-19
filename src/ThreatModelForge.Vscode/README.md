@@ -62,8 +62,9 @@ to text editing. Source edits and changes in another editor update the canvas. I
 visual editing until the XML or JSON is corrected.
 
 **Open File** opens `.tm7` and JSON models directly. Importing another format creates a separate
-unsaved `.tmforge.json` model after conversion review, leaving the original untouched. **Export** and
-**Report** let you choose a destination for a separate file. URL sharing is not supported in the extension.
+unsaved `.tmforge.json` model after conversion review, leaving the original untouched. **Export** lets
+you choose a destination for an interactive HTML model, printable assessment, diagram, analysis findings,
+or a copy under **Model formats**. URL sharing is not supported in the extension.
 
 ## Native TM7 Files
 

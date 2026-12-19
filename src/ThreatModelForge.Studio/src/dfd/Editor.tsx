@@ -2988,7 +2988,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
         engineOnline={engineOnline}
         demo={import.meta.env.VITE_DEMO === 'true'}
         docsUrl={host ? undefined : import.meta.env.VITE_DOCS_URL}
-        exportFormats={formats.filter((f) => f.canWrite).map((f) => ({ id: f.id, displayName: f.displayName }))}
+        exportFormats={formats.filter((format) => format.canWrite)}
         onExport={format => format === INTERACTIVE_EXPORT ? exportInteractive() : exportAs(format)}
         onImport={openFile}
         onSave={saveDocument}

@@ -363,6 +363,7 @@ export function ForgeMark() {
 }
 
 export function StudioIcon({ name }: { name: 'inspect' | 'network' | 'journal' | 'branch' | 'bolt' | 'play' | 'pause' | 'previous' | 'next' | 'replay' | 'follow'
+  | 'browser' | 'api' | 'hexnode' | 'shieldid' | 'boxes' | 'grid'
   | 'open' | 'save' | 'sun' | 'moon' | 'more' | 'plus' | 'search' | 'forward' | 'exchange' }) {
   return <LineIcon size={16}>{ICONS[name]}</LineIcon>;
 }

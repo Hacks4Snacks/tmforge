@@ -13,7 +13,7 @@ Start with [drawing](#the-canvas), [reviewing findings](#validating-against-the-
 Choose **Open File** for an existing model or start on the empty canvas. Above the diagram, choose
 **Design** for stencils, **Outline** for the current sheet, or **Workflows** for declared paths.
 On a narrow screen, **Stencils** and **Inspector** open alongside or below the diagram. **Canvas**
-closes the panel. **More commands** contains **Document**, **Review**, **Export**, **Report** and **Tidy**.
+closes the panel. **More commands** contains **Document**, **Export**, **Review**, and **Tidy**.
 
 Use **Search Studio** to find an element or flow across pages or run an action such as **Fit diagram**.
 Model matches appear before actions. Use the arrow keys and `Enter` to choose a result. In the browser,
@@ -364,10 +364,11 @@ Filter the register by **Page**, **State**, and **Severity**. A state filter sho
 - Choose **+ Add threat** for a risk the rules don't cover. Give it a title, choose a category, and select an object, a flow, or model-wide scope. You can delete manual threats.
 - **Apply changes** updates the model; **Cancel** discards the form edit. Neither writes the file. Closing Results preserves an unfinished edit.
 
-**Save**, **Share model**, **Export > Interactive threat model**, and every **Report** command apply a valid pending threat edit before
-producing output. If it is incomplete, Studio reopens Results and focuses the field to correct. No
-file or link is produced. Sharing and reporting do not mark the file saved. Accepting a threat
-records a decision; it does not make the underlying finding go away.
+**Save**, **Share model**, and exports of interactive models, assessments, diagrams, and findings
+apply a valid pending threat edit before producing output. If it is incomplete, Studio reopens
+Results and focuses the field to correct. No file or link is produced. Before exporting through
+**Model formats**, choose **Apply changes** yourself. Sharing and exporting do not mark the file
+saved. Accepting a threat records a decision; it does not make the underlying finding go away.
 
 ## Sharing an interactive model offline
 
@@ -395,16 +396,21 @@ not embedded.
 metadata, and saved threat decisions. The file is not encrypted. Review it before distribution.
 External catalog references are links and require a connection if followed.
 
-Choose **Report > Threat model report** instead for the existing static document.
+For a document to print or save as PDF from the browser, choose **Export > Printable assessment**.
 
 ## Downloading reports
 
-| Under **Report**, choose... | To download... |
+Open **Export** (under **More commands** on narrow screens). **Analysis findings** and
+**Model formats** open in the same menu. Use the back arrow, `Left`, or `Escape` to go up a level.
+
+| Under **Export**, choose... | To download... |
 | --- | --- |
-| **Threat model report** | A self-contained HTML document with threats, mitigations, and a diagram per page. |
+| **Interactive threat model** | A [read-only HTML viewer](#sharing-an-interactive-model-offline) for exploring the model offline. |
+| **Printable assessment** | A print-friendly HTML document with an executive summary, threats, mitigations, and a diagram per page. |
 | **Diagram only** | An SVG of the diagrams, without analysis. |
-| **Findings report** | Analysis findings as readable HTML. |
-| **Findings (SARIF)** or **Findings (JSON)** | Analysis results for code scanning or automation. |
+| **Analysis findings > Findings report** | Analysis findings as readable HTML. |
+| **Analysis findings > Code scanning** | SARIF for code scanning and CI. |
+| **Analysis findings > Machine-readable** | JSON for automation. |
 
 ## Importing and exporting
 
@@ -413,7 +419,7 @@ Review preflight warnings before continuing. Errors block the import; canceling 
 workspace unchanged. If you have unsaved edits, choose **Save**, **Discard**, or **Cancel** before replacement.
 
 - **Save** writes to the opened file in its format when the browser has writable access. Without it, choose a destination or download a copy. After recovery, select the destination again. A recovered draft is not a saved file.
-- **Export** creates a separate copy; it does not change where Save writes. Review conversion warnings. A JSON or diagram export does not contain the original TM7 template and full native register.
+- **Export > Model formats** creates a separate copy in a format the current engine can write. It does not change where Save writes. Review conversion warnings. A JSON or diagram export does not contain the original TM7 template and full native register.
 - **Native TM7:** Save preserves unrelated XML, the template, and unaffected threat decisions. An unchanged valid file with an existing template retains its bytes; edited XML may be reformatted. Line trust boundaries are retained but are not drawn or analyzed on the canvas. Deleting their page also deletes them.
 - **Recovery storage:** save before reloading if Studio warns that storage is full. If the bound file changed on disk, Studio refuses to overwrite it. In a download-only browser, verify the downloaded copy before discarding the workspace.
 
@@ -434,7 +440,7 @@ without the declaration, use [`tmforge apply`](cli-reference.md#apply).
 ### Opening Threat Dragon v2 JSON
 
 Imported threats appear as manual entries after **Analyze**. **Save** writes the supported subset
-back to the opened file; **Export** creates a copy. Keep the original if styling, routing, or
+back to the opened file; **Export > Model formats > OWASP Threat Dragon** creates a copy. Keep the original if styling, routing, or
 thumbnails matter. Unsupported changes can block a save. See [Threat Dragon import and export](formats.md#threat-dragon-owasp-threat-dragon-v2).
 
 ### Opening Mermaid or DOT

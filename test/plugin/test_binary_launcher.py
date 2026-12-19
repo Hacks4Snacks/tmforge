@@ -2704,8 +2704,20 @@ class WrapperIntegrationTests(unittest.TestCase):
             self.assertTrue(report["valid"])
             self.assertEqual(run.call_count, 3)
             self.assertNotIn("tmforge", [step["step"] for step in report["steps"]])
-            self.assertTrue((package / "data-flow.md").is_file())
+            flow = package / "data-flow.md"
+            self.assertFalse(flow.exists())
             self.assertTrue((package / "threat-model.md").is_file())
+            for extra in (["--include-data-flow"], []):
+                with (
+                    self.subTest(extra=extra),
+                    patch.object(sys, "argv", [*arguments, *extra]),
+                    patch.object(rebuild.shutil, "which", return_value=None),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(rebuild.main(), 0)
+                    self.assertIn("## Data Flows", flow.read_text(encoding="utf-8"))
+                if extra:
+                    flow.write_bytes(b"stale export")
 
     def test_empty_wrapper_is_rejected(self):
         script = (

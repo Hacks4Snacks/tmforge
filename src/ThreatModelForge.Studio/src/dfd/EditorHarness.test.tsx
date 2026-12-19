@@ -187,8 +187,9 @@ function toolbarAction(menu: 'Document' | 'Review', name: string) {
   return trigger;
 }
 
-function reportAction(name: RegExp) {
-  fireEvent.click(screen.getByRole('button', { name: /^Report/ }));
+function exportAction(name: RegExp, group?: string) {
+  fireEvent.click(screen.getByRole('button', { name: /^Export/ }));
+  if (group) fireEvent.click(screen.getByRole('menuitem', { name: group }));
   fireEvent.click(screen.getByRole('menuitem', { name }));
 }
 
@@ -1090,8 +1091,7 @@ describe('Browser document replacement', () => {
       const analyze = vi.spyOn(engineState.current!, 'runAnalysis');
       const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
       try {
-        fireEvent.click(screen.getByRole('button', { name: /^Export/ }));
-        fireEvent.click(screen.getByRole('menuitem', { name: /^Interactive threat model/ }));
+        exportAction(/^Interactive threat model/);
         fireEvent.click(screen.getByRole('button', { name: 'Download HTML' }));
         await waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 5000 });
         expect(analyze.mock.calls[0][0].threats?.[0].justification).toBe('Reviewed rationale');
@@ -1110,7 +1110,8 @@ describe('Browser document replacement', () => {
     if (method === 'model report' || method === 'findings report') {
       const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
       try {
-        reportAction(method === 'model report' ? /^Threat model report/ : /^Findings \(JSON\)/);
+        if (method === 'model report') exportAction(/^Printable assessment/);
+        else exportAction(/^Machine-readable JSON/, 'Analysis findings');
         await waitFor(() => expect(download).toHaveBeenCalledOnce());
         const [model, format] = method === 'model report' ? report.mock.calls[0] : analysisReport.mock.calls[0];
         expect(model.threats?.[0].justification).toBe('Reviewed rationale');
@@ -1444,10 +1445,11 @@ describe('Hosted Studio documents', () => {
     host.engine.convert = vi.fn();
     render(<ReactFlowProvider><Editor host={host} /></ReactFlowProvider>);
     await screen.findByText('Alpha');
-    const exportButton = screen.getByRole('button', { name: /^Export/ });
-    await waitFor(() => expect(exportButton).toBeEnabled());
-    fireEvent.click(exportButton);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Native TM7' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Export/ }));
+    const formats = screen.getByRole('menuitem', { name: 'Model formats' });
+    await waitFor(() => expect(formats).toBeEnabled());
+    fireEvent.click(formats);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Microsoft TMT TM7' }));
     await waitFor(() => expect(host.download).toHaveBeenCalledOnce());
     expect(host.readNative).toHaveBeenCalledOnce();
     expect(host.engine.convert).not.toHaveBeenCalled();
@@ -1890,7 +1892,7 @@ describe('Analysis result freshness', () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Rules' }));
       if (command === 'Save') fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       else if (command === 'Share') toolbarAction('Document', 'Share model');
-      else reportAction(/^Threat model report/);
+      else exportAction(/^Printable assessment/);
       await screen.findByText('Enter a threat title or cancel the threat edit.');
       await waitFor(() => expect(screen.getByLabelText('Title')).toHaveFocus());
       expect(screen.queryByRole('dialog')).toBeNull();

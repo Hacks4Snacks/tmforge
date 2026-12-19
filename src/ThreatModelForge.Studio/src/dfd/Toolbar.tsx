@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { ForgeMark, UndoIcon, RedoIcon, StudioIcon } from './icons';
 
 interface ExportFormat {
   id: string;
   displayName: string;
+  extensions?: string[];
 }
 
 /** One entry in a toolbar dropdown. */
@@ -12,8 +13,11 @@ interface MenuOption {
   label: string;
   href?: string;
   disabled?: boolean;
-  /** Secondary line explaining what the artifact actually is. */
   hint?: string;
+  icon?: ComponentProps<typeof StudioIcon>['name'];
+  format?: string;
+  items?: MenuOption[];
+  onSelect?: (id: string) => void;
 }
 
 /**
@@ -35,9 +39,21 @@ function ToolbarMenu({
   disabled?: boolean;
   ariaLabel?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState<string | null>(null);
+  const open = page !== null;
+  const group = options.find(option => option.id === page && option.items);
+  const hasGroups = options.some(option => option.items);
+  const returnTo = useRef<string | undefined>(undefined);
   const ref = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    if (page === null) return;
+    const items = [...ref.current!.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
+    const target = items.find(item => item.dataset.menuId && (!returnTo.current || item.dataset.menuId === returnTo.current));
+    (target ?? items[0])?.focus();
+    returnTo.current = undefined;
+  }, [page]);
 
   useEffect(() => {
     if (!open) {
@@ -45,31 +61,40 @@ function ToolbarMenu({
     }
     const onPointer = (event: MouseEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) {
-        setOpen(false);
+        setPage(null);
       }
     };
     document.addEventListener('mousedown', onPointer);
-    ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
     return () => {
       document.removeEventListener('mousedown', onPointer);
     };
   }, [open]);
 
-  const choose = (id: string) => {
+  const back = () => {
+    returnTo.current = group?.id;
+    setPage('root');
+  };
+  const choose = (option: MenuOption) => {
+    if (option.items) {
+      setPage(option.id);
+      return;
+    }
     if (ref.current?.contains(document.activeElement)) trigger.current?.focus();
-    onSelect(id);
-    setOpen(false);
+    (option.onSelect ?? onSelect)(option.id);
+    setPage(null);
   };
 
   return (
     <div className="menu" ref={ref}
-      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPage(null); }}
       onKeyDown={event => {
-        if (event.key === 'Escape' && open) {
-          event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus();
+        if (group && (event.key === 'ArrowLeft' || event.key === 'Escape')) {
+          event.preventDefault(); event.stopPropagation(); back();
+        } else if (event.key === 'Escape' && open) {
+          event.preventDefault(); event.stopPropagation(); setPage(null); trigger.current?.focus();
         } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
           event.preventDefault();
-          if (!open) { setOpen(true); return; }
+          if (!open) { setPage('root'); return; }
           const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
           const index = items.indexOf(document.activeElement as HTMLElement);
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
@@ -82,29 +107,45 @@ function ToolbarMenu({
         className="btn"
         disabled={disabled || !options.some(option => !option.disabled)}
         aria-haspopup="menu"
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? label}
         aria-expanded={open}
         title={title}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setPage(open ? null : 'root')}
       >
-        {label} ▾
+        {label} {hasGroups && open ? '▴' : '▾'}
       </button>
       {open && (
-        <div className="menu-list" role="menu">
-          {options.map((option) => option.href ? (
-            <a key={option.id} role="menuitem" className="menu-item" href={option.href} target="_blank" rel="noopener noreferrer"
-              title="Open documentation in a new tab" onClick={() => choose(option.id)}>{option.label}</a>
+        <div key={page} className="menu-list" role="menu" aria-label={group?.label ?? ariaLabel ?? label}
+          data-page={hasGroups ? page : undefined}>
+          {group && <button type="button" role="menuitem" className="menu-item menu-back" aria-label={`Back to ${label}`} onClick={back}>
+            <StudioIcon name="forward" /><span>{group.label}</span>
+          </button>}
+          {(group?.items ?? options).map((option) => option.href ? (
+            <a key={option.id} role="menuitem" data-menu-id={option.id} className="menu-item" href={option.href} target="_blank" rel="noopener noreferrer"
+              title="Open documentation in a new tab" onClick={() => choose(option)}>{option.label}</a>
           ) : (
             <button
               key={option.id}
               type="button"
               role="menuitem"
               disabled={option.disabled}
+              data-menu-id={option.id}
+              aria-haspopup={option.items ? 'menu' : undefined}
+              aria-label={option.format ? (option.label.endsWith(option.format) ? option.label : `${option.label} ${option.format}`) : undefined}
+              title={hasGroups ? option.hint : undefined}
               className="menu-item"
-              onClick={() => choose(option.id)}
+              onKeyDown={event => {
+                if (option.items && event.key === 'ArrowRight') {
+                  event.preventDefault(); event.stopPropagation(); choose(option);
+                }
+              }}
+              onClick={() => choose(option)}
             >
+              {option.icon && <StudioIcon name={option.icon} />}
               <span>{option.label}</span>
-              {option.hint ? <span className="menu-item-hint">{option.hint}</span> : null}
+              {option.items && <StudioIcon name="forward" />}
+              {option.format && <span className="menu-item-format">{option.format}</span>}
+              {!hasGroups && option.hint && <span className="menu-item-hint">{option.hint}</span>}
             </button>
           ))}
         </div>
@@ -115,33 +156,45 @@ function ToolbarMenu({
 
 export const INTERACTIVE_EXPORT = 'interactive-html';
 
-/** A compact dropdown for Export/convert. */
-function ExportMenu({ formats, onExport }: { formats: ExportFormat[]; onExport: (formatId: string) => void }) {
+const modelReports: MenuOption[] = [
+  { id: 'html', label: 'Printable assessment', icon: 'journal', format: 'HTML', hint: 'Threats, mitigations and diagrams' },
+  { id: 'svg', label: 'Diagram only', icon: 'network', format: 'SVG', hint: 'Every page, no analysis' },
+];
+const findings: MenuOption[] = [
+  { id: 'findings-html', label: 'Findings report', icon: 'inspect', format: 'HTML' },
+  { id: 'findings-sarif', label: 'Code scanning', icon: 'branch', format: 'SARIF' },
+  { id: 'findings-json', label: 'Machine-readable', icon: 'api', format: 'JSON' },
+];
+export const REPORT_OPTIONS = [...modelReports, ...findings];
+
+const modelFormats: Partial<Record<string, Pick<MenuOption, 'label' | 'icon'>>> = {
+  tm7: { label: 'Microsoft TMT', icon: 'hexnode' },
+  'tmforge-json': { label: 'TMForge JSON', icon: 'api' },
+  drawio: { label: 'draw.io', icon: 'network' },
+  vsdx: { label: 'Microsoft Visio', icon: 'boxes' },
+  'threat-dragon': { label: 'OWASP Threat Dragon', icon: 'shieldid' },
+};
+
+function ExportMenu({ exportFormats, onExport, onReport }: Pick<ToolbarProps, 'exportFormats' | 'onExport' | 'onReport'>) {
+  const formats: MenuOption[] = exportFormats.map(({ id, displayName, extensions }) => ({
+    id, onSelect: onExport, hint: displayName,
+    ...(modelFormats[id] ?? { label: displayName, icon: 'grid' }),
+    format: extensions?.[0]?.split('.').pop()?.toUpperCase(),
+  }));
   return (
     <ToolbarMenu
       label="Export"
-      title="Export or convert to a file format"
+      title="Export a model, assessment, diagram or analysis findings"
       options={[
-        { id: INTERACTIVE_EXPORT, label: 'Interactive threat model', hint: 'HTML · offline, read-only' },
-        ...formats.map((format) => ({ id: format.id, label: format.displayName })),
+        { id: INTERACTIVE_EXPORT, label: 'Interactive threat model', icon: 'browser', format: 'HTML', hint: 'Offline, read-only', onSelect: onExport },
+        ...modelReports,
+        { id: 'findings', label: 'Analysis findings', icon: 'inspect', items: findings },
+        { id: 'formats', label: 'Model formats', icon: 'exchange', disabled: !formats.length, items: formats },
       ]}
-      onSelect={onExport}
+      onSelect={onReport}
     />
   );
 }
-
-/**
- * The report formats the engine can render. Threat-model reports and analysis (findings) artifacts
- * are deliberately separated: the first is the document a reviewer reads, the second is the evidence
- * a pipeline gates on. The SVG entry says "diagram" because it is the picture, not a threat report.
- */
-export const REPORT_OPTIONS: MenuOption[] = [
-  { id: 'html', label: 'Threat model report', hint: 'HTML · threats, mitigations, diagrams' },
-  { id: 'svg', label: 'Diagram only', hint: 'SVG · every page, no analysis' },
-  { id: 'findings-html', label: 'Findings report', hint: 'HTML · analysis results' },
-  { id: 'findings-sarif', label: 'Findings (SARIF)', hint: 'SARIF · code scanning / CI' },
-  { id: 'findings-json', label: 'Findings (JSON)', hint: 'JSON · automation' },
-];
 
 interface ToolbarProps {
   engineLabel: string;
@@ -256,18 +309,13 @@ export function Toolbar(props: ToolbarProps) {
           ...(props.docsUrl ? [{ id: 'docs', label: 'Documentation', href: props.docsUrl }] : []),
           { id: 'clear', label: 'Clear workspace' },
         ]} onSelect={id => runCommand(id === 'clear' ? props.onClear : id === 'share' ? props.onShare : id === 'notes' ? props.onNotes : undefined)} />
-        <ExportMenu formats={props.exportFormats} onExport={format => runCommand(() => props.onExport(format))} />
+        <ExportMenu exportFormats={props.exportFormats} onExport={format => runCommand(() => props.onExport(format))}
+          onReport={format => runCommand(() => props.onReport(format))} />
         <ToolbarMenu label="Review" ariaLabel="Review" title="Review model" options={[
           { id: 'compare', label: 'Compare', disabled: !props.engineOnline, hint: props.engineOnline ? undefined : 'Requires the analysis engine' },
           { id: 'merge', label: 'Merge' },
           { id: 'workflows', label: 'Load workflow paths' },
         ]} onSelect={id => runCommand(id === 'compare' ? props.onCompare : id === 'merge' ? props.onMerge : props.onLoadWorkflowPaths)} />
-        <ToolbarMenu
-          label="Report"
-          title="Download a threat model report, the diagram, or the analysis findings"
-          options={REPORT_OPTIONS}
-          onSelect={format => runCommand(() => props.onReport(format))}
-        />
       </div>
 
       <div className="toolbar-group toolbar-tidy">

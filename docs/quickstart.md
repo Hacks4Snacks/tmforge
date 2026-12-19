@@ -80,7 +80,7 @@ contains the separate analysis reports, including SARIF for code scanning.
   Starting without the CLI? Drag an **External Entity**, **Process**, and **Data Store** onto the
   canvas. Rename them, place a **Trust Boundary** around the service, and drag between ports to connect them.
 2. Choose **Analyze**. Select a finding to locate its subject, then inspect its properties.
-3. Choose **Report > Threat model report** to download HTML. Use **Save** to keep model edits.
+3. Choose **Export > Printable assessment** for the HTML report or **Export > Interactive threat model** for an offline walkthrough. Use **Save** to keep model edits.
 
 ## A minimal CI gate
 

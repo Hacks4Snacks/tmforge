@@ -7,6 +7,40 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const sample = fileURLToPath(new URL('../../examples/webshop.tm7', import.meta.url));
 
+async function checkExportMenu(page) {
+  const more = page.getByRole('button', { name: 'More commands' });
+  const compact = await more.isVisible();
+  if (compact) await more.click();
+  const trigger = page.getByRole('button', { name: 'Export', exact: true });
+  await trigger.click();
+  const menu = page.getByRole('menu');
+  const rows = menu.getByRole('menuitem');
+  const anchor = await menu.boundingBox();
+  assert(anchor.width <= 300);
+  assert.equal(await rows.count(), 5);
+  for (const name of ['Model formats', 'Analysis findings']) {
+    const group = menu.getByRole('menuitem', { name, exact: true });
+    await group.click();
+    await page.getByRole('menu', { name }).waitFor();
+    const bounds = await menu.boundingBox();
+    assert.deepEqual([bounds.x, bounds.y, bounds.width], [anchor.x, anchor.y, anchor.width]);
+    assert(await menu.evaluate(list => list.scrollWidth <= list.clientWidth));
+    assert(await rows.last().evaluate(row => {
+      const rect = row.getBoundingClientRect();
+      return row.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 2));
+    }), `${name} clips its last item`);
+    await menu.getByRole('menuitem', { name: 'Back to Export' }).click();
+    assert(await group.evaluate(item => item === document.activeElement));
+  }
+  await page.keyboard.press('Escape');
+  assert(await trigger.evaluate(button => button === document.activeElement));
+  if (compact) {
+    assert(await page.getByRole('button', { name: 'Review', exact: true }).isVisible());
+    await page.keyboard.press('Escape');
+    assert(await more.evaluate(button => button === document.activeElement));
+  }
+}
+
 export async function checkReview(page, origin = 'http://localhost:5199/') {
   const button = name => page.getByRole('button', { name, exact: true });
   const width = page.viewportSize().width;
@@ -43,6 +77,7 @@ export async function checkReview(page, origin = 'http://localhost:5199/') {
   await button('Close review').click();
   await example.waitFor({ state: 'detached' });
   assert.equal(await page.locator('.canvas .edge-label').count(), 4);
+  await checkExportMenu(page);
   const labels = page.locator('button.edge-label');
   for (const label of await labels.all()) await label.click({ trial: true });
   const diagram = page.locator('.canvas-flow');
