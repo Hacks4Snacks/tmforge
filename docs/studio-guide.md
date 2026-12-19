@@ -364,10 +364,38 @@ Filter the register by **Page**, **State**, and **Severity**. A state filter sho
 - Choose **+ Add threat** for a risk the rules don't cover. Give it a title, choose a category, and select an object, a flow, or model-wide scope. You can delete manual threats.
 - **Apply changes** updates the model; **Cancel** discards the form edit. Neither writes the file. Closing Results preserves an unfinished edit.
 
-**Save**, **Share model**, and every **Report** command apply a valid pending threat edit before
+**Save**, **Share model**, **Export > Interactive threat model**, and every **Report** command apply a valid pending threat edit before
 producing output. If it is incomplete, Studio reopens Results and focuses the field to correct. No
 file or link is produced. Sharing and reporting do not mark the file saved. Accepting a threat
 records a decision; it does not make the underlying finding go away.
+
+## Sharing an interactive model offline
+
+Choose **Export > Interactive threat model** in browser Studio or VS Code. On a narrow screen,
+open **More commands** first. Review the contents, then choose **Download HTML**. Send the single
+`.interactive.html` file. The recipient opens it in a browser with JavaScript enabled, without a
+server, extension, or companion files. The file is a read-only snapshot, not an editable backup.
+
+The viewer opens on the exported sheet. Use **Outline** or search to find an object or flow,
+switch detail levels, or select a component to explore connections. **Workflows** plays declared
+paths from the embedded guide or a matching attached ledger. Studio warns and omits mismatched
+paths. Individual flows can still be played. **Threats** opens the register; select a result to
+highlight its scope, or expand **Details** to read its mitigation and decision. **Model** lists
+the sheets, metadata, and any included notes.
+
+**Analysis:** Include current results or run the configured engine at export time. With analysis
+off or no engine available, the viewer shows saved threat decisions only. It does not run rules
+when opened or update after the original model changes.
+
+**Notes and citations:** Model notes (including authors) and attached ledger citations (including
+source locations) are separate opt-ins. The original ledger, native file, and Copilot session are
+not embedded.
+
+**Privacy:** Anyone with the HTML can read all exported sheets, properties, review context,
+metadata, and saved threat decisions. The file is not encrypted. Review it before distribution.
+External catalog references are links and require a connection if followed.
+
+Choose **Report > Threat model report** instead for the existing static document.
 
 ## Downloading reports
 

@@ -3128,6 +3128,12 @@ a.threat-ref:hover {
   font: inherit;
 }
 .share-actions { flex-wrap: wrap; }
+.preflight-modal:has(.interactive-options) { width: min(510px, 100%); }
+.interactive-options { overflow: auto; overflow-wrap: anywhere; padding: 4px; line-height: 1.5; }
+.interactive-options p { color: var(--muted); margin: 4px 0 12px; }
+.interactive-options [role='alert'] { color: var(--error-ink); }
+.interactive-options label { display: flex; gap: 8px; padding: 6px 0; align-items: baseline; }
+.interactive-options input { margin: 0; accent-color: var(--accent); }
 
 .review-workspace {
   position: fixed;

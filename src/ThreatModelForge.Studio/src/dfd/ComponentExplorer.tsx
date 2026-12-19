@@ -16,20 +16,39 @@ interface ExplorerProps {
   outline: ModelOutline;
   connections: ReturnType<typeof componentConnections>;
   options: ExploreOptions;
-  workflows: { paths: ReviewPath[]; error?: string; ledger?: WorkflowLedger };
+  workflows: { paths: ReviewPath[]; error?: string; ledger?: Pick<WorkflowLedger, 'citations'> };
   review: {
     triage: ThreatTriage[];
     threats: Threat[];
     findings: Finding[];
     status: 'current' | 'stale' | 'unavailable' | 'not-run';
     pending: boolean;
-    analyze: () => void;
+    analyze?: () => void;
   };
   onChange: (options: ExploreOptions) => void;
   onSelect: (id: string) => void;
   onPreview: (id?: string) => void;
   onPlayFlow: (id: string) => void;
   onPlayWorkflow: (path: number, step: number) => void;
+}
+
+export function ThreatDetails({ entry, subject }: { entry: ThreatTriage & Partial<Threat>; subject: string }) {
+  const category = entry.categoryName || STRIDE_LABEL[entry.stride ?? entry.category ?? ''] || entry.category;
+  return <div className="explorer-entry">
+    <small>{[entry.manual ? 'Manual' : entry.ruleId ?? 'Saved decision', category, entry.priority ?? entry.severity].filter(Boolean).join(' / ')}</small>
+    <strong>{entry.title || entry.id}</strong>
+    <small>{subject}</small>
+    <span className={`threat-badge${entry.state === 'Open' ? ' threat-open' : ''}`}>{STATE_BADGE[entry.state] ?? entry.state}</span>
+    {entry.description && <p>{entry.description}</p>}
+    {entry.mitigation && <p><b>Mitigation:</b> {entry.mitigation}</p>}
+    {entry.justification && <p><b>Decision:</b> {entry.justification}</p>}
+    {entry.source && Object.entries(entry.source).map(([name, value]) => <small key={name}>{name}: {value}</small>)}
+    {entry.references?.map(reference => {
+      const url = referenceUrl(reference);
+      return url ? <a key={reference} className="threat-ref" href={url} target="_blank" rel="noreferrer">{reference}</a>
+        : <span key={reference} className="threat-ref">{reference}</span>;
+    })}
+  </div>;
 }
 
 function ComponentReview({ node, connections, outline, review }: Pick<ExplorerProps, 'node' | 'connections' | 'outline' | 'review'>) {
@@ -61,31 +80,14 @@ function ComponentReview({ node, connections, outline, review }: Pick<ExplorerPr
   return <>
     {!current && <div className="explorer-analysis">
       <span>{status === 'stale' ? 'Results out of date' : status === 'unavailable' ? 'Analysis unavailable' : 'Not analyzed'}</span>
-      {status !== 'unavailable' && <button type="button" className="threat-action" disabled={pending} onClick={review.analyze}>
+      {status !== 'unavailable' && review.analyze && <button type="button" className="threat-action" disabled={pending} onClick={review.analyze}>
         {pending ? 'Analyzing...' : status === 'stale' ? 'Re-run analysis' : 'Analyze model'}
       </button>}
     </div>}
     {(current || threats.length > 0) && <details open>
       <summary>{current ? 'Threats' : 'Saved threats'} <span>{threats.length}</span></summary>
       {!threats.length && <p>No related threats.</p>}
-      {threats.map(entry => {
-        const category = entry.categoryName || STRIDE_LABEL[entry.stride ?? entry.category ?? ''] || entry.category;
-        return <div key={entry.id} className="explorer-entry">
-          <small>{[entry.manual ? 'Manual' : entry.ruleId ?? 'Saved decision', category, entry.priority ?? entry.severity].filter(Boolean).join(' / ')}</small>
-          <strong>{entry.title || entry.id}</strong>
-          <small>{subject(threatTargets(entry))}</small>
-          <span className={`threat-badge${entry.state === 'Open' ? ' threat-open' : ''}`}>{STATE_BADGE[entry.state] ?? entry.state}</span>
-          {entry.description && <p>{entry.description}</p>}
-          {entry.mitigation && <p><b>Mitigation:</b> {entry.mitigation}</p>}
-          {entry.justification && <p><b>Decision:</b> {entry.justification}</p>}
-          {entry.source && Object.entries(entry.source).map(([name, value]) => <small key={name}>{name}: {value}</small>)}
-          {entry.references?.map(reference => {
-            const url = referenceUrl(reference);
-            return url ? <a key={reference} className="threat-ref" href={url} target="_blank" rel="noreferrer">{reference}</a>
-              : <span key={reference} className="threat-ref">{reference}</span>;
-          })}
-        </div>;
-      })}
+      {threats.map(entry => <ThreatDetails key={entry.id} entry={entry} subject={subject(threatTargets(entry))} />)}
     </details>}
     {current && <details open>
       <summary>Findings <span>{findings.length}</span></summary>

@@ -86,7 +86,7 @@ export function DiagramNode(props: NodeProps<DfdNode>) {
   </>;
 }
 
-function findZone(zones: Zone[], id: string): Zone | undefined {
+export function findZone(zones: Zone[], id: string): Zone | undefined {
   for (const zone of zones) {
     const match = zone.id === id ? zone : findZone(zone.children, id);
     if (match) return match;

@@ -56,6 +56,7 @@ export function useWorkflowReview(documentKey: symbol, flows: ReviewFlow[], embe
 }
 
 type WorkflowReview = ReturnType<typeof useWorkflowReview>;
+type NavigatorReview = Pick<WorkflowReview, 'paths' | 'visible' | 'error'> & Partial<Pick<WorkflowReview, 'ledger' | 'embedded' | 'openPicker' | 'restoreEmbedded'>>;
 
 export function WorkflowLedgerPicker({ review }: { review: WorkflowReview }) {
   return <input hidden ref={review.picker} type="file" aria-label="Open workflow ledger" accept=".json,application/json" onChange={event => {
@@ -64,7 +65,7 @@ export function WorkflowLedgerPicker({ review }: { review: WorkflowReview }) {
 }
 
 export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy, onJump, onPlay, playback }: {
-  open: boolean; review: WorkflowReview; selectedFlowId: string | null; pageId: string; onJump: (flow: ReviewFlow) => void;
+  open: boolean; review: NavigatorReview; selectedFlowId: string | null; pageId: string; onJump: (flow: ReviewFlow) => void;
   onCopy?: (guide: NonNullable<TmForgeModel['workflowGuide']>) => Promise<void>;
   onPlay?: (path: number, step: number) => void;
   playback?: StepPosition & { complete: boolean; seek: (step: number) => void };
@@ -107,10 +108,10 @@ export function WorkflowNavigator({ open, review, selectedFlowId, pageId, onCopy
   const continuation = !next && continuations.length === 1 ? paths.findIndex(entry => entry.name === continuations[0].path) : -1;
   return <section className="outline workflow-navigator" aria-label="Workflow navigator">
     <header className="workflow-heading"><strong>Workflow paths</strong><span className="outline-count">{paths.length}</span>
-      <button type="button" className="threat-action" onClick={review.openPicker}>{error ? 'Refresh workflow paths' : ledger ? 'Replace ledger' : 'Use other ledger'}</button>
+      {review.openPicker && <button type="button" className="threat-action" onClick={review.openPicker}>{error ? 'Refresh workflow paths' : ledger ? 'Replace ledger' : 'Use other ledger'}</button>}
     </header>
     {embedded && !ledger && !error && <div className="workflow-position">Embedded in model</div>}
-    {ledger && embedded && <button type="button" className="threat-action" onClick={review.restoreEmbedded}>Use embedded workflows</button>}
+    {ledger && embedded && review.restoreEmbedded && <button type="button" className="threat-action" onClick={review.restoreEmbedded}>Use embedded workflows</button>}
     {ledger && paths.length > 0 && onCopy && <button type="button" className="threat-action" onClick={() => void onCopy(compactWorkflowGuide(paths))}>Download guided .tm7 copy</button>}
     {error ? <p role="alert" className="outline-empty">{error}</p> : path && <>
       <select aria-label="Declared workflow" className="outline-order" value={pathIndex} onChange={event => {

@@ -454,11 +454,11 @@ export interface ThreatsPanelProps {
   /** Returns the name of the page an item's elements live on, when it is not the active page. */
   offPageLabel: (elementIds: string[]) => string | undefined;
   /** Applies an author edit (state / priority / mitigation / description / justification) to a threat. */
-  onEditThreat: (threat: Threat, edit: ThreatEdit) => void;
+  onEditThreat?: (threat: Threat, edit: ThreatEdit) => void;
   /** Creates a manually-authored threat. */
-  onAddThreat: (draft: NewThreatDraft) => void;
+  onAddThreat?: (draft: NewThreatDraft) => void;
   /** Deletes a manually-authored threat (rule threats cannot be deleted). */
-  onDeleteThreat: (threat: Threat) => void;
+  onDeleteThreat?: (threat: Threat) => void;
   /** The elements and flows a manual threat can be scoped to. */
   scopeOptions: ThreatScopeOption[];
 }
@@ -604,7 +604,7 @@ export function ThreatsPanel({
           {openCount} open threat{openCount === 1 ? '' : 's'}
           {triagedCount > 0 ? <span className="threats-accepted-count"> · {triagedCount} triaged</span> : null}
         </h3>
-        <button
+        {onAddThreat && <button
           type="button"
           className="threat-action"
           disabled={pending}
@@ -614,7 +614,7 @@ export function ThreatsPanel({
           }}
         >
           {adding ? 'Close' : '+ Add threat'}
-        </button>
+        </button>}
       </div>
       {!linkedRuleId && <><input className="queue-search" type="search" aria-label="Search results" placeholder="Search subjects, rules or IDs"
         value={query} disabled={pending} onChange={event => setQuery(event.target.value)} />
@@ -634,7 +634,7 @@ export function ThreatsPanel({
       </div></>}
       {filtered && <div className="register-matches"><span>{filteredThreats.length + filteredFindings.length} of {threats.length + findings.length} results</span>
         <button type="button" className="threat-action" disabled={pending} onClick={resetFilters}>Reset filters</button></div>}
-      {adding ? (
+      {adding && onAddThreat ? (
         <AddThreatForm
           register={register}
           scopeOptions={scopeOptions}
@@ -645,7 +645,7 @@ export function ThreatsPanel({
           onCancel={() => setAdding(false)}
         />
       ) : null}
-      {editing && <ThreatEditor key={editing.id} threat={editing} available={threats.some(threat => threat.id === editing.id)} register={register}
+      {editing && onEditThreat && <ThreatEditor key={editing.id} threat={editing} available={threats.some(threat => threat.id === editing.id)} register={register}
         onSave={edit => { onEditThreat(editing, edit); finishEdit(); }} onCancel={finishEdit} />}
       {!filteredThreats.length && !filteredFindings.length && <p className="val-empty">{filtered ? 'No results match these filters.' : 'No findings to display.'}</p>}
       {ordered.map((category) => {
@@ -659,8 +659,8 @@ export function ThreatsPanel({
             {items.map(threat => <RegisterEntry key={threat.id} entry={threat} threat={threat} statement={threat.title} hint={hintFor(threat)} onViewRule={ruleLink(threat)}
               onExplain={onExplain && (() => onExplain(threat))}
               {...scope(threat.elementIds, threat.interaction)} current={current === `threat:${threat.id}`} onChoose={() => choose(`threat:${threat.id}`, threat.elementIds)}>
-              {editing?.id !== threat.id && <button type="button" className="threat-action" disabled={pending} onClick={() => startEdit(threat)}>Edit</button>}
-              {threat.manual && <button type="button" className="threat-action" disabled={pending} onClick={() => { if (editing?.id === threat.id) finishEdit(); onDeleteThreat(threat); }}>Delete</button>}
+              {onEditThreat && editing?.id !== threat.id && <button type="button" className="threat-action" disabled={pending} onClick={() => startEdit(threat)}>Edit</button>}
+              {onDeleteThreat && threat.manual && <button type="button" className="threat-action" disabled={pending} onClick={() => { if (editing?.id === threat.id) finishEdit(); onDeleteThreat(threat); }}>Delete</button>}
             </RegisterEntry>)}
           </div>
         );

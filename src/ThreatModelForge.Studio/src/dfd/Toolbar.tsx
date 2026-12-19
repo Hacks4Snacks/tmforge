@@ -113,13 +113,18 @@ function ToolbarMenu({
   );
 }
 
+export const INTERACTIVE_EXPORT = 'interactive-html';
+
 /** A compact dropdown for Export/convert. */
 function ExportMenu({ formats, onExport }: { formats: ExportFormat[]; onExport: (formatId: string) => void }) {
   return (
     <ToolbarMenu
       label="Export"
       title="Export or convert to a file format"
-      options={formats.map((format) => ({ id: format.id, label: format.displayName }))}
+      options={[
+        { id: INTERACTIVE_EXPORT, label: 'Interactive threat model', hint: 'HTML · offline, read-only' },
+        ...formats.map((format) => ({ id: format.id, label: format.displayName })),
+      ]}
       onSelect={onExport}
     />
   );

@@ -184,6 +184,7 @@ if (process.env.TMFORGE_COPILOT_BROWSER) test('sign in, review and undo syntheti
     await button('Copilot').click();
     await button('Edit').click();
     await button('Edit entire model').click();
+    assert.equal(await page.getByText('Changes applied.', { exact: true }).count(), 0);
     const shared = JSON.parse(await page.locator('.copilot-composer pre').textContent());
     const original = shared.context.model.diagrams[0].flows[0];
     assert.equal(shared.history.at(-1).outcome, 'accepted');

@@ -4,12 +4,13 @@ import { Toolbar, REPORT_OPTIONS } from './Toolbar';
 import { REPORT_DOWNLOADS } from './Editor';
 
 function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineOnline = true, tidying = false, docsUrl?: string) {
+  const onExport = vi.fn();
   render(
     <Toolbar
       onImport={vi.fn()}
       onSave={vi.fn()}
       onShare={vi.fn()}
-      onExport={vi.fn()}
+      onExport={onExport}
       onMerge={vi.fn()}
       onCompare={vi.fn()}
       onLoadWorkflowPaths={vi.fn()}
@@ -33,9 +34,19 @@ function renderToolbar(onReport: (id: string) => void, onTidy = vi.fn(), engineO
       docsUrl={docsUrl}
     />,
   );
+  return onExport;
 }
 
 describe('report menu', () => {
+  it('offers a standalone interactive HTML export without engine conversion formats', () => {
+    const report = vi.fn();
+    const onExport = renderToolbar(report, undefined, false);
+    fireEvent.click(screen.getByRole('button', { name: /^Export/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Interactive threat model.*HTML/ }));
+    expect(onExport).toHaveBeenCalledWith('interactive-html');
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it('keeps Clear under Document and separates Review actions from canvas controls', () => {
     renderToolbar(vi.fn(), vi.fn(), false);
     expect(screen.getByText('Untitled model')).toBeInTheDocument();

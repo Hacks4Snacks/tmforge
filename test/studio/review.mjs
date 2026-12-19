@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const sample = fileURLToPath(new URL('../../examples/webshop.tm7', import.meta.url));
 
@@ -460,10 +463,105 @@ export async function checkWalkthrough(page, origin = 'http://localhost:5199/') 
   assert(await button('Undo').isDisabled());
 }
 
+export async function checkInteractiveExport(browser, origin = 'http://localhost:5199/') {
+  const dir = await mkdtemp(join(tmpdir(), 'tmforge-reader-'));
+  const path = join(dir, 'model.interactive.html');
+  const elements = [
+    { id: 'cloud', name: 'Cloud', kind: 'boundary', x: 240, y: 0, width: 660, height: 340 },
+    { id: 'site', name: 'Compute', kind: 'boundary', x: 270, y: 60, width: 600, height: 256 },
+    { id: 'client', name: 'Client', kind: 'external', x: 0, y: 120 },
+    { id: 'api', name: 'Gateway', kind: 'process', x: 320, y: 120, properties: { ServiceGroup: 'Delivery', StencilType: 'azure-app-service' } },
+    { id: 'worker', name: 'Worker', kind: 'process', x: 650, y: 120, properties: { ServiceGroup: 'Delivery' } },
+  ];
+  const flows = [
+    { id: 'send', source: 'client', target: 'api', name: 'Send' },
+    { id: 'dispatch', source: 'api', target: 'worker', name: 'Dispatch' },
+    { id: 'reply', source: 'worker', target: 'api', name: 'Reply' },
+  ];
+  const title = 'Delivery </script><img src="https://invalid.test/">';
+  const model = { schema: 'tmforge-json', version: '0.1', elements, flows, metadata: { Title: title },
+    notes: [{ id: 1, message: 'Private author note', date: '2026-12-18' }],
+    diagrams: [{ id: 'main', name: 'Runtime', elements, flows }, { id: 'other', name: 'Storage', flows: [],
+      elements: [{ id: 'db', kind: 'datastore', name: 'History store', x: 100, y: 100 }] }] };
+  const ledger = { schemaVersion: 1, elements, evidence: [{ id: 'E001', type: 'source', reference: 'orders.ts' }],
+    flows: flows.map(({ id, source, target, name }) => ({ id, name, sourceId: source, targetId: target })),
+    workflowPaths: [{ name: 'Retry', flowIds: ['send', 'dispatch', 'reply', 'dispatch'], evidenceIds: ['E001'] }] };
+  const author = await browser.newPage({ viewport: { width: 1400, height: 800 } });
+  author.setDefaultTimeout(10000);
+  try {
+    await author.addInitScript(data => localStorage.setItem('tmforge.studio.workspace.v2', JSON.stringify({ model: data, activePageId: 'main' })), model);
+    await author.goto(origin);
+    await author.locator('.engine-pill.online').waitFor();
+    await author.getByLabel('Open workflow ledger').setInputFiles({ name: 'analysis.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(ledger)) });
+    await author.getByRole('button', { name: 'Workflows', exact: true }).waitFor();
+    await author.getByRole('button', { name: /^Export/ }).click();
+    await author.getByRole('menuitem', { name: /^Interactive threat model/ }).click();
+    const evidence = author.getByLabel(/Include attached ledger citations/);
+    assert.equal(await evidence.isChecked(), false);
+    await evidence.check();
+    const download = author.waitForEvent('download');
+    await author.getByRole('button', { name: 'Download HTML' }).click();
+    const file = await download;
+    assert.match(file.suggestedFilename(), /\.interactive\.html$/);
+    await file.saveAs(path);
+    assert(await author.getByRole('button', { name: 'Undo', exact: true }).isDisabled());
+    await author.close();
+    for (const [width, height, colorScheme] of [[1400, 800, 'light'], [390, 844, 'dark']]) {
+      const page = await browser.newPage({ viewport: { width, height }, colorScheme, offline: true });
+      const errors = [];
+      page.setDefaultTimeout(7000);
+      page.on('request', request => { if (/^https?:/.test(request.url())) errors.push(request.url()); });
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      const button = name => page.getByRole('button', { name, exact: true });
+      await page.goto(pathToFileURL(path).href);
+      await page.locator('.detail-card[data-summary="Service"]').waitFor();
+      assert.equal(await page.locator('.file-chip').innerText(), title);
+      assert.equal(await page.locator('html').getAttribute('data-theme'), colorScheme);
+      assert.equal(await page.locator('.outer-boundary').count(), 1);
+      assert.equal(await page.locator('script[src],link,input[type=file],[contenteditable=true],.react-flow__node.draggable').count(), 0);
+      assert(!(await page.locator('#tmforge-snapshot').textContent()).includes('Private author note'));
+      await page.locator('.detail-card[data-summary="Service"]').click();
+      await button('Gateway Delivery').click();
+      await page.locator('.component-explorer').waitFor();
+      assert(await page.locator('.component-explorer img').evaluate(icon => icon.complete && icon.naturalWidth > 0));
+      await button('Both').click();
+      assert.equal(await page.locator('.explorer-hop').count(), 2);
+      await page.locator('.component-explorer summary').filter({ hasText: 'Evidence' }).click();
+      assert.match(await page.locator('.component-explorer').innerText(), /orders\.ts/);
+      await button('Play Retry from step 3').click();
+      await page.locator('.walk-trace[data-step-flow="reply"][data-direction="reverse"]').waitFor();
+      await button('Pause walkthrough').click();
+      await button('Next walkthrough step').click();
+      assert.match(await page.locator('.walk-caption').innerText(), /Step 4 of 4/);
+      await button('Close walkthrough').click();
+      await button('Threats').click();
+      await page.locator('.threat-head').filter({ hasText: /Gateway|Client|Worker|Dispatch|Reply|Send/ }).first().click();
+      await page.locator('.react-flow__node.flagged').first().waitFor();
+      assert.equal(await page.getByRole('button', { name: /Edit|Delete|Add threat|Replace ledger|Use other ledger/ }).count(), 0);
+      const search = page.locator('.canvas-search-input');
+      await search.fill('History store');
+      await search.press('Enter');
+      await page.locator('.dfd-datastore').waitFor();
+      assert.equal(await page.getByLabel('Diagram page').inputValue(), 'other');
+      await button('Toggle dark mode').click();
+      assert.notEqual(await page.locator('html').getAttribute('data-theme'), colorScheme);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+      assert.deepEqual(errors, []);
+      await page.close();
+    }
+  } finally {
+    if (!author.isClosed()) await author.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { chromium } = createRequire(import.meta.url)('playwright-core');
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
+    await checkInteractiveExport(browser, process.argv[2]);
+    console.log('Offline interactive HTML: passed');
     for (const colorScheme of ['light', 'dark']) {
       for (const [width, height] of [[1400, 800], [1024, 768], [390, 844], [700, 400]]) {
         const page = await browser.newPage({ viewport: { width, height }, colorScheme, deviceScaleFactor: width === 700 ? 2 : 1 });

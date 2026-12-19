@@ -1063,7 +1063,7 @@ describe('Clear workspace', () => {
 });
 
 describe('Browser document replacement', () => {
-  it.each(['shortcut', 'replacement', 'share', 'model report', 'findings report'])('includes the visible threat draft in the %s output', async method => {
+  it.each(['shortcut', 'replacement', 'share', 'model report', 'findings report', 'interactive export'])('includes the visible threat draft in the %s output', async method => {
     const { offlineEngine } = await import('./engineClient');
     const decision = { id: 'manual:decision', manual: true, title: 'Review', category: 'Tampering', state: 'Accepted' as const, justification: 'Before', elementIds: ['a'] };
     const report = vi.fn<IEngineClient['report']>(async () => new Blob());
@@ -1086,6 +1086,19 @@ describe('Browser document replacement', () => {
     expect(screen.getByPlaceholderText('Why is this risk accepted?')).not.toBeVisible();
     fireEvent.click(toggle);
     expect(screen.getByPlaceholderText('Why is this risk accepted?')).toHaveValue('Reviewed rationale');
+    if (method === 'interactive export') {
+      const analyze = vi.spyOn(engineState.current!, 'runAnalysis');
+      const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      try {
+        fireEvent.click(screen.getByRole('button', { name: /^Export/ }));
+        fireEvent.click(screen.getByRole('menuitem', { name: /^Interactive threat model/ }));
+        fireEvent.click(screen.getByRole('button', { name: 'Download HTML' }));
+        await waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 5000 });
+        expect(analyze.mock.calls[0][0].threats?.[0].justification).toBe('Reviewed rationale');
+        expect(write).not.toHaveBeenCalled();
+      } finally { download.mockRestore(); analyze.mockRestore(); }
+      return;
+    }
     if (method === 'share') {
       toolbarAction('Document', 'Share model');
       const link = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Share link' });
@@ -1370,6 +1383,56 @@ describe('Hosted Studio documents', () => {
     view.rerender(<ReactFlowProvider><Editor host={{ ...host, model: { ...host.model, notes: [{ ...note }] } }} /></ReactFlowProvider>);
     await waitFor(() => expect(screen.getByLabelText('Note 4 text')).toHaveValue('Host scope'));
     expect(host.onChange).toHaveBeenCalledOnce();
+  });
+
+  it('exports a separate read-only HTML snapshot with fresh analysis and opt-in notes', async () => {
+    const { Editor } = await import('./Editor');
+    const host = await makeHost();
+    host.model.notes = [{ id: 4, message: 'Private review', date: '2026-12-18' }];
+    host.engine.runAnalysis = vi.fn(async () => ({ threats: [], findings: [
+      { id: 'review', message: 'Check data', severity: 'warning' as const, elementIds: ['ab'] },
+    ], rulePacks: [], diagnostics: [] }));
+    render(<ReactFlowProvider><Editor host={host} /></ReactFlowProvider>);
+    await screen.findByText('Alpha');
+    const undoDisabled = undoButton().disabled;
+    fireEvent.click(screen.getByRole('button', { name: /^Export/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Interactive threat model/ }));
+    expect(screen.getByLabelText(/Include model notes/)).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Download HTML' }));
+    await waitFor(() => expect(host.download).toHaveBeenCalledOnce(), { timeout: 5000 });
+    const [blob, name] = vi.mocked(host.download).mock.calls[0];
+    expect(name).toBe('workspace.interactive.html');
+    const reader = new FileReader();
+    const html = await new Promise<string>(resolve => {
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(blob);
+    });
+    const data = new DOMParser().parseFromString(html, 'text/html').getElementById('tmforge-snapshot')!.textContent!;
+    expect(JSON.parse(data).analysis.findings[0].message).toBe('Check data');
+    expect(JSON.parse(data).model.notes).toBeUndefined();
+    expect(JSON.parse(data).model.flows).toHaveLength(2);
+    expect(host.model.notes).toHaveLength(1);
+    expect(host.onChange).not.toHaveBeenCalled();
+    expect(host.save).not.toHaveBeenCalled();
+    expect(host.undo).not.toHaveBeenCalled();
+    expect(undoButton().disabled).toBe(undoDisabled);
+  });
+
+  it('does not save a cancelled interactive export when a delayed analyzer finishes', async () => {
+    const { Editor } = await import('./Editor');
+    const host = await makeHost();
+    let finish!: (value: Awaited<ReturnType<IEngineClient['runAnalysis']>>) => void;
+    host.engine.runAnalysis = vi.fn<IEngineClient['runAnalysis']>(() => new Promise(resolve => { finish = resolve; }));
+    render(<ReactFlowProvider><Editor host={host} /></ReactFlowProvider>);
+    await screen.findByText('Alpha');
+    fireEvent.click(screen.getByRole('button', { name: /^Export/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Interactive threat model/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download HTML' }));
+    expect(host.engine.runAnalysis).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => finish({ threats: [], findings: [], diagnostics: [], rulePacks: [] }));
+    expect(host.download).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('exports the host native document without converting or rebuilding it', async () => {

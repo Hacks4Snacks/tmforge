@@ -29,7 +29,8 @@ import '@xyflow/react/dist/style.css';
 import type { DragEvent as ReactDragEvent } from 'react';
 import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
 import { Palette } from './Palette';
-import { Toolbar } from './Toolbar';
+import { INTERACTIVE_EXPORT, Toolbar } from './Toolbar';
+import { interactiveHtml, interactiveSnapshot } from './interactive';
 import { Inspector } from './Inspector';
 import { ComponentExplorer, type ExploreOptions } from './ComponentExplorer';
 import { MapIcon, RailIcon, StencilIcon, StudioIcon } from './icons';
@@ -787,7 +788,10 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const preflightVersion = useRef(0);
   const reviewDocumentKey = documentKey.current;
   const chatOpen = Boolean(askCopilot && chat?.document === reviewDocumentKey && chat.open);
+  const dismissCopilotNotice = useRef<(() => void) | undefined>(undefined);
   const openCopilot = (target?: AssistantTarget) => {
+    dismissCopilotNotice.current?.();
+    dismissCopilotNotice.current = undefined;
     setCopilotMenu(undefined);
     setChat({ document: reviewDocumentKey, open: true, selection: railKey, target });
   };
@@ -2497,6 +2501,40 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     setShareRequest(request);
   }, [interruptEditorWork]);
 
+  const exportInteractive = () => {
+    const snapshot = outputSnapshot();
+    if (!snapshot) return;
+    const key = documentKey.current;
+    const base = (host?.fileName ?? fileName ?? 'threat-model').split(/[\\/]/).pop()!.replace(/(?:\.tm7|\.tmforge\.json|\.json)$/i, '') || 'threat-model';
+    const filename = `${base}.interactive.html`;
+    const title = snapshot.model.metadata?.Title || snapshot.model.metadata?.title || base;
+    const current = analysisBasis && !analysisStale && snapshot.json === currentJson ? { threats, findings } : undefined;
+    beginShare({ mode: 'interactive', filename, pages: allPages.length, paths: workflows.paths.length, workflowError: workflows.error,
+      hasNotes: Boolean(snapshot.model.notes?.length), hasEvidence: Boolean(workflows.ledger && !workflows.error),
+      analysis: current ? 'current' : engineOnline ? 'available' : 'offline',
+      download: async (options, signal) => {
+        const checkRevision = () => {
+          if (documentKey.current !== key || liveDraft.current.json !== snapshot.json || layoutStateRef.current.ledger !== workflows.ledger
+            || latestAnalysisInput.current.engine !== engine || latestAnalysisInput.current.rules !== ruleCatalogToken) {
+            throw new Error('The model, workflows or analysis settings changed. Reopen Export to try again.');
+          }
+        };
+        checkRevision();
+        let analysis = current;
+        if (options.analysis && !analysis) {
+          const result = await analyzeModel(engine, snapshot.model);
+          const failure = result.otherFindings.find(entry => entry.id === 'engine-error')?.message ?? result.threats.find(entry => entry.id === 'engine-error')?.title;
+          if (failure) throw new Error(failure);
+          analysis = { threats: result.threats, findings: result.otherFindings };
+        }
+        if (signal.aborted) return;
+        const blob = await interactiveHtml(interactiveSnapshot(snapshot.model, title, activePageId, workflows, options, analysis));
+        if (signal.aborted) return;
+        checkRevision();
+        if (host) await host.download(blob, filename); else downloadBlob(blob, filename);
+      } });
+  };
+
   useEffect(() => {
     if (host) return;
     const capture = () => {
@@ -2915,7 +2953,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     setEdges(next.edges);
     hideCopilot();
     copilotButton.current?.focus();
-    toast(draft ? 'Draft page added.' : 'Changes applied.', 'success');
+    dismissCopilotNotice.current = toast(draft ? 'Draft page added.' : 'Changes applied.', 'success');
   };
   const searchActions = [
     ...(askCopilot ? [{ name: 'Ask Copilot', run: () => openCopilot() }] : []),
@@ -2951,7 +2989,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
         demo={import.meta.env.VITE_DEMO === 'true'}
         docsUrl={host ? undefined : import.meta.env.VITE_DOCS_URL}
         exportFormats={formats.filter((f) => f.canWrite).map((f) => ({ id: f.id, displayName: f.displayName }))}
-        onExport={exportAs}
+        onExport={format => format === INTERACTIVE_EXPORT ? exportInteractive() : exportAs(format)}
         onImport={openFile}
         onSave={saveDocument}
         onShare={host ? undefined : () => {
