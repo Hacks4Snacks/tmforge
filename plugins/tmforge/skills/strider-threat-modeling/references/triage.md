@@ -43,8 +43,9 @@ verified implementation or scope evidence, not on the status label alone. Preser
 accepted residual risks and transfers still relied upon. Record removal reasons and verification references in
 the review diff, PR or commit, not archive arrays, tombstones or closure histories in the artifacts.
 
-After removal reconcile coverage, related threat references, suppressions, manifest properties and counts.
-A category with no remaining finding needs an evidence-backed `not-applicable` rationale, not a deleted cell.
+After removal reconcile inventory, guarantees, coverage, related threat references, suppressions, manifest
+properties and counts. A category with no remaining finding needs an evidence-backed `not-applicable`
+rationale or an `unresolved` question linked by `unknownId`, not a deleted cell.
 Remove assumptions, scope inputs and evidence only when no longer used.
 
 Regenerate affected diagrams after topology changes and reconcile properties or suppressions when references

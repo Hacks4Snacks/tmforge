@@ -24,10 +24,13 @@ from validate_analysis import (
     as_object,
     as_object_list,
     as_string_list,
+    boundary_transitions,
     display_id,
     load_document,
     natural_key,
     page_views,
+    unresolved_count,
+    uses_name_labels,
     validate_document,
 )
 
@@ -142,6 +145,53 @@ def handoff(flow: JsonObject, elements: dict[str, JsonObject]) -> str:
     return f"{review_text(source['name'])} -> {review_text(target['name'])}"
 
 
+def diagram_label(item: JsonObject, named: bool) -> str:
+    """Return the text a diagram draws for one boundary, element or flow."""
+    name = text(item.get("name"))
+    return name if named else f"{display_id(item)}: {name}"
+
+
+def page_title(page: JsonObject, named: bool) -> str:
+    """Return a page heading, led by its ID unless names label the diagram."""
+    name = markdown(page["name"])
+    return name if named else f"{markdown(page['id'])}: {name}"
+
+
+def flow_link(flow: JsonObject, named: bool) -> str:
+    """Link a workflow step to its Flow Index row."""
+    shown = f"{review_text(flow['name'])} ({flow['id']})" if named else flow["id"]
+    return f"[{shown}](#flow-{str(flow['id']).lower()})"
+
+
+def reference_labels(document: JsonObject) -> dict[str, str]:
+    """Map object IDs to ``Name (ID)`` for a name-labelled ledger; otherwise map nothing."""
+    if not uses_name_labels(document):
+        return {}
+    return {
+        str(item["id"]): f"{text(item.get('name'))} ({item['id']})"
+        for kind in ("boundaries", "elements", "flows", "assets")
+        for item in as_object_list(document.get(kind)) or []
+    }
+
+
+def refer(labels: dict[str, str], value: object) -> object:
+    """Show a referenced object by name, or unchanged when IDs label the diagram."""
+    return labels.get(value, value) if isinstance(value, str) else value
+
+
+def refer_all(labels: dict[str, str], values: object, separator: str = ", ") -> str:
+    """Join referenced objects for one table cell."""
+    strings = as_string_list(values)
+    if not strings:
+        return "None"
+    return separator.join(labels.get(item, item) for item in strings)
+
+
+def name_first(named: bool, identifier: object, name: object) -> tuple[object, object]:
+    """Order an object's two identifying cells; the name leads when it labels the diagram."""
+    return (name, identifier) if named else (identifier, name)
+
+
 def append_flow_index(
     lines: list[str], document: JsonObject, *, link_sheets: bool
 ) -> None:
@@ -159,6 +209,7 @@ def append_flow_index(
             visits.setdefault(flow_id, []).append(
                 f"[{review_text(path['name'])} · {step}](#path-{number}-step-{step})"
             )
+    named = uses_name_labels(document)
     rows: list[tuple[object, ...]] = []
     for flow in sorted(
         as_object_list(document.get("flows")) or [],
@@ -169,14 +220,24 @@ def append_flow_index(
         location = review_text(sheet["name"]) if sheet else "Default sheet"
         if sheet and link_sheets:
             location = f"[{location}](#sheet-{str(sheet['id']).lower()})"
+        anchor = f'<a id="flow-{flow_id.lower()}"></a>'
+        steps = "\n".join(visits.get(flow_id, [])) or "None declared"
         rows.append(
             (
-                f'<a id="flow-{flow_id.lower()}"></a>{flow_id}',
+                anchor + review_text(flow["name"]),
+                flow_id,
+                location,
+                handoff(flow, elements),
+                steps,
+            )
+            if named
+            else (
+                f"{anchor}{flow_id}",
                 location,
                 display_id(flow),
                 review_text(flow["name"]),
                 handoff(flow, elements),
-                "\n".join(visits.get(flow_id, [])) or "None declared",
+                steps,
             )
         )
     lines.extend(
@@ -189,7 +250,9 @@ def append_flow_index(
     )
     append_table(
         lines,
-        ("Stable ID", "Sheet", "Display ID", "Flow", "Handoff", "Workflow steps"),
+        ("Flow", "ID", "Sheet", "Handoff", "Workflow steps")
+        if named
+        else ("Stable ID", "Sheet", "Display ID", "Flow", "Handoff", "Workflow steps"),
         rows,
     )
 
@@ -199,6 +262,7 @@ def append_review_context(lines: list[str], document: JsonObject) -> None:
     elements = {
         str(item["id"]): item for item in as_object_list(document.get("elements")) or []
     }
+    named = uses_name_labels(document)
     rows = []
     for kind in ("boundaries", "elements", "flows"):
         for item in as_object_list(document.get(kind)) or []:
@@ -209,8 +273,7 @@ def append_review_context(lines: list[str], document: JsonObject) -> None:
                 label += f": {handoff(item, elements)}"
             rows.append(
                 (
-                    item["id"],
-                    label,
+                    *name_first(named, item["id"], label),
                     review_text(item["reviewContext"]),
                     join_values(item.get("evidenceIds")),
                 )
@@ -219,13 +282,18 @@ def append_review_context(lines: list[str], document: JsonObject) -> None:
         lines.extend(("## Review Context", ""))
         append_table(
             lines,
-            ("Stable ID", "Object or handoff", "Review context", "Evidence"),
+            (
+                *name_first(named, "ID" if named else "Stable ID", "Object or handoff"),
+                "Review context",
+                "Evidence",
+            ),
             rows,
         )
 
 
-def render_flowchart(document: JsonObject) -> list[str]:
-    """Render a stable Mermaid flowchart from canonical elements and flows."""
+def _legacy_flowchart(document: JsonObject) -> list[str]:
+    """Reproduce old diagram bytes only for read-only parity checks."""
+    named = uses_name_labels(document)
     if document.get("pages"):
         page_lines: list[str] = []
         for page, view in page_views(document):
@@ -233,18 +301,21 @@ def render_flowchart(document: JsonObject) -> list[str]:
                 (
                     f'<a id="sheet-{str(page["id"]).lower()}"></a>',
                     "",
-                    f"### {markdown(page['id'])}: {markdown(page['name'])}",
+                    f"### {page_title(page, named)}",
                     "",
                 )
             )
-            page_lines.extend(render_flowchart(view))
+            page_lines.extend(_legacy_flowchart(view))
         return page_lines
     boundaries = as_object_list(document.get("boundaries")) or []
     elements = as_object_list(document.get("elements")) or []
     flows = as_object_list(document.get("flows")) or []
 
     grouped: dict[str, list[JsonObject]] = {str(item["id"]): [] for item in boundaries}
-    boundary_labels = {str(item["id"]): display_id(item) for item in boundaries}
+    boundary_labels = {
+        str(item["id"]): text(item.get("name")) if named else display_id(item)
+        for item in boundaries
+    }
     unbounded: list[JsonObject] = []
     for element in elements:
         boundary_ids = as_string_list(element.get("boundaryIds")) or []
@@ -258,7 +329,7 @@ def render_flowchart(document: JsonObject) -> list[str]:
     def append_node(element: JsonObject, indent: str = "  ") -> None:
         element_id = str(element["id"])
         label = mermaid_label(
-            f"{display_id(element)}: {text(element.get('name'))} [{text(element.get('kind'))}]"
+            f"{diagram_label(element, named)} [{text(element.get('kind'))}]"
         )
         lines.append(f'{indent}N_{element_id}["{label}"]')
 
@@ -268,9 +339,7 @@ def render_flowchart(document: JsonObject) -> list[str]:
         boundary_id = str(boundary["id"])
         parent = boundary.get("parentId")
         parent_suffix = f"; parent {boundary_labels[str(parent)]}" if parent else ""
-        label = mermaid_label(
-            f"{display_id(boundary)}: {text(boundary.get('name'))}{parent_suffix}"
-        )
+        label = mermaid_label(f"{diagram_label(boundary, named)}{parent_suffix}")
         lines.append(f'  subgraph B_{boundary_id}["{label}"]')
         members = grouped[boundary_id]
         if members:
@@ -280,17 +349,19 @@ def render_flowchart(document: JsonObject) -> list[str]:
             lines.append("    %% No elements assigned to this boundary")
         lines.append("  end")
     for flow in flows:
-        flow_id = display_id(flow)
         source_id = str(flow["sourceId"])
         target_id = str(flow["targetId"])
-        label = mermaid_label(f"{flow_id}: {text(flow.get('name'))}")
+        label = mermaid_label(diagram_label(flow, named))
         lines.append(f'  N_{source_id} -->|"{label}"| N_{target_id}')
     lines.extend(("```", ""))
     return lines
 
 
-def render_sequence(document: JsonObject) -> list[str]:
-    """Render declared handoff paths, preserving the legacy view for older ledgers."""
+def render_workflows(document: JsonObject, *, legacy: bool = False) -> list[str]:
+    """Render cited handoffs in declared order, not ledger or page order."""
+    named = uses_name_labels(document)
+    if "workflowPaths" not in document and not legacy:
+        return []
     if "workflowPaths" in document:
         elements_by_id = {
             str(item["id"]): item
@@ -318,18 +389,11 @@ def render_sequence(document: JsonObject) -> list[str]:
                 flows_by_id[flow_id]
                 for flow_id in as_string_list(path.get("flowIds")) or []
             ]
-            participant_ids = dict.fromkeys(
-                str(step[key]) for step in steps for key in ("sourceId", "targetId")
-            )
-            participants = [
-                elements_by_id[element_id] for element_id in participant_ids
-            ]
-            page = pages_by_id.get(str(participants[0].get("pageId")))
+            first = elements_by_id[str(steps[0]["sourceId"])]
+            page = pages_by_id.get(str(first.get("pageId")))
             heading = markdown(path["name"])
             if page:
-                heading = (
-                    f"{markdown(page['id'])}: {markdown(page['name'])} / {heading}"
-                )
+                heading = f"{page_title(page, named)} / {heading}"
             path_lines.extend(
                 (
                     f'<a id="path-{number}"></a>',
@@ -340,13 +404,24 @@ def render_sequence(document: JsonObject) -> list[str]:
                     "",
                 )
             )
-            path_lines.extend(sequence_diagram(participants, steps, numbered=True))
+            if legacy:
+                participant_ids = dict.fromkeys(
+                    str(step[key]) for step in steps for key in ("sourceId", "targetId")
+                )
+                path_lines.extend(
+                    _legacy_sequence(
+                        [elements_by_id[key] for key in participant_ids],
+                        steps,
+                        numbered=True,
+                        named=named,
+                    )
+                )
             has_context = any(step.get("reviewContext") for step in steps)
             append_table(
                 path_lines,
                 (
                     "Step",
-                    "Stable flow ID",
+                    "Stable flow ID" if legacy and not named else "Flow",
                     "Handoff",
                     *(("Review context",) if has_context else ()),
                     "Linked evidence",
@@ -354,7 +429,7 @@ def render_sequence(document: JsonObject) -> list[str]:
                 (
                     (
                         f'<a id="path-{number}-step-{position}"></a>{position}',
-                        f"[{step['id']}](#flow-{str(step['id']).lower()})",
+                        flow_link(step, named or not legacy),
                         handoff(step, elements_by_id),
                         *(
                             (review_text(step.get("reviewContext")),)
@@ -391,18 +466,20 @@ def render_sequence(document: JsonObject) -> list[str]:
     if document.get("pages"):
         page_lines: list[str] = []
         for page, view in page_views(document):
-            page_lines.extend(
-                (f"### {markdown(page['id'])}: {markdown(page['name'])}", "")
-            )
-            page_lines.extend(render_sequence(view))
+            page_lines.extend((f"### {page_title(page, named)}", ""))
+            page_lines.extend(render_workflows(view, legacy=True))
         return page_lines
     elements = as_object_list(document.get("elements")) or []
     flows = as_object_list(document.get("flows")) or []
-    return sequence_diagram(elements, flows)
+    return _legacy_sequence(elements, flows, named=named)
 
 
-def sequence_diagram(
-    elements: list[JsonObject], flows: list[JsonObject], *, numbered: bool = False
+def _legacy_sequence(
+    elements: list[JsonObject],
+    flows: list[JsonObject],
+    *,
+    numbered: bool = False,
+    named: bool = False,
 ) -> list[str]:
     """Emit participants and directed messages in the supplied order."""
     lines = ["```mermaid", "sequenceDiagram"]
@@ -410,82 +487,111 @@ def sequence_diagram(
         lines.append("  autonumber")
     for element in elements:
         element_id = str(element["id"])
-        label = sequence_label(f"{display_id(element)}: {text(element.get('name'))}")
+        label = sequence_label(diagram_label(element, named))
         lines.append(f"  participant N_{element_id} as {label}")
     for flow in flows:
-        flow_id = display_id(flow)
         source_id = str(flow["sourceId"])
         target_id = str(flow["targetId"])
-        label = sequence_label(f"{flow_id}: {text(flow.get('name'))}")
+        label = sequence_label(diagram_label(flow, named))
         lines.append(f"  N_{source_id}->>N_{target_id}: {label}")
     lines.extend(("```", ""))
     return lines
 
 
-def render_data_flow(document: JsonObject, ledger_name: str) -> str:
-    """Render data-flow.md from the canonical ledger."""
-    scope = as_object(document.get("scope")) or {}
-    ownership = as_object(scope.get("ownershipDecision")) or {}
+def crossing_description(
+    flow: JsonObject, elements: dict[str, JsonObject], boundaries: dict[str, JsonObject]
+) -> str:
+    source = elements[str(flow["sourceId"])]
+    target = elements[str(flow["targetId"])]
+    exemptions = {
+        str(item["boundaryId"]): item
+        for item in as_object_list(flow.get("crossingExemptions")) or []
+    }
+    changes = []
+    for identifier, direction in boundary_transitions(source, target).items():
+        boundary = boundaries[identifier]
+        label = f"{review_text(boundary['name'])} ({identifier}) [{boundary['axis']}]"
+        exemption = exemptions.get(identifier)
+        if exemption:
+            changes.append(
+                f"Exempt: {label}: {review_text(exemption['rationale'])} "
+                f"({join_values(exemption['evidenceIds'])})"
+            )
+        else:
+            changes.append(f"{direction} {label}")
+    return "\n".join(changes) or "None"
+
+
+def append_inventory(
+    lines: list[str], document: JsonObject, labels: dict[str, str]
+) -> None:
+    inventory = as_object_list(document.get("inventory")) or []
+    if not inventory:
+        return
+    lines.extend(("## Architecture Reconciliation", ""))
+    rows = []
+    for entry in inventory:
+        if "targetIds" in entry:
+            resolution = refer_all(labels, entry["targetIds"])
+        elif "excluded" in entry:
+            resolution = f"Excluded: {review_text(entry['excluded'])}"
+        else:
+            resolution = f"Unresolved: {entry['unknownId']}"
+        rows.append(
+            (review_text(entry["name"]), resolution, join_values(entry["evidenceIds"]))
+        )
+    append_table(lines, ("Source item", "Disposition", "Evidence"), rows)
+
+
+def append_architecture(
+    lines: list[str], document: JsonObject, *, legacy: bool = False
+) -> None:
+    """Share the same architecture between data-flow.md and standalone reports."""
     boundaries = as_object_list(document.get("boundaries")) or []
     elements = as_object_list(document.get("elements")) or []
     flows = as_object_list(document.get("flows")) or []
-    assets = as_object_list(document.get("assets")) or []
-    threat_actors = as_object_list(document.get("threatActors")) or []
-    evidence = as_object_list(document.get("evidence")) or []
+    boundary_index = {str(item["id"]): item for item in boundaries}
+    element_index = {str(item["id"]): item for item in elements}
     local_numbering = any("displayId" in flow for flow in flows)
     local_boundaries = any("displayId" in item for item in boundaries)
     local_elements = any("displayId" in item for item in elements)
     element_pages = {str(item["id"]): item.get("pageId") for item in elements}
+    named = uses_name_labels(document)
+    labels = reference_labels(document)
+    # A name is unique only within its page, so name-labelled rows say which page.
+    page_names = {
+        str(page["id"]): page["name"]
+        for page in (as_object_list(document.get("pages")) or [] if named else [])
+    }
 
-    lines = [
-        GENERATED_NOTICE,
-        "",
-        f"# Data Flow: {text(scope.get('name'))}",
-        "",
-        f"Canonical source: {ledger_link(ledger_name)}",
-        "",
-        "## Document Information",
-        "",
-    ]
-    append_table(
-        lines,
-        ("Schema", "Mode", "Lifecycle", "Ownership"),
-        [
-            (
-                document.get("schemaVersion"),
-                scope.get("mode"),
-                scope.get("lifecycle"),
-                ownership.get("action"),
-            )
-        ],
-    )
-
+    append_inventory(lines, document, labels)
     if document.get("pages"):
         lines.extend(("## Diagram Pages", ""))
         append_table(
             lines,
             (
-                "ID", "Name", "Boundaries", "Elements",
+                *name_first(named, "ID", "Name"), "Boundaries", "Elements",
                 "Stable Flow IDs" if local_numbering else "Flows",
             ),
             (
                 (
-                    page["id"],
-                    page["name"],
-                    join_values(
-                        [
-                            item["id"]
-                            for item in as_object_list(view.get("boundaries")) or []
-                        ]
+                    *name_first(
+                        named,
+                        page["id"],
+                        page["name"]
+                        if legacy
+                        else f'<a id="sheet-{str(page["id"]).lower()}"></a>{review_text(page["name"])}',
                     ),
-                    join_values(
-                        [
-                            item["id"]
-                            for item in as_object_list(view.get("elements")) or []
-                        ]
-                    ),
-                    join_values(
-                        [item["id"] for item in as_object_list(view.get("flows")) or []]
+                    *(
+                        refer_all(
+                            labels,
+                            [
+                                item["id"]
+                                for item in as_object_list(view.get(kind)) or []
+                            ],
+                            "\n" if named else ", ",
+                        )
+                        for kind in ("boundaries", "elements", "flows")
                     ),
                 )
                 for page, view in page_views(document)
@@ -507,16 +613,17 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
         lines,
         (
             *(("Page", "Display ID") if local_boundaries else ()),
-            "Stable ID" if local_boundaries else "ID",
-            "Name", "Axis", "Parent", "Evidence",
+            *(("Page",) if page_names else ()),
+            *name_first(named, "Stable ID" if local_boundaries else "ID", "Name"),
+            "Axis", "Parent", "Evidence",
         ),
         (
             (
                 *((item.get("pageId"), display_id(item)) if local_boundaries else ()),
-                item.get("id"),
-                item.get("name"),
+                *((page_names.get(str(item.get("pageId"))),) if page_names else ()),
+                *name_first(named, item.get("id"), item.get("name")),
                 item.get("axis"),
-                item.get("parentId"),
+                refer(labels, item.get("parentId")),
                 join_values(item.get("evidenceIds")),
             )
             for item in boundaries
@@ -528,16 +635,17 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
         lines,
         (
             *(("Page", "Display ID") if local_elements else ()),
-            "Stable ID" if local_elements else "ID",
-            "Name", "Kind", "Boundaries", "Material", "Evidence",
+            *(("Page",) if page_names else ()),
+            *name_first(named, "Stable ID" if local_elements else "ID", "Name"),
+            "Kind", "Boundaries", "Material", "Evidence",
         ),
         (
             (
                 *((item.get("pageId"), display_id(item)) if local_elements else ()),
-                item.get("id"),
-                item.get("name"),
+                *((page_names.get(str(item.get("pageId"))),) if page_names else ()),
+                *name_first(named, item.get("id"), item.get("name")),
                 item.get("kind"),
-                join_values(item.get("boundaryIds")),
+                refer_all(labels, item.get("boundaryIds")),
                 item.get("material"),
                 join_values(item.get("evidenceIds")),
             )
@@ -568,12 +676,12 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
         lines,
         (
             *(("Page", "Display ID") if local_numbering else ()),
-            "Stable ID" if local_numbering else "ID",
-            "Name",
+            *(("Page",) if page_names else ()),
+            *name_first(named, "Stable ID" if local_numbering else "ID", "Name"),
             "Source",
             "Target",
             "Assets",
-            "Boundary Crossing",
+            "Boundary Crossing" if legacy else "Trust boundary transitions",
             "Material",
             "Evidence",
         ),
@@ -583,12 +691,18 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
                     (element_pages[str(item["sourceId"])], display_id(item))
                     if local_numbering else ()
                 ),
-                item.get("id"),
-                item.get("name"),
-                item.get("sourceId"),
-                item.get("targetId"),
-                join_values(item.get("assetIds")),
-                item.get("crossesTrustBoundary"),
+                *(
+                    (page_names.get(str(element_pages[str(item["sourceId"])])),)
+                    if page_names
+                    else ()
+                ),
+                *name_first(named, item.get("id"), item.get("name")),
+                refer(labels, item.get("sourceId")),
+                refer(labels, item.get("targetId")),
+                refer_all(labels, item.get("assetIds")),
+                item.get("crossesTrustBoundary")
+                if legacy
+                else crossing_description(item, element_index, boundary_index),
                 item.get("material"),
                 join_values(item.get("evidenceIds")),
             )
@@ -599,22 +713,61 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
     append_review_context(lines, document)
     if document.get("pages") or "workflowPaths" in document:
         append_flow_index(lines, document, link_sheets=True)
-    lines.extend(("## Flowchart", ""))
-    lines.extend(render_flowchart(document))
-    heading = (
-        "Workflow Paths" if "workflowPaths" in document else "Primary Workflow Sequence"
+    if legacy:
+        lines.extend(("## Flowchart", ""))
+        lines.extend(_legacy_flowchart(document))
+    if "workflowPaths" in document or legacy:
+        heading = (
+            "Workflow Paths"
+            if "workflowPaths" in document
+            else "Primary Workflow Sequence"
+        )
+        lines.extend((f"## {heading}", ""))
+        lines.extend(render_workflows(document, legacy=legacy))
+
+
+def render_data_flow(
+    document: JsonObject, ledger_name: str, *, legacy: bool = False
+) -> str:
+    """Render data-flow.md from the canonical ledger."""
+    scope = as_object(document.get("scope")) or {}
+    ownership = as_object(scope.get("ownershipDecision")) or {}
+    assets = as_object_list(document.get("assets")) or []
+    threat_actors = as_object_list(document.get("threatActors")) or []
+    evidence = as_object_list(document.get("evidence")) or []
+    named = uses_name_labels(document)
+    labels = reference_labels(document)
+    lines = [
+        GENERATED_NOTICE,
+        "",
+        f"# Data Flow: {text(scope.get('name'))}",
+        "",
+        f"Canonical source: {ledger_link(ledger_name)}",
+        "",
+        "## Document Information",
+        "",
+    ]
+    append_table(
+        lines,
+        ("Schema", "Mode", "Lifecycle", "Ownership"),
+        [
+            (
+                document.get("schemaVersion"),
+                scope.get("mode"),
+                scope.get("lifecycle"),
+                ownership.get("action"),
+            )
+        ],
     )
-    lines.extend((f"## {heading}", ""))
-    lines.extend(render_sequence(document))
+    append_architecture(lines, document, legacy=legacy)
 
     lines.extend(("## Assets", ""))
     append_table(
         lines,
-        ("ID", "Name", "Classification", "Owner", "Evidence"),
+        (*name_first(named, "ID", "Name"), "Classification", "Owner", "Evidence"),
         (
             (
-                item.get("id"),
-                item.get("name"),
+                *name_first(named, item.get("id"), item.get("name")),
                 item.get("classification"),
                 item.get("owner"),
                 join_values(item.get("evidenceIds")),
@@ -626,14 +779,19 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
     lines.extend(("## Threat Actors", ""))
     append_table(
         lines,
-        ("ID", "Name", "Capability", "Access", "Target Assets", "Evidence"),
+        (
+            *name_first(named, "ID", "Name"),
+            "Capability",
+            "Access",
+            "Target Assets",
+            "Evidence",
+        ),
         (
             (
-                item.get("id"),
-                item.get("name"),
+                *name_first(named, item.get("id"), item.get("name")),
                 item.get("capability"),
                 join_values(item.get("access")),
-                join_values(item.get("targetAssetIds")),
+                refer_all(labels, item.get("targetAssetIds")),
                 join_values(item.get("evidenceIds")),
             )
             for item in threat_actors
@@ -667,24 +825,33 @@ def render_data_flow(document: JsonObject, ledger_name: str) -> str:
 
 
 def render_threat_model(
-    document: JsonObject, ledger_name: str, standalone: bool = False
+    document: JsonObject,
+    ledger_name: str,
+    standalone: bool = False,
+    *,
+    legacy: bool = False,
 ) -> str:
     """Render threat-model.md from the canonical ledger."""
     scope = as_object(document.get("scope")) or {}
     ownership = as_object(scope.get("ownershipDecision")) or {}
     baseline = as_object(scope.get("baseline")) or {}
     scope_inputs = as_object_list(scope.get("inputs")) or []
+    missing_inputs = any("unknownId" in item for item in scope_inputs)
     evidence = as_object_list(document.get("evidence")) or []
     boundaries = as_object_list(document.get("boundaries")) or []
     elements = as_object_list(document.get("elements")) or []
     flows = as_object_list(document.get("flows")) or []
     assets = as_object_list(document.get("assets")) or []
     threat_actors = as_object_list(document.get("threatActors")) or []
+    guarantees = as_object_list(document.get("guarantees")) or []
     coverage = as_object_list(document.get("coverage")) or []
+    unresolved = unresolved_count(document)
     threats = as_object_list(document.get("threats")) or []
     assumptions = as_object_list(document.get("assumptions")) or []
     summary = as_object(document.get("summary")) or {}
     risk_counts = as_object(summary.get("riskCounts")) or {}
+    named = uses_name_labels(document)
+    labels = reference_labels(document)
 
     lines = [
         GENERATED_NOTICE,
@@ -725,7 +892,16 @@ def render_threat_model(
     lines.extend(("## Scope", ""))
     append_table(
         lines,
-        ("Input", "Kind", "Role", "Reference", "Status", "Evidence", "Rationale"),
+        (
+            "Input",
+            "Kind",
+            "Role",
+            "Reference",
+            "Status",
+            *(("Unknown",) if missing_inputs else ()),
+            "Evidence",
+            "Rationale",
+        ),
         (
             (
                 item.get("id"),
@@ -733,6 +909,7 @@ def render_threat_model(
                 item.get("role"),
                 item.get("reference"),
                 item.get("status"),
+                *((item.get("unknownId"),) if missing_inputs else ()),
                 join_values(item.get("evidenceIds")),
                 item.get("rationale"),
             )
@@ -786,27 +963,36 @@ def render_threat_model(
         ("Boundaries", "Elements", "Flows", "Assets", "Threat Actors"),
         [(len(boundaries), len(elements), len(flows), len(assets), len(threat_actors))],
     )
-    append_review_context(lines, document)
-    if document.get("pages") or "workflowPaths" in document:
-        if standalone:
-            append_flow_index(lines, document, link_sheets=False)
-        else:
-            lines.extend(("[Flow index](./data-flow.md#flow-index)", ""))
-    if "workflowPaths" in document:
-        if standalone:
-            lines.extend(("## Workflow Paths", ""))
-            lines.extend(render_sequence(document))
-        else:
-            lines.extend(("[Workflow paths](./data-flow.md#workflow-paths)", ""))
+    if standalone and not legacy:
+        append_architecture(lines, document)
+    else:
+        append_review_context(lines, document)
+        if document.get("inventory"):
+            lines.extend(
+                (
+                    "[Architecture reconciliation](./data-flow.md#architecture-reconciliation)",
+                    "",
+                )
+            )
+        if document.get("pages") or "workflowPaths" in document:
+            if standalone:
+                append_flow_index(lines, document, link_sheets=False)
+            else:
+                lines.extend(("[Flow index](./data-flow.md#flow-index)", ""))
+        if "workflowPaths" in document:
+            if standalone:
+                lines.extend(("## Workflow Paths", ""))
+                lines.extend(render_workflows(document, legacy=True))
+            else:
+                lines.extend(("[Workflow paths](./data-flow.md#workflow-paths)", ""))
 
     lines.extend(("## Assets", ""))
     append_table(
         lines,
-        ("ID", "Name", "Classification", "Owner", "Evidence"),
+        (*name_first(named, "ID", "Name"), "Classification", "Owner", "Evidence"),
         (
             (
-                item.get("id"),
-                item.get("name"),
+                *name_first(named, item.get("id"), item.get("name")),
                 item.get("classification"),
                 item.get("owner"),
                 join_values(item.get("evidenceIds")),
@@ -818,29 +1004,79 @@ def render_threat_model(
     lines.extend(("## Threat Actors", ""))
     append_table(
         lines,
-        ("ID", "Name", "Motivation", "Capability", "Access", "Target Assets"),
+        (
+            *name_first(named, "ID", "Name"),
+            "Motivation",
+            "Capability",
+            "Access",
+            "Target Assets",
+        ),
         (
             (
-                item.get("id"),
-                item.get("name"),
+                *name_first(named, item.get("id"), item.get("name")),
                 item.get("motivation"),
                 item.get("capability"),
                 join_values(item.get("access")),
-                join_values(item.get("targetAssetIds")),
+                refer_all(labels, item.get("targetAssetIds")),
             )
             for item in threat_actors
         ),
     )
 
+    affected: dict[str, list[str]] = {}
+    if guarantees:
+        lines.extend(
+            (
+                "## Security Guarantees",
+                "",
+                "These are required properties, not proof of enforcement.",
+                "",
+            )
+        )
+        rows = []
+        for guarantee in guarantees:
+            statement = f"{review_text(guarantee['statement'])} ({guarantee['id']})"
+            for ref in as_string_list(guarantee["threatIds"]) or []:
+                affected.setdefault(ref, []).append(statement)
+            rows.append(
+                (
+                    statement,
+                    refer_all(labels, guarantee["targetIds"]),
+                    join_values(guarantee["evidenceIds"]),
+                    join_values(guarantee["threatIds"]),
+                    review_text(guarantee.get("rationale")),
+                )
+            )
+        append_table(
+            lines, ("Guarantee", "Targets", "Evidence", "Findings", "Rationale"), rows
+        )
+
     lines.extend(("## STRIDE Coverage", ""))
+    if unresolved:
+        lines.extend(
+            (
+                f"**Unresolved cells: {unresolved}.** These are not findings or exclusions. "
+                "Resolve the linked [unknowns](#assumptions-and-unknowns) before marking the model verified.",
+                "",
+            )
+        )
     append_table(
         lines,
-        ("Target", "Category", "Disposition", "Threats", "Evidence", "Rationale"),
+        (
+            "Target",
+            "Category",
+            "Disposition",
+            *(("Unknown",) if unresolved else ()),
+            "Threats",
+            "Evidence",
+            "Rationale",
+        ),
         (
             (
-                item.get("targetId"),
+                refer(labels, item.get("targetId")),
                 CATEGORY_NAMES.get(str(item.get("category")), item.get("category")),
                 item.get("disposition"),
+                *((item.get("unknownId"),) if unresolved else ()),
                 join_values(item.get("threatIds")),
                 join_values(item.get("evidenceIds")),
                 item.get("rationale"),
@@ -865,7 +1101,9 @@ def render_threat_model(
 
     lines.extend(("## Threat Register", ""))
     local_objects = any("displayId" in item for item in [*boundaries, *elements])
-    if local_objects or any("displayId" in flow for flow in flows):
+    if (not standalone or legacy) and (
+        local_objects or any("displayId" in flow for flow in flows)
+    ):
         lines.extend(
             (
                 (
@@ -911,7 +1149,7 @@ def render_threat_model(
                 item.get("status"),
                 item.get("level"),
                 item.get("score"),
-                join_values(item.get("targetIds")),
+                refer_all(labels, item.get("targetIds")),
             )
             for item in threats
         ),
@@ -922,6 +1160,8 @@ def render_threat_model(
         lines.extend((f"### {threat_id}: {text(threat.get('title'))}", ""))
         lines.append(text(threat.get("description")))
         lines.append("")
+        for statement in affected.get(threat_id, []):
+            lines.extend((f"**Guarantee at stake:** {statement}", ""))
         append_table(
             lines,
             (
@@ -950,7 +1190,7 @@ def render_threat_model(
                     threat.get("score"),
                     threat.get("level"),
                     threat.get("confidence"),
-                    join_values(threat.get("assetIds")),
+                    refer_all(labels, threat.get("assetIds")),
                     join_values(threat.get("evidenceIds")),
                 )
             ],
@@ -1081,7 +1321,26 @@ def render_documents(
     }
 
 
-def compare_documents(expected: dict[str, str], output_directory: Path) -> list[str]:
+def _legacy_eligible(document: JsonObject) -> bool:
+    """Old reports cannot attest to fields that their renderer did not know about."""
+    scope = as_object(document.get("scope")) or {}
+    return (
+        "inventory" not in document
+        and "guarantees" not in document
+        and not unresolved_count(document)
+        and not any(
+            "unknownId" in entry for entry in as_object_list(scope.get("inputs")) or []
+        )
+    )
+
+
+def compare_documents(
+    expected: dict[str, str],
+    output_directory: Path,
+    *,
+    ledger: JsonObject | None = None,
+    ledger_name: str = "analysis.json",
+) -> list[str]:
     """Return missing or stale generated-document diagnostics."""
     failures: list[str] = []
     for name in DOCUMENT_NAMES:
@@ -1095,8 +1354,16 @@ def compare_documents(expected: dict[str, str], output_directory: Path) -> list[
         except (OSError, ValueError) as exc:
             failures.append(f"cannot read generated document {path}: {exc}")
             continue
-        if content != expected[name]:
-            failures.append(f"stale generated document: {path}")
+        if content == expected[name]:
+            continue
+        if (
+            name == "data-flow.md"
+            and ledger is not None
+            and _legacy_eligible(ledger)
+            and content == render_data_flow(ledger, ledger_name, legacy=True)
+        ):
+            continue
+        failures.append(f"stale generated document: {path}")
     return failures
 
 
@@ -1259,8 +1526,16 @@ def main() -> int:
             failure = None
             if not report_path.is_file():
                 failure = f"missing standalone report: {report_path}"
-            elif report_path.read_text(encoding="utf-8") != expected_report:
-                failure = f"stale standalone report: {report_path}"
+            else:
+                actual = report_path.read_bytes().decode("utf-8")
+                if actual != expected_report and not (
+                    _legacy_eligible(document)
+                    and actual
+                    == render_threat_model(
+                        document, args.ledger.name, standalone=True, legacy=True
+                    )
+                ):
+                    failure = f"stale standalone report: {report_path}"
             standalone_result: JsonObject = {
                 "valid": failure is None,
                 "mode": "check-standalone",
@@ -1295,7 +1570,9 @@ def main() -> int:
 
     expected = render_documents(document, args.ledger.name)
     if args.check:
-        failures = compare_documents(expected, output_directory)
+        failures = compare_documents(
+            expected, output_directory, ledger=document, ledger_name=args.ledger.name
+        )
         check_result: JsonObject = {
             "valid": not failures,
             "mode": "check",

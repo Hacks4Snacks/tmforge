@@ -61,9 +61,13 @@ def parse_findings(text: str) -> list[dict[str, str]]:
     return findings
 
 
-def target_name(descriptor: str) -> str | None:
+# A name-labelled ledger renders the name alone, so nothing precedes it.
+BARE = re.compile(r"^(?P<name>.+) \([^()\r\n]+\) ID=[0-9a-fA-F-]{36}$")
+
+
+def target_name(descriptor: str, named: bool = False) -> str | None:
     """Return the stable element name inside an analyzer target descriptor."""
-    matched = NAMED.match(descriptor)
+    matched = (BARE if named else NAMED).match(descriptor)
     return None if matched is None else matched.group("name")
 
 
@@ -71,16 +75,21 @@ def build_document(
     findings: list[dict[str, str]],
     justifications: dict[str, dict[str, str]],
     model_name: str,
+    named: bool = False,
 ) -> tuple[dict[str, object], list[str]]:
     """Return the sidecar document and every finding left unjustified."""
     suppressions: list[dict[str, str]] = []
     missing: list[str] = []
     for finding in findings:
-        name = target_name(finding["target"])
+        name = target_name(finding["target"], named)
         if name is None:
             missing.append(
-                f"{finding['rule']}: target name must start with a diagram ID "
-                f"('ID: Name' or 'ID Name'): {finding['target']!r}"
+                f"{finding['rule']}: target must read 'Name (Stencil) ID=<guid>': "
+                f"{finding['target']!r}"
+                if named
+                else f"{finding['rule']}: target name must start with a diagram ID "
+                f"('ID: Name' or 'ID Name'): {finding['target']!r}; pass "
+                "--label-style name when the ledger sets labelStyle to name"
             )
             continue
         text = justifications.get(finding["rule"], {}).get(name)
@@ -360,6 +369,12 @@ def main() -> int:
         action="store_true",
         help="re-run the analyzer with the sidecar and require nothing unanswered",
     )
+    parser.add_argument(
+        "--label-style",
+        choices=("id-and-name", "name"),
+        default="id-and-name",
+        help="the ledger's labelStyle; name-labelled targets carry no diagram ID",
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
@@ -415,7 +430,9 @@ def main() -> int:
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    document, missing = build_document(findings, justifications, args.model.name)
+    document, missing = build_document(
+        findings, justifications, args.model.name, args.label_style == "name"
+    )
     if missing:
         for item in missing:
             print(f"ERROR: no justification for {item}", file=sys.stderr)

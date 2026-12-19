@@ -7,6 +7,35 @@ For `source` evidence, `reference` is the file's path relative to its repository
 line range in `locator`. Cite a file outside the reviewed repositories by URL. The validator's `--root` option
 rejects a `source` path that does not exist.
 
+## Reconcile sources and guarantees
+
+Use top-level `inventory` and `guarantees` in new ledgers. Older v1 ledgers may omit them; add them when
+reconciling the workflow, not during read-only verification. Start from the sources, not a copy of the model.
+
+For each material item in a source diagram, document or implementation, record its source `name`,
+`evidenceIds` (including a non-assumption source) and **one** of:
+
+| Field | Meaning |
+| --- | --- |
+| `targetIds` | Stable IDs of the modeled boundaries, elements or flows. A single source item can map to several objects. |
+| `excluded` | Specific reason it falls outside this workflow. |
+| `unknownId` | A `U001`-style reference to the missing fact in `assumptions`. |
+
+Group related details from the same source when their disposition is the same. Check every boundary and
+material element and flow has a mapping. Check the reverse against the originals: a validator cannot notice
+an item left out of both the inventory and the model.
+
+For example, if a design references a separate identity bridge but only the receiver is available, request
+the bridge contract or source path. Cite the design section and explain that the answer determines the
+writer identity and crossing. If unavailable, use the same `unknownId` on the unavailable `scope.inputs`
+entry, unresolved inventory item and any affected `unresolved` coverage cells. Set `kind: "unknown"` and
+give a concrete `text` and `evidenceNeeded` in `assumptions`. Do not cite an unread file as evidence.
+
+For each sourced security guarantee, record `id`, `statement`, `targetIds`, `evidenceIds` and `threatIds`.
+Name the property, not a proposed control. Each linked finding must share a target. When there is no finding,
+use `threatIds: []` and give the evidence-backed `rationale` for that assessment. Use `guarantees: []` if no
+promise is established; record suspected requirements as questions instead. See the [worked ledger](../assets/analysis.example.json).
+
 ## Trace producers and handoffs
 
 Resolve triggers from the wiring, not the job name. For example, when a controller watches an object, trace
@@ -19,12 +48,24 @@ the writer to the controller. Follow configuration fields into their consumers, 
   is warranted only when security-relevant, for example when it carries a credential. Do not infer push or pull.
 - Reuse equivalent retries and routine polls. Omit an empty HTTP 202 that only confirms receipt; retain a
   scoped token or an acknowledgement that authorizes deletion as a material reverse flow.
+- A design explicitly says a cloud resource provider writes requests to the API server, but the repository holds
+  only the controller that applies them. Draw `Resource provider -> API server: Submit request`, citing the document.
+  Say in `reviewContext` that the provider is documented and not verified, and record an unknown for its identity
+  and authorization. The same applies to the person the document says signs in with the granted access.
 
-Name flows with a short verb and asset, usually two to four words. `{"id":"F1","name":"Submit order"}` displays
-as `F1: Submit order` exactly once. Keep protocol, field lists, evidence IDs and controls off the label unless a
-short qualifier distinguishes material flows. Use optional `reviewContext` on boundaries, elements and flows to
-explain the trust change, responsibility or purpose. Separate observed behavior, design intent and unknowns;
-cite the object's existing `evidenceIds`. Keep finding descriptions for actual risks.
+Name boundaries, elements and assets as the sources do, such as `Admission webhook` or `Redfish account service`,
+and keep a generic role for `reviewContext`. Name flows with a short verb and asset, usually two to four words.
+Keep protocol, field lists, evidence IDs and controls off the label unless a short qualifier distinguishes
+material flows. Use optional `reviewContext` on boundaries, elements and flows to explain the trust change,
+responsibility or purpose. Separate observed behavior, design intent and unknowns; cite the object's existing
+`evidenceIds`. Keep finding descriptions for actual risks.
+
+Set `"labelStyle": "name"` at the top level of a new ledger. Diagrams then show `Submit order` and tables show
+`Submit order (F1)`. The name is the only label a reader sees on the diagram, so each boundary, element and flow
+name must be unique on its page. Qualify a repeated name by what differs, such as `Read device credentials` and
+`Read signing key`. Refer to objects by name, not ID, in descriptions, rationale and review context. A ledger
+without `labelStyle` shows `F1: Submit order`. On update, keep the ledger's existing style unless asked to
+change it.
 
 ## Unsupported inferences
 
@@ -35,6 +76,7 @@ drawn from it. These examples illustrate reasoning errors, not findings to add t
 | --- | --- |
 | The workload was assigned identity A, so the receiver saw A. | Trace the active client's credential selection and look for the principal recorded by the receiver. If only assignment is known, leave the effective identity unknown. |
 | No writer was found, so an administrator must populate the store. | Check renderers, controllers and external producers. Use `producerRationale` for a known excluded writer. A missing writer is an evidence gap, not a human actor. |
+| The repository does not implement the sender, so the workflow starts at the stored object. | Read the design documents, API types and comments for the system that sends the request and the people who use the result. Draw what a source names as documented and not verified. Record an unknown for the rest, including a requester no source describes. |
 | Two pods share a Kubernetes namespace, so their traffic crosses no boundary. | Check the pods' network modes and actual network namespaces separately from namespace authority. Derive crossings from the endpoints' memberships on each axis. |
 | The image includes a policy, so the request is protected. | Follow the startup command, bound listener and request handler to the enforcement decision. Distinguish a policy proven unused from one whose execution cannot be established. |
 
@@ -62,11 +104,13 @@ For multi-page diagrams, declare ordered `pages: [{"id":"PG1","name":"Runtime"},
 `pageId` on every boundary and element. Flow endpoints must share a page. Use named paths within a connected
 topology, never cross-page connectors, proxy nodes or skipped hops. Legacy ledgers may omit `pages`.
 
-Use `displayId` for page-local labels: `{"id":"F68","displayId":"F1","name":"Action results"}` shows
+A ledger that keeps ID labels can use `displayId` for page-local labels:
+`{"id":"F68","displayId":"F1","name":"Action results"}` shows
 `F1: Action results`. Opt in per page and prefix (`A`, `X`, `P`, `DS`, `TB`, `F`); number every object of an
 opted-in prefix contiguously from 1. Pages may reuse labels. Omission preserves the global label. Labels never
 determine execution order, IDs, aliases, endpoints, membership, evidence, coverage or threat targets. Use
-page-qualified review references and generated mappings; native checks read aliases by GUID.
+page-qualified review references and generated mappings; native checks read aliases by GUID. A name-labelled
+ledger shows no ID to renumber, so it does not use `displayId`.
 
 ## Allocate IDs
 
@@ -81,6 +125,7 @@ For a new model, freeze the discovered inventory, sort it, then allocate:
 | Elements | `actor`, `external`, `process`, `data-store`, then normalized `(boundary IDs, name)` | `A1`, `X1`, `P1`, `DS1` |
 | Flows | Normalized `(source ID, target ID, name)` | `F1` |
 | Assets | Normalized name | `AS1` |
+| Guarantees | Normalized statement | `G001` |
 | Threat actors | Normalized `(capability, name)` | `TA1` |
 | Assumptions and unknowns | Normalized text | `A001`, `U001` |
 
@@ -91,7 +136,8 @@ by natural target ID, STRIDE order and normalized title. Allocate the next unuse
 
 On update, **do not reallocate the inventory**. Keep surviving IDs across edits, reordering and status changes.
 Use the next suffix above the highest value in the model and Git history for each prefix. Append, then sort by
-natural ID order. Sort coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
+natural ID order. Allocation order differs from serialization: store elements in `A`, `DS`, `P`, `X` order,
+then numerically within a prefix. Sort coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
 
 ## Standalone Markdown
 
@@ -104,5 +150,6 @@ python3 <skill-directory>/scripts/validate_analysis.py <temporary-analysis.json>
 python3 <skill-directory>/scripts/render_analysis.py <temporary-analysis.json> --standalone-report <report.md>
 ```
 
-Check that the report reflects the reviewed ledger, then remove the temporary ledger. No native tool is needed.
+Check that the standalone report includes the source reconciliation, boundaries, elements, directed flows,
+named trust transitions and ordered path tables, then remove the temporary ledger. No native tool is needed.
 For a retained package use the [package workflow](./packages.md) instead.

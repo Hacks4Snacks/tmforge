@@ -90,6 +90,23 @@
         "$ref": "#/$defs/evidence"
       }
     },
+    "inventory": {
+      "description": "Source inventory reconciled to the architecture. Each entry maps to ledger objects, explains an exclusion or identifies an unknown.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/inventoryItem" }
+    },
+    "guarantees": {
+      "description": "Sourced security properties and their assessment. A promised property does not establish enforcement.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/guarantee" }
+    },
+    "labelStyle": {
+      "description": "How diagrams and documents label boundaries, elements and flows. Omitted or \"id-and-name\" draws \"ID: Name\". \"name\" draws the name alone, shows the stable id after the name in tables, requires names that are unique per page within each kind, and does not use displayId.",
+      "enum": [
+        "id-and-name",
+        "name"
+      ]
+    },
     "pages": {
       "description": "Optional ordered diagram pages. When present, every boundary and element requires a pageId; flows inherit their endpoints' shared page.",
       "type": "array",
@@ -117,7 +134,7 @@
       }
     },
     "workflowPaths": {
-      "description": "Evidenced directed handoff paths in review order, primary path first. An empty array records that no path was established; omission preserves legacy rendering.",
+      "description": "Evidenced directed handoff paths in review order, primary path first. An empty array records that no path was established. Omission does not imply execution order.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/workflowPath"
@@ -186,6 +203,54 @@
     }
   },
   "$defs": {
+    "unknownId": {
+      "description": "An entry of kind unknown in assumptions, naming the specific evidence needed.",
+      "type": "string",
+      "pattern": "^U[0-9]{3,}$"
+    },
+    "architectureTargets": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(TB|A|X|P|DS|F)[0-9]+$" }
+    },
+    "inventoryItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "evidenceIds"],
+      "properties": {
+        "name": { "type": "string", "pattern": "\\S" },
+        "evidenceIds": { "$ref": "#/$defs/evidenceIds" },
+        "targetIds": { "$ref": "#/$defs/architectureTargets" },
+        "excluded": { "type": "string", "pattern": "\\S" },
+        "unknownId": { "$ref": "#/$defs/unknownId" }
+      },
+      "oneOf": [
+        { "required": ["targetIds"] },
+        { "required": ["excluded"] },
+        { "required": ["unknownId"] }
+      ]
+    },
+    "guarantee": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "statement", "targetIds", "evidenceIds", "threatIds"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^G[0-9]{3,}$" },
+        "statement": { "type": "string", "pattern": "\\S" },
+        "targetIds": { "$ref": "#/$defs/architectureTargets" },
+        "evidenceIds": { "$ref": "#/$defs/evidenceIds" },
+        "threatIds": { "$ref": "#/$defs/threatIds" },
+        "rationale": { "type": "string", "pattern": "\\S" }
+      },
+      "if": { "properties": { "threatIds": { "const": [] } } },
+      "then": { "required": ["rationale"] }
+    },
+    "threatIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Z0-9]{1,12}-[STRIDE]-[0-9]{3,}$" }
+    },
     "reviewContext": {
       "description": "Plain-text reviewer narrative: explain responsibility, purpose of a transfer, or change in trust. Distinguish observed behavior, design intent, and unknowns; use the object's evidenceIds for sources.",
       "type": "string",
@@ -294,6 +359,7 @@
         "status": {
           "enum": ["resolved", "unavailable"]
         },
+        "unknownId": { "$ref": "#/$defs/unknownId" },
         "rationale": {
           "type": "string",
           "minLength": 1
@@ -395,7 +461,7 @@
           "pattern": "^TB[1-9][0-9]*$"
         },
         "name": {
-          "description": "Bare descriptive name, without an ID prefix. Renderers add displayId when present, otherwise the stable id, exactly once.",
+          "description": "Bare descriptive name, without an ID prefix. Renderers add displayId when present, otherwise the stable id, exactly once; with labelStyle \"name\" they add nothing.",
           "type": "string",
           "minLength": 1
         },
@@ -444,7 +510,7 @@
           "pattern": "^(A|X|P|DS)[1-9][0-9]*$"
         },
         "name": {
-          "description": "Bare descriptive name, without an ID prefix. Renderers add displayId when present, otherwise the stable id, exactly once.",
+          "description": "Bare descriptive name, without an ID prefix. Renderers add displayId when present, otherwise the stable id, exactly once; with labelStyle \"name\" they add nothing.",
           "type": "string",
           "minLength": 1
         },
@@ -504,7 +570,7 @@
           "pattern": "^F[1-9][0-9]*$"
         },
         "name": {
-          "description": "Bare flow phrase, without an ID prefix. The manifest and diagram label add displayId when present, otherwise the stable id, exactly once.",
+          "description": "Bare flow phrase, without an ID prefix. The manifest and diagram label add displayId when present, otherwise the stable id, exactly once; with labelStyle \"name\" they add nothing.",
           "type": "string",
           "minLength": 1
         },
@@ -663,23 +729,22 @@
           "enum": ["S", "T", "R", "I", "D", "E"]
         },
         "disposition": {
-          "enum": ["applicable", "not-applicable"]
+          "enum": ["applicable", "not-applicable", "unresolved"]
         },
+        "unknownId": { "$ref": "#/$defs/unknownId" },
         "rationale": {
           "type": "string",
           "minLength": 1
         },
-        "threatIds": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^[A-Z0-9]{1,12}-[STRIDE]-[0-9]{3,}$"
-          }
-        },
+        "threatIds": { "$ref": "#/$defs/threatIds" },
         "evidenceIds": {
           "$ref": "#/$defs/evidenceIds"
         }
+      },
+      "if": { "properties": { "disposition": { "const": "unresolved" } } },
+      "then": {
+        "required": ["unknownId"],
+        "properties": { "threatIds": { "const": [] } }
       }
     },
     "control": {

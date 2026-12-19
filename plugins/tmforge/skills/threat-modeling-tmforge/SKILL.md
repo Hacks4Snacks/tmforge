@@ -74,12 +74,12 @@ which selects the immutable CLI release matching this installed plugin's version
    ```
 
 2. If `installed` is true, skip the download and go to step 3. If false and the user has not already authorized this
-   specific download, **ask now and wait**. End the turn with a direct yes/no question in chat, using the `--status`
-   values. Wait for the user's reply before doing any more work:
+   specific download, **ask now and wait**. Use the host's question tool when available or relay the request
+   through the caller. Ask separately from optional evidence requests, using the `--status` values:
 
    > May I download pinned tmforge {version} for {rid} from the project's GitHub release to `{binary}` now for this `.tm7` task?
 
-   A progress message saying approval is needed is not a question. Do not start other work, deliver a partial package,
+   Wait for an explicit answer. A progress message is not a question. Do not start other work, deliver a partial package,
    or treat silence as refusal. Tool-call approval (including `--allow-all-tools`) is not consent to this download.
    On an explicit yes, continue this same run by invoking:
 
@@ -118,7 +118,10 @@ candidate unless the user requests an update.
    source when recovery or conversion is needed; account for conversion losses separately from intended model changes.
 3. **Map the ledger**: create one connector per canonical flow, not per call site, retry, or named path. For `A -> B -> C`, create separate `A -> B` and `B -> C`
    connectors using the same stable alias for `B`. Reuse a shared connector across paths. `workflowPaths` belongs
-   in the ledger, not the native manifest; do not encode order by renumbering aliases. Set properties only from
+   in the ledger, not the native manifest; do not encode order by renumbering aliases. Preserve stable IDs as
+   aliases, using bare ledger names when `labelStyle` is `name`. Project the first membership for placement,
+   preserve nested containment, and check the other axes and transitions in `data-flow.md`. Keep `inventory`,
+   `guarantees` and coverage in the ledger, not in the native manifest. Set properties only from
    evidence; encode unknown or weak values honestly. Copy any ledger `reviewContext` verbatim to `props.ReviewContext` on the corresponding boundary, element, or flow by alias; do not make it a label or a control.
 4. **Create the candidate**: prefer declarative apply when the convention supports it; otherwise use tmforge verbs by
    GUID. On update, start from the existing manifest or a copy of the direct-mode model, not an empty model rebuilt from

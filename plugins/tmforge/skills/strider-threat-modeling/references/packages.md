@@ -36,7 +36,12 @@ python3 <skill-directory>/scripts/render_analysis.py <package-directory>/analysi
 The [renderer](../scripts/render_analysis.py) owns `data-flow.md` (architecture) and `threat-model.md` (review).
 It uses stable ordering, writes atomically and leaves unchanged files alone. Never hand-edit or reformat the
 generated tables; their padding is deliberate. Change the ledger and rerender. Check links to `analysis.json`
-and the generated `.tm7`, and keep diagrams aligned 1:1 with ledger IDs and flows.
+and keep the `.tm7` aligned 1:1 with ledger IDs and flows.
+
+The `.tm7` is the diagram. Markdown lists the parent hierarchy, all membership axes, effective trust
+transitions and evidenced exceptions, then the ordered handoffs. Do not add Mermaid blocks. `--check` and
+package verification also recognize exact pre-change reports for legacy ledgers without rewriting them;
+the next render replaces those diagrams with tables. A hand-edited diagram is still stale.
 
 For a declarative package keep the authoritative manifest and generated sibling together. Refresh the native
 candidate on creation or when topology, manifest, embedded paths or mapped properties change. Preserve direct
@@ -52,7 +57,9 @@ The package verifier fails `lifecycle.parity` without it. Its `state` must equal
 {"state": "draft"}
 ```
 
-A `verified` sidecar also pins the approved baseline, which must equal `scope.baseline`:
+An `unresolved` coverage cell is valid in a draft and blocks `verified`, even with a matching sidecar.
+Resolve the evidence question and reassess the cell first. A `verified` sidecar also pins the approved
+baseline, which must equal `scope.baseline`:
 
 ```json
 {"state": "verified", "baseline": {"sha": "<scope.baseline.revision>", "date": "<scope.baseline.date>"}}
@@ -105,8 +112,9 @@ python3 <skill-directory>/scripts/validate_package.py <package-directory> --tmfo
 python3 <skill-directory>/scripts/validate_changed_packages.py verify --root <repository-root> --tmforge '<complete command>'
 ```
 
-The verifier checks deterministic documents, Mermaid, links, IDs/counts, native validity, stale references and
-geometry. Out-of-boundary elements and overlaps fail; single-column stacking, crossings and aspect ratios warn.
+The verifier checks deterministic documents, links, IDs/counts, native validity, stale references and
+geometry. Missing ancestors, misplaced elements (including unbounded actors inside a trust zone) and
+overlaps fail; single-column stacking, connector crossings and aspect ratios warn.
 Fix the canonical source and rerun. A clean layout does not establish semantic accuracy.
 
 Session verification catches incidental edits, hand-edited documents and deletions. It exits nonzero on failure.

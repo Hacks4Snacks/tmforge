@@ -337,14 +337,14 @@ def _check_geometry(
     failures: list[str] = []
     warnings: list[str] = []
 
-    home: dict[str, str] = {}
+    home: dict[str, str | None] = {}
     parents: dict[str, str] = {}
     if ledger:
         for element in ledger.get("elements", []):
             ids = element.get("boundaryIds") or []
             # Only the first boundary is representable in a .tm7 drawing surface.
-            if ids:
-                home[element["id"]] = ids[0]
+            if "boundaryIds" in element:
+                home[element["id"]] = ids[0] if ids else None
         for boundary in ledger.get("boundaries", []):
             if boundary.get("parentId"):
                 parents[boundary["id"]] = boundary["parentId"]
@@ -359,7 +359,12 @@ def _check_geometry(
                 break
             ancestors[alias].add(ancestor_id)
             ancestor = boundaries.get(ancestor_id)
-            if ancestor is not None and not _contains(ancestor, boundary):
+            if ancestor is None:
+                failures.append(
+                    f"boundary {alias} has no ancestor {ancestor_id} on this page"
+                )
+                break
+            if not _contains(ancestor, boundary):
                 failures.append(
                     f"boundary {alias} is drawn outside its ancestor {ancestor_id}"
                 )
@@ -367,16 +372,24 @@ def _check_geometry(
 
     for alias, boundary_id in sorted(home.items()):
         element = elements.get(alias)
-        boundary = boundaries.get(boundary_id)
-        if element is None or boundary is None:
+        if element is None:
             continue
-        if not _contains(boundary, element):
-            failures.append(
-                f"element {alias} is drawn outside its boundary {boundary_id}; the "
-                f"diagram asserts a trust relationship the ledger does not make"
-            )
+        if boundary_id is not None:
+            boundary = boundaries.get(boundary_id)
+            if boundary is None:
+                failures.append(
+                    f"element {alias} has no boundary {boundary_id} on this page"
+                )
+                continue
+            if not _contains(boundary, element):
+                failures.append(
+                    f"element {alias} is drawn outside its boundary {boundary_id}; the "
+                    f"diagram asserts a trust relationship the ledger does not make"
+                )
         for other_id, other in sorted(boundaries.items()):
-            if other_id == boundary_id or other_id in ancestors[boundary_id]:
+            if boundary_id is not None and (
+                other_id == boundary_id or other_id in ancestors[boundary_id]
+            ):
                 continue
             if _overlaps(element, other):
                 failures.append(

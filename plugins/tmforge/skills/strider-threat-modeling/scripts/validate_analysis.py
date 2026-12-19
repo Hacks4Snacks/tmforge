@@ -107,6 +107,7 @@ SCOPE_INPUT_ID_RE = re.compile(r"^SI[0-9]{3,}$")
 SCOPE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ID_PATTERNS = {
     "evidence": re.compile(r"^E[0-9]{3,}$"),
+    "guarantees": re.compile(r"^G[0-9]{3,}$"),
     "boundaries": re.compile(r"^TB[0-9]+$"),
     "elements": re.compile(r"^(A|X|P|DS)[0-9]+$"),
     "flows": re.compile(r"^F[0-9]+$"),
@@ -246,7 +247,7 @@ def check_coverage_threat_agreement(
     threat_index: dict[str, JsonObject],
     error: Callable[[str], None],
 ) -> None:
-    """Reject a cell dismissed as not-applicable that a threat already claims.
+    """Reject a cell marked unresolved or not applicable that a threat already claims.
 
     Coverage and threats are edited separately, so adding a threat routinely leaves the
     matching cell asserting that the category does not apply. Both statements then
@@ -265,7 +266,7 @@ def check_coverage_threat_agreement(
 
     conflicts: list[str] = []
     for cell in coverage:
-        if cell.get("disposition") != "not-applicable":
+        if cell.get("disposition") == "applicable":
             continue
         target_id = cell.get("targetId")
         category = cell.get("category")
@@ -276,9 +277,16 @@ def check_coverage_threat_agreement(
             conflicts.append(f"({target_id},{category}) claimed by {owners}")
     if conflicts:
         error(
-            "not-applicable coverage contradicted by threats that name the same target "
+            "unresolved or not-applicable coverage contradicted by threats that name the same target "
             f"and category: {conflicts}"
         )
+
+
+def unresolved_count(document: JsonObject) -> int:
+    return sum(
+        cell.get("disposition") == "unresolved"
+        for cell in as_object_list(document.get("coverage")) or []
+    )
 
 
 def check_triage(
@@ -535,13 +543,13 @@ def check_id_stability(
         if rehomed:
             error(f"{section}: existing entries were renumbered: {rehomed}")
 
-    for section in ("threats",):
+    for section, field in (("threats", "title"), ("guarantees", "statement")):
         current = {
-            str(item.get("id")): str(item.get("title"))
+            str(item.get("id")): str(item.get(field))
             for item in as_object_list(document.get(section)) or []
         }
         previous = {
-            str(item.get("id")): str(item.get("title"))
+            str(item.get("id")): str(item.get(field))
             for item in as_object_list(baseline.get(section)) or []
         }
         previous_titles = {
@@ -556,6 +564,16 @@ def check_id_stability(
         )
         if renumbered:
             error(f"{section}: existing entries were renumbered: {renumbered}")
+
+
+def boundary_transitions(source: JsonObject, target: JsonObject) -> dict[str, str]:
+    """Exit inner boundaries first and enter outer boundaries first, before exemptions."""
+    origin = as_string_list(source.get("boundaryIds")) or []
+    destination = as_string_list(target.get("boundaryIds")) or []
+    return {
+        **{key: "Leave" for key in origin if key not in destination},
+        **{key: "Enter" for key in reversed(destination) if key not in origin},
+    }
 
 
 def check_crossing_consistency(
@@ -582,9 +600,7 @@ def check_crossing_consistency(
         target = elements.get(str(flow.get("targetId")))
         if source is None or target is None:
             continue
-        source_ids = set(as_string_list(source.get("boundaryIds")) or [])
-        target_ids = set(as_string_list(target.get("boundaryIds")) or [])
-        derived = source_ids ^ target_ids
+        derived = set(boundary_transitions(source, target))
 
         exemptions = as_object_list(flow.get("crossingExemptions")) or []
         exempted: set[str] = set()
@@ -618,6 +634,10 @@ def check_crossing_consistency(
                         f"flows.{flow_id}.crossingExemptions[{index}]: unknown evidence "
                         f"ids {unknown_ids}"
                     )
+            if boundary_id in exempted:
+                error(
+                    f"flows.{flow_id}: duplicate crossing exemption for {boundary_id}"
+                )
             exempted.add(boundary_id)
 
         remaining = derived - exempted
@@ -633,7 +653,7 @@ def check_crossing_consistency(
             error(
                 f"flows.{flow_id}: crossesTrustBoundary is true but both endpoints hold "
                 f"identical boundary membership "
-                f"{sorted(source_ids, key=natural_key)}"
+                f"{source.get('boundaryIds')}"
             )
         if derived and not remaining and declared is True:
             error(
@@ -669,6 +689,7 @@ def analysis_schema() -> JsonObject:
         "minimum",
         "maximum",
         "allOf",
+        "oneOf",
         "if",
         "then",
         "else",
@@ -689,8 +710,9 @@ def analysis_schema() -> JsonObject:
             child = as_object(definition.get(field))
             if child is not None:
                 check(child)
-        for child in as_object_list(definition.get("allOf")) or []:
-            check(child)
+        for field in ("allOf", "oneOf"):
+            for child in as_object_list(definition.get(field)) or []:
+                check(child)
 
     check(schema)
     return schema
@@ -794,6 +816,13 @@ def schema_field_errors(document: JsonObject) -> list[str]:
                     errors.extend(visit(item, item_schema, f"{path}[{index}]"))
         for constraint in as_object_list(definition.get("allOf")) or []:
             errors.extend(visit(value, constraint, path))
+        alternatives = as_object_list(definition.get("oneOf"))
+        if (
+            alternatives is not None
+            and sum(not visit(value, alternative, path) for alternative in alternatives)
+            != 1
+        ):
+            errors.append(f"{path}: must match exactly one alternative: {alternatives}")
         condition = as_object(definition.get("if"))
         if condition is not None:
             branch = "else" if visit(value, condition, path) else "then"
@@ -808,6 +837,44 @@ def schema_field_errors(document: JsonObject) -> list[str]:
 def display_id(item: JsonObject) -> str:
     """Return a diagram label ID without changing the stable reference ID."""
     return str(item.get("displayId", item["id"]))
+
+
+def uses_name_labels(document: JsonObject) -> bool:
+    """Report whether diagrams label objects by name alone instead of ``ID: Name``."""
+    return document.get("labelStyle") == "name"
+
+
+def label_errors(document: JsonObject) -> list[str]:
+    """A name-labelled diagram shows nothing else, so a name must identify one object."""
+    if not uses_name_labels(document):
+        return []
+    errors: list[str] = []
+    elements = {
+        str(item.get("id")): item
+        for item in as_object_list(document.get("elements")) or []
+    }
+    owners: dict[tuple[str, str, str], object] = {}
+    for kind in ("boundaries", "elements", "flows"):
+        for item in as_object_list(document.get(kind)) or []:
+            identifier = item.get("id")
+            if "displayId" in item:
+                errors.append(
+                    f'{kind}.{identifier}: displayId is not used when labelStyle is "name"'
+                )
+            name = item.get("name")
+            if not isinstance(name, str):
+                continue
+            page = (
+                elements.get(str(item.get("sourceId")), {}) if kind == "flows" else item
+            )
+            key = (kind, str(page.get("pageId")), " ".join(name.split()).casefold())
+            first = owners.setdefault(key, identifier)
+            if first != identifier:
+                errors.append(
+                    f"{kind}.{identifier}: name {name!r} is already used by {first} on "
+                    'the same page; labelStyle "name" needs a distinct name for each'
+                )
+    return errors
 
 
 def page_errors(document: JsonObject) -> list[str]:
@@ -858,6 +925,22 @@ def page_errors(document: JsonObject) -> list[str]:
             numbered_pages.setdefault((str(page_id), prefix), []).append(item)
     boundary_index = {str(item.get("id")): item for item in boundaries}
     element_index = {str(item.get("id")): item for item in elements}
+    parents = {
+        key: str(item["parentId"])
+        for key, item in boundary_index.items()
+        if item.get("parentId")
+    }
+    checked: set[str] = set()
+    for boundary_id in parents:
+        chain: set[str] = set()
+        current = boundary_id
+        while current in parents and current not in checked:
+            if current in chain:
+                errors.append(f"boundaries.{current}: cyclic parent hierarchy")
+                break
+            chain.add(current)
+            current = parents[current]
+        checked.update(chain)
     for boundary in boundaries:
         parent = boundary_index.get(str(boundary.get("parentId")))
         if parent and parent.get("pageId") != boundary.get("pageId"):
@@ -865,7 +948,14 @@ def page_errors(document: JsonObject) -> list[str]:
                 f"boundaries.{boundary.get('id')}: parent boundary is on another page"
             )
     for element in elements:
-        for boundary_id in as_string_list(element.get("boundaryIds")) or []:
+        memberships = as_string_list(element.get("boundaryIds")) or []
+        for index, boundary_id in enumerate(memberships):
+            parent_id = parents.get(boundary_id)
+            if parent_id and parent_id not in memberships[index + 1 :]:
+                errors.append(
+                    f"elements.{element.get('id')}: boundaryIds must include parent "
+                    f"{parent_id} after {boundary_id} (innermost first)"
+                )
             member_boundary = boundary_index.get(boundary_id)
             if member_boundary and member_boundary.get("pageId") != element.get(
                 "pageId"
@@ -949,22 +1039,9 @@ def validate_document(document: object) -> list[str]:
     if root is None:
         return ["top level must be a JSON object"]
 
-    required = {
-        "schemaVersion",
-        "scope",
-        "evidence",
-        "boundaries",
-        "elements",
-        "flows",
-        "assets",
-        "threatActors",
-        "coverage",
-        "threats",
-        "assumptions",
-        "summary",
-    }
-    missing = sorted(required - set(root))
-    unknown = sorted(set(root) - required - {"pages", "workflowPaths"})
+    schema = analysis_schema()
+    missing = sorted(set(as_string_list(schema["required"]) or []) - root.keys())
+    unknown = sorted(root.keys() - (as_object(schema["properties"]) or {}).keys())
     if missing:
         error(f"missing top-level fields: {missing}")
     if unknown:
@@ -973,6 +1050,7 @@ def validate_document(document: object) -> list[str]:
     if errors:
         return errors
     errors.extend(page_errors(root))
+    errors.extend(label_errors(root))
     if root.get("schemaVersion") != 1:
         error("schemaVersion must be 1")
 
@@ -1094,7 +1172,7 @@ def validate_document(document: object) -> list[str]:
 
     collections: dict[str, list[JsonObject]] = {}
     for name in ID_PATTERNS:
-        values = as_object_list(root.get(name))
+        values = as_object_list(root.get(name, []))
         if values is None:
             error(f"{name} must be an array of objects")
             values = []
@@ -1133,7 +1211,11 @@ def validate_document(document: object) -> list[str]:
                 ):
                     error(
                         f"{name}.{item_id}.name: use the bare phrase without an ID; "
-                        "renderers add the display ID to the diagram name"
+                        + (
+                            "name labels show no ID"
+                            if uses_name_labels(root)
+                            else "renderers add the display ID to the diagram name"
+                        )
                     )
         if ids != sorted(ids, key=natural_key):
             error(f"{name} must be sorted by natural id order")
@@ -1145,7 +1227,8 @@ def validate_document(document: object) -> list[str]:
     flows = index_collection("flows")
     assets = index_collection("assets")
     threat_actors = index_collection("threatActors")
-    index_collection("assumptions")
+    assumptions = index_collection("assumptions")
+    guarantees = index_collection("guarantees")
 
     for evidence_id, evidence_item in evidence.items():
         evidence_type = evidence_item.get("type")
@@ -1158,6 +1241,24 @@ def validate_document(document: object) -> list[str]:
         )
         if missing_ids:
             error(f"{owner}: unknown evidence ids {missing_ids}")
+
+    def check_unknown(owner: str, item: JsonObject) -> None:
+        unknown_id = str(item.get("unknownId"))
+        gap = assumptions.get(unknown_id, {})
+        if gap.get("kind") != "unknown" or not all(
+            str(gap.get(field, "")).strip() for field in ("text", "evidenceNeeded")
+        ):
+            error(
+                f"{owner}: unknownId {unknown_id} must reference an unknown "
+                "with a question and the evidence needed"
+            )
+
+    for entry in scope_inputs:
+        if "unknownId" in entry:
+            owner = f"scope.inputs.{entry['id']}"
+            if entry["status"] != "unavailable":
+                error(f"{owner}: only unavailable inputs can reference an unknown")
+            check_unknown(owner, entry)
 
     threat_index: dict[str, JsonObject] = {}
     threat_ids: list[str] = []
@@ -1208,6 +1309,49 @@ def validate_document(document: object) -> list[str]:
     ):
         for item_id, item in index.items():
             check_evidence_ids(f"{name}.{item_id}", item)
+
+    architecture = boundaries | elements | flows
+
+    def check_source_targets(owner: str, item: JsonObject) -> set[str]:
+        check_evidence_ids(owner, item)
+        if all(
+            evidence.get(ref, {}).get("type") == "assumption"
+            for ref in as_string_list(item.get("evidenceIds")) or []
+        ):
+            error(f"{owner}: assumptions alone do not establish a source claim")
+        targets = set(as_string_list(item.get("targetIds")) or [])
+        missing = sorted(targets - architecture.keys(), key=natural_key)
+        if missing:
+            error(f"{owner}: unknown architecture targets {missing}")
+        return targets
+
+    if "inventory" in root:
+        mapped: set[str] = set()
+        for position, item in enumerate(as_object_list(root["inventory"]) or []):
+            owner = f"inventory[{position}]"
+            mapped.update(check_source_targets(owner, item))
+            if "unknownId" in item:
+                check_unknown(owner, item)
+        unmapped = sorted(
+            (
+                key
+                for key, item in architecture.items()
+                if key not in mapped and (key in boundaries or item.get("material"))
+            ),
+            key=natural_key,
+        )
+        if unmapped:
+            error(f"inventory: missing mappings for material architecture {unmapped}")
+
+    for guarantee_id, guarantee in guarantees.items():
+        owner = f"guarantees.{guarantee_id}"
+        targets = check_source_targets(owner, guarantee)
+        for ref in as_string_list(guarantee.get("threatIds")) or []:
+            threat = threat_index.get(ref)
+            if threat is None:
+                error(f"{owner}: unknown threat id {ref!r}")
+            elif targets.isdisjoint(as_string_list(threat.get("targetIds")) or []):
+                error(f"{owner}: {ref} has no target in common with this guarantee")
 
     paths = as_object_list(root.get("workflowPaths")) or []
     path_names = [path.get("name") for path in paths]
@@ -1497,10 +1641,16 @@ def validate_document(document: object) -> list[str]:
             threat_refs = []
         if disposition == "applicable" and not threat_refs:
             error(f"{owner}: applicable coverage requires a threat id")
-        elif disposition == "not-applicable" and threat_refs:
-            error(f"{owner}: not-applicable coverage cannot reference threats")
-        elif disposition not in {"applicable", "not-applicable"}:
+        elif disposition in {"not-applicable", "unresolved"} and threat_refs:
+            error(f"{owner}: {disposition} coverage cannot reference threats")
+        elif disposition not in {"applicable", "not-applicable", "unresolved"}:
             error(f"{owner}: invalid disposition {disposition!r}")
+        if disposition == "unresolved":
+            check_unknown(owner, cell)
+            if scope.get("lifecycle") == "verified":
+                error(f"{owner}: verified lifecycle cannot have unresolved coverage")
+        elif "unknownId" in cell:
+            error(f"{owner}: only unresolved coverage can reference an unknown")
         rationale = cell.get("rationale")
         if not isinstance(rationale, str) or not rationale.strip():
             error(f"{owner}: rationale must be non-empty")
@@ -1888,6 +2038,7 @@ def main() -> int:
                     as_object_list(document.get("threatActors")) or []
                 ),
                 "threatCount": len(threats),
+                "unresolvedCoverageCount": unresolved_count(document),
                 "riskCounts": summary.get("riskCounts"),
             },
             indent=2,

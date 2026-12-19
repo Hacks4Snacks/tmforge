@@ -89,11 +89,20 @@ success nor failure.
 
 ## Declarative Manifest Workflow
 
-Keep ledger names and diagram names distinct: ledger `{"id":"F7","name":"Read records"}` becomes manifest
+The ledger's `labelStyle` decides the diagram name. With `"labelStyle": "name"`, ledger
+`{"id":"F7","name":"Read records"}` becomes manifest `{"alias":"F7","name":"Read records"}`: the alias carries the
+identity and the name is all the reader sees. Without `labelStyle`, the same flow becomes
 `{"alias":"F7","name":"F7: Read records"}`. Use the same rule for elements and boundaries. Never put the prefix
-inside the ledger's `name`; `models.parity` compares the diagram name with the expected display ID and bare name.
+inside the ledger's `name`. `models.parity` compares each diagram name with the one the ledger's style expects; for a
+name-labelled ledger it reads every object's `Alias` through `show --id <GUID> --json`.
 
-For page-local flow numbering, ledger `{"id":"F68","displayId":"F1","name":"Action results"}` becomes manifest
+To change a package's style on request, set or remove `labelStyle`, give each manifest object the matching `name`,
+and rebuild. If a name repeats on a page, ask before renaming it: `--baseline` reports a renamed object as a
+reassigned ID. Regenerate any suppression sidecar, because its targets quote the diagram name. Aliases, GUIDs,
+memberships and endpoints do not change.
+
+In a ledger that keeps ID labels, page-local numbering is available. Ledger
+`{"id":"F68","displayId":"F1","name":"Action results"}` becomes manifest
 `{"alias":"F68","name":"F1: Action results"}`. The native `Alias` remains `F68`; only the visible prefix changes.
 Declare pages and number every flow on an opted-in page from F1 without gaps or duplicates. Repeating F1 on another
 page is intentional. The verifier resolves flow identity through `show --id <GUID> --json` and its `Alias` property,
@@ -190,7 +199,7 @@ Consequences for authoring:
   Follow the primary path on the rendered page, then the branches. Each label should sit beside its own route, clear
   of shapes, boundary titles, and arrowheads. Separate parallel or opposing routes if their labels could be swapped
   without the reader noticing; a clean overlap count alone cannot establish that the diagram reads correctly.
-- **The flow name is a label, not a sentence.** Write the display ID (stable ID by default) plus a terse phrase. Keep the bare phrase in the ledger and the why in `reviewContext`, backed by the object's `evidenceIds`. The matching manifest key is `props.ReviewContext`; keep the same text on the same alias. Ordinary layout preserves properties. For a ledger-owned narrative, add `--sync-review-context` to `layout.py --manifest` to copy it and clear that key wherever the ledger omits it.
+- **The flow name is a label, not a sentence.** Write a terse phrase, after the display ID (stable ID by default) unless the ledger labels by name. Keep the bare phrase in the ledger and the why in `reviewContext`, backed by the object's `evidenceIds`. The matching manifest key is `props.ReviewContext`; keep the same text on the same alias. Ordinary layout preserves properties. For a ledger-owned narrative, add `--sync-review-context` to `layout.py --manifest` to copy it and clear that key wherever the ledger omits it.
 - **Derive geometry; do not invent it.** The layout generator provided by the loaded `strider-threat-modeling` skill recursively
   packs the existing boundary tree into rows/columns, reserves title space and padding, sizes column gaps from labels,
   and wraps complete columns into rows. Follow the loaded core skill's human-review layout policy:
@@ -218,7 +227,7 @@ Consequences for authoring:
   IDs and unique names in the ledger, then assign every boundary and element a `pageId`. Flows inherit the shared
   endpoint page; cross-page connectors are rejected, not dropped. Split only where no material flow crosses the
   split and every boundary keeps its members. If a split would sever a handoff, keep one native page and use the
-  report's named workflow sequences for focused views. Do not clone endpoints, merge material flows, or drop a branch to make a page fit.
+  report's ordered workflow tables for focused views. Do not clone endpoints, merge material flows, or drop a branch to make a page fit.
 
 For an existing alias-keyed manifest, refresh geometry without rewriting its controls or stencil selections:
 
@@ -353,7 +362,9 @@ an entry that parsed but never matched is reported instead of assumed effective.
 contract uses rule and the **bare ledger name**, not ledger ID or the prefixed display name, for example
 `{"TM1014":{"Snapshot volume":"Evidence-backed justification"}}`. Both `DS1: Snapshot volume` and legacy
 `DS1 Snapshot volume` are accepted for extraction; the original analyzer descriptor is retained byte-for-byte.
-Named pages and subtype stencils are supported. Canonical manifests still use `ALIAS: Name` for model parity.
+Named pages and subtype stencils are supported. Canonical ID-labelled manifests still use `ALIAS: Name` for model
+parity. For a name-labelled ledger add `--label-style name`, which takes the whole diagram name as the lookup key;
+the rebuild driver adds it from the ledger.
 Preserve ledger IDs across updates; this lookup convention is not permission to renumber them when inserting an element.
 
 ## Candidate Validation

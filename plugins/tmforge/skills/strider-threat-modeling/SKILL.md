@@ -21,7 +21,7 @@ Read only the procedures needed for the task, **before** the work they cover. Ex
 | Trigger | Required guide |
 | --- | --- |
 | Creating, updating or verifying a retained package, before the first edit | [Package workflow, layout and verification](./references/packages.md) |
-| Writing a ledger, resolving handoffs, allocating IDs or rendering a standalone report | [Authoring and examples](./references/authoring.md) |
+| Reconciling architecture, tracing handoffs, writing or checking a ledger, or rendering a standalone report | [Authoring and examples](./references/authoring.md) |
 | Recording or checking review decisions, resolving comments or removing findings | [Review dispositions](./references/triage.md) |
 
 If a required guide is unavailable, report the affected step as incomplete. Do not substitute a similarly
@@ -68,20 +68,40 @@ When a Feature, User Story, Bug, issue, pull request, branch, or commit is refer
 Record the selected mode, workflow boundary, entry points, excluded adjacent systems, output location, artifact
 convention, baseline revision when available, and lifecycle target before enumerating threats.
 
+Read the sources' own account of the workflow first: README, design and architecture documents, diagrams, and API
+or resource definitions. Use it to learn which systems send and receive the workflow's requests, who uses the
+result and what each part is called. It is a map to verify against the implementation, not evidence that anything
+runs.
+
 Start from assets, entry points, privileged operations, data flows, and trust-boundary crossings. Keep diagram scope
 separate from implementation-evidence scope: an external component belongs in evidence scope when it authenticates,
 authorizes, validates, transforms, routes, stores, or performs a privileged action for a material flow.
 
 Maintain a scope ledger with: component, security role, question to answer, evidence source, and disposition
 (`implementation-review`, `contract-only`, or `unavailable`). Follow another dependency only when the current
-component delegates the relevant control. Stop when the question is answered, evidence is unavailable, the contract
-is sufficient, or another hop cannot change a threat, risk, mitigation, or owner.
+component delegates the relevant control. Stop when the question is answered, the contract is sufficient, or
+another hop cannot change the assessment. If evidence is unavailable, use the request procedure below.
 
 For external implementation evidence, derive the owning source from imports, dependency manifests, deployment
 artifacts, generated clients, source-control links, and repository metadata. Check established local workspaces first.
-Clone or fetch only when implementation review is required to answer a material security question; never clone every
-linked repository. Use a known workspace location, or ask before choosing one. Authentication, authorization, network,
-or metadata failures make that source `unavailable`, not evidence for or against a control.
+Use only authorized sources and tools. A link does not authorize a fetch, clone or wider search. Authentication,
+authorization, network or metadata failures make a source `unavailable`, not evidence for or against a control.
+
+### Request material missing evidence
+
+First exhaust relevant, accessible sources. Before settling the architecture, ask once about outstanding
+references that could change an actor, handoff, boundary, guarantee, enforcement decision, risk or owner.
+Group related gaps. State **what** is missing, **where** it was referenced (source and locator), **why** it
+matters and the smallest useful input: an authorized path, document, excerpt or clarification of revision.
+Offer to continue without it. Never request credentials or contact an owner yourself.
+
+If interactive, use the host's question tool or relay the request through the calling agent. On a decline,
+no reply in unattended work, or a request not to interrupt, do not retry or broaden access. Record the
+unavailable supporting `scope.inputs` entry, its rationale and `unknownId`; state the specific evidence
+needed in the linked unknown. Keep going with supported claims. A request for uninterrupted work does not
+waive required consent, including a native tool download.
+On receipt, inspect the source, cite it at its actual evidence rank, update its status and revisit only the
+affected architecture, coverage, guarantees and scores. In `verify` report the outcome without edits.
 
 ### Resolve model ownership and drift
 
@@ -144,8 +164,8 @@ temporary ledger in `analyze`; retain it in `formal-package` and `update`. In `v
 The ledger contains:
 
 - scope inputs, mode, lifecycle, baseline, exclusions, and the ownership decision;
-- evidence, boundaries, elements, flows, assets, and threat actors;
-- complete STRIDE coverage decisions;
+- evidence, discovery inventory, boundaries, elements, flows, assets, security guarantees and threat actors;
+- STRIDE decisions including unresolved cells linked to specific unknowns;
 - classified threats with independent origin and lifecycle status, implementation status for current controls,
   mitigations, verification steps, assumptions, and unknowns;
 - the review disposition trail recorded against each reviewed threat; and
@@ -153,10 +173,26 @@ The ledger contains:
 
 Do not hand-maintain duplicate counts or inventories in rendered documents.
 
+### Reconcile architecture before assessing threats
+
+Read each in-scope architecture diagram as well as its accompanying text. Start a source inventory before
+allocating model IDs. Account for each material box, identity, tier and handoff, including those found only in
+code. Map it to ledger targets, explain its exclusion or record the unresolved fact. Compare in both directions:
+what did the implementation add or contradict, and what did the diagram show that code here cannot confirm?
+Do not copy visual grouping as a trust boundary. Reuse the [ledger conventions](./references/authoring.md#reconcile-sources-and-guarantees).
+
+Establish placement and boundary membership, then identify the security properties the system promises to
+preserve for each asset or participant. Cite each guarantee separately from evidence of enforcement. An
+inferred promise needs confirmation, not control credit. Trace normal paths before evaluating the guarantees.
+
 ### Trace handoffs from trigger to outcome
 
-- Resolve the trigger, producer and effective identity from the wiring. Model a human only with evidence of a
-  human interface. Never invent an operator, call or intermediary to complete a trace.
+- Resolve the trigger, producer and effective identity from the wiring. Never invent an operator, call or
+  intermediary to complete a trace.
+- Begin each path at the first sender a cited source names and end it where a cited source says the result is used,
+  even outside the analyzed code. Draw such a system as an `external`. Draw a person as an `actor` only when a
+  source describes what that person does; an API implies a caller, not a person. Say in `reviewContext` that the
+  element is documented and not verified, and record an unknown for its identity and authorization.
 - Draw a directed flow for each handoff that changes participants, data exposed or stored, authority, protection
   or the risk under review, even within a boundary. Reuse equivalent transfers. Assess the return independently.
 - Draw arrows in payload direction. For a receiver-initiated read, name the initiator in `reviewContext` with
@@ -165,14 +201,21 @@ Do not hand-maintain duplicate counts or inventories in rendered documents.
   next source. Record missing handoffs as unknowns or exclusions, not guessed connections. Use `[]` when no
   path is evidenced. Keep flow endpoints on the same page.
 
-### Declare a boundary axis and keep boundaries flat
+### Declare trust tiers and boundary axes
+
+Draw first the trust tiers a cited source establishes: the parts that different parties operate and can change,
+such as a cloud control plane, a site cluster or a device management network. Inside a tier, draw a boundary
+around components that act under their own identity when a verified control, such as a role binding, sets their
+authority apart from their neighbours. Do not draw a boundary around every component: that makes every flow a
+crossing and hides the tiers.
 
 Every boundary must have members and declare the trust change as `axis`: `authority`, `host`,
 `network-segment`, `network-namespace`, or `process-isolation`.
 
 Nest boundaries only where the inner boundary is a strict subset of the parent *on the same axis* and containment is
-enforced by a verified control. List multiple `boundaryIds` for independent axes rather than nesting boundaries.
-Only the first entry is representable on a `.tm7` drawing surface, so order it deliberately.
+enforced by a verified control. Set `parentId` on the inner boundary and list it first in each member's
+`boundaryIds`, followed by every enclosing boundary. List multiple `boundaryIds` for independent axes rather than
+nesting boundaries. Only the first entry is representable on a `.tm7` drawing surface, so order it deliberately.
 
 ### Evidence where each component runs
 
@@ -203,6 +246,10 @@ Follow the [allocation and labeling rules](./references/authoring.md#allocate-id
 global even when visible labels are local to a page. Append above the highest historical suffix per prefix.
 Sort coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
 
+IDs are references, not labels. A new ledger sets the top-level `labelStyle` to `name`, so diagrams show names
+and tables show the ID after the name; each boundary, element and flow name is then unique on its page. On
+update, keep the ledger's existing label style unless asked to change it.
+
 Record threat provenance independently from lifecycle status:
 
 - `manual`: authored from evidence-backed STRIDE analysis;
@@ -219,8 +266,15 @@ all six STRIDE categories for each target in fixed order.
 
 Each coverage cell must be exactly one of:
 
-- `applicable`: references one or more threat IDs for the same target and category; or
-- `not-applicable`: has no threat IDs and includes a specific, evidence-backed rationale.
+- `applicable`: references one or more threat IDs for the same target and category;
+- `not-applicable`: has no threat IDs and gives specific evidence **why the category does not apply**; or
+- `unresolved`: applicability depends on a missing fact. Give the rationale, cite the evidence that raised
+  the question, set `threatIds: []` and link `unknownId` to the evidence needed. These are not findings or
+  exclusions. Report the open cells; `verified` is blocked until they are reassessed.
+
+Absence of evidence and deferral to another cell do not establish non-applicability. Follow every deferral to
+its supporting decision. A concrete finding with an uncertain precondition can still be `applicable` with
+threat status `unknown`. Relate findings to affected guarantees; explain any guarantee with no finding.
 
 Do not create generic checklist findings merely to fill a cell. A threat must identify the abuse path, preconditions,
 affected target and asset, current controls, impact, and concrete mitigation. A shared threat may satisfy multiple
@@ -279,18 +333,20 @@ impact anchors; when similar threats receive different values, record the materi
 ## 7. Review Claims Against Sources
 
 Review claims against their sources in every mode, separately from structural validation. Never expand access
-for this step. Use an independent review when one is available and report which method ran.
+for this step. Use a supplied independent reconstruction or obtain one only on request. Report which method ran.
 
 - **Independent review** needs a separate read-only reviewer, a second agent or a person, that you are
   authorized to use. Give the reviewer only the scope, exclusions, revision and authorized original sources.
-  Have them reconstruct the material handoffs, principals, boundaries, control enforcement points and unresolved
-  facts with source locators. Withhold your findings, scores and conclusions until they finish. Then reveal the
-  ledger or existing model and account for missing material facts and unsupported additions.
+  Have them reconstruct the material handoffs, principals, boundaries, guarantees, control enforcement points and
+  unresolved facts with source locators, without access to the draft or your conclusions. Compare their result
+  with the ledger both ways. You still own the source checks on findings and scores below.
 - **Self-review** is all a single context can do. You already hold your own conclusions, so this is not a
   reconstruction; never report it as one. Re-open the cited location for every finding, credited control,
-  `not-applicable` rationale and crossing exemption. Judge each claim from what is there, not from memory.
+  `not-applicable` rationale, crossing exemption, and element or flow that rests on documentation alone. Judge
+  each claim from what is there, not from memory.
 
-In both, check what each cited source actually establishes. Challenge
+In both, check what each cited source actually establishes. Revisit unmapped source items, guarantees without
+findings, unresolved cells, nested memberships and each effective trust crossing. Challenge
 [unsupported inferences](./references/authoring.md#unsupported-inferences), duplicate claims, unproven control
 credit and inconsistent scores. Record discrepancies by target or finding ID, source locator and reason.
 
@@ -315,8 +371,10 @@ architecture, boundaries, elements, enumerated flows, assets and evidence-backed
 with current controls, residual risk, status, mitigation and verification; prioritized recommendations; and validation results.
 Include a separate controls inventory only when it adds information not already present in the register.
 
-Keep the full topology aligned with the ledger. Numbered workflow steps describe one outcome at a time, not
-stable IDs or an ordering between branches. Keep intentionally excluded or absent flows in scope and unknowns.
+Keep the full topology aligned with the ledger. Use Markdown tables for membership, boundary transitions and
+ordered handoffs; do not create Mermaid diagrams. The `.tm7` is the diagram for native packages. Numbered
+workflow steps describe one outcome at a time, not stable IDs or an ordering between branches. Keep
+intentionally excluded or absent flows in scope and unknowns.
 
 Select attack scenarios from open or unknown high/critical threats, ordered by score descending and then natural
 threat ID. Include at most five distinct end-to-end paths and omit the section when no plausible high-impact path

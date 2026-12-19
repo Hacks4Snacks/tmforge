@@ -15,7 +15,13 @@ from typing import Any
 
 import check_layout
 from generate_suppressions import require_distinct_output, write_sidecar
-from validate_analysis import as_object_list, display_id, load_document, page_views
+from validate_analysis import (
+    as_object_list,
+    display_id,
+    load_document,
+    page_views,
+    uses_name_labels,
+)
 
 ELEMENT_W = 190
 ELEMENT_H = 70
@@ -173,7 +179,8 @@ def derive_columns(
 def _label_width(flow: dict[str, Any]) -> float:
     """Width of the text a flow is drawn with, in drawing units.
 
-    The diagram label uses the page-local displayId when present, otherwise id.
+    The diagram label uses the page-local displayId when present, otherwise id. A
+    blank displayId measures the name alone, which is all a name-labelled diagram draws.
     """
     identifier = display_id(flow)
     name = str(flow.get("name") or "")
@@ -634,10 +641,15 @@ def compute_pages(
             )
         views = matches
     layouts: list[dict[str, Any]] = []
+    named = uses_name_labels(document)
     for metadata, view in views:
         boundaries: list[dict[str, Any]] = as_object_list(view.get("boundaries")) or []
         elements = as_object_list(view.get("elements")) or []
         flows = as_object_list(view.get("flows")) or []
+        if named:
+            # Blank display IDs make every width below measure the name alone.
+            boundaries = [{**item, "displayId": ""} for item in boundaries]
+            flows = [{**item, "displayId": ""} for item in flows]
         boxes, (crossings, length) = compute(
             elements, flows, restarts=restarts, seed=seed, boundaries=boundaries
         )
@@ -649,8 +661,12 @@ def compute_pages(
                 boundary["id"]: {
                     "width": boxes[boundary["id"]][2],
                     "height": boxes[boundary["id"]][3],
-                    "name": f"{display_id(boundary)}: {boundary.get('name', '')}".rstrip(
-                        ": "
+                    "name": (
+                        str(boundary.get("name", ""))
+                        if named
+                        else f"{display_id(boundary)}: {boundary.get('name', '')}".rstrip(
+                            ": "
+                        )
                     ),
                 }
                 for boundary in boundaries
@@ -691,6 +707,7 @@ def manifest_with_layout(
     if manifest.get("schema", "tmforge-manifest") != "tmforge-manifest":
         raise ValueError("--manifest must name a tmforge authoring manifest")
     result = copy.deepcopy(manifest)
+    named = uses_name_labels(document)
     boxes = {alias: box for layout in layouts for alias, box in layout["boxes"].items()}
     for kind in ("boundaries", "elements", "flows"):
         canonical = {item["id"]: item for item in document.get(kind, [])}
@@ -703,10 +720,17 @@ def manifest_with_layout(
         for item in items:
             alias = item["alias"]
             source = canonical[alias]
-            expected_name = f"{display_id(source)}: {source['name']}"
+            expected_name = (
+                source["name"] if named else f"{display_id(source)}: {source['name']}"
+            )
             if item.get("name") != expected_name:
                 raise ValueError(
-                    f"manifest {alias} name must be {expected_name!r}; ledger names hold the bare phrase"
+                    f"manifest {alias} name must be {expected_name!r}; "
+                    + (
+                        'labelStyle "name" draws the ledger name without an ID'
+                        if named
+                        else "ledger names hold the bare phrase"
+                    )
                 )
             if sync_review_context:
                 context = source.get("reviewContext")

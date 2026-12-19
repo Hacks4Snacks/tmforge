@@ -29,6 +29,8 @@ from validate_analysis import (
     as_object_list,
     display_id,
     load_document,
+    unresolved_count,
+    uses_name_labels,
     validate_document,
 )
 from validate_changed_packages import package_files
@@ -386,6 +388,10 @@ def model_inventory_check(
         kind for kind, items in expected.items()
         if any("displayId" in item for item in items.values())
     }
+    # A name-labelled model draws the ledger name alone, so only the alias identifies it.
+    named = uses_name_labels(document)
+    if named:
+        display_id_kinds = set(kinds)
     for model, outputs in sorted(inventories.items()):
         collections: dict[str, list[JsonObject]] = {}
         for kind in (*kinds, "diagrams"):
@@ -420,7 +426,9 @@ def model_inventory_check(
                 name = get_case_insensitive(item, "name")
                 alias, separator, label = str(name or "").partition(":")
                 alias, label = alias.strip(), label.strip()
-                label_id = alias
+                label_id: str | None = alias
+                if named:
+                    label, label_id = str(name or "").strip(), None
                 if kind in display_id_kinds:
                     identifier = normalize_guid(get_case_insensitive(item, "id"))
                     alias = str(
@@ -428,14 +436,15 @@ def model_inventory_check(
                             identifier or "", ""
                         )
                     )
-                if not separator or alias not in expected[kind]:
+                if not (named or separator) or alias not in expected[kind]:
                     errors.append(f"{model}: unexpected {kind} alias/name {name!r}")
                 else:
                     if alias in seen[kind]:
                         errors.append(f"{model}: duplicate {kind} alias {alias}")
-                    if label != expected[kind][alias].get(
-                        "name"
-                    ) or label_id != display_id(expected[kind][alias]):
+                    if label != expected[kind][alias].get("name") or (
+                        label_id is not None
+                        and label_id != display_id(expected[kind][alias])
+                    ):
                         errors.append(f"{model}: {alias} name differs from the ledger")
                     expected_context = expected[kind][alias].get("reviewContext")
                     if (
@@ -579,6 +588,8 @@ def inventory(document: JsonObject) -> dict[str, int]:
     """Return canonical package counts from the ledger."""
     names = (
         "evidence",
+        "inventory",
+        "guarantees",
         "boundaries",
         "elements",
         "flows",
@@ -588,7 +599,9 @@ def inventory(document: JsonObject) -> dict[str, int]:
         "threats",
         "assumptions",
     )
-    return {name: len(as_object_list(document.get(name)) or []) for name in names}
+    counts = {name: len(as_object_list(document.get(name)) or []) for name in names}
+    counts["unresolvedCoverage"] = unresolved_count(document)
+    return counts
 
 
 def lifecycle_check(document: JsonObject, package_directory: Path) -> Check:
@@ -829,8 +842,19 @@ def verify_package(
 
     if document is not None and not validate_document(document):
         checks.append(lifecycle_check(document, package_directory))
+        if unresolved := unresolved_count(document):
+            checks.append(
+                make_check(
+                    "coverage.unresolved",
+                    "warning",
+                    f"{unresolved} unresolved STRIDE cells block verified status",
+                    count=unresolved,
+                )
+            )
         expected = render_documents(document, ledger_path.name)
-        parity_failures = compare_documents(expected, package_directory)
+        parity_failures = compare_documents(
+            expected, package_directory, ledger=document, ledger_name=ledger_path.name
+        )
         checks.append(
             make_check(
                 "documents.parity",
@@ -850,11 +874,7 @@ def verify_package(
                 make_check(
                     f"documents.{name}.structure",
                     "fail" if errors else "pass",
-                    (
-                        "; ".join(errors)
-                        if errors
-                        else "Markdown and Mermaid structure valid"
-                    ),
+                    ("; ".join(errors) if errors else "Markdown structure valid"),
                     errors=errors,
                 )
             )
@@ -917,6 +937,8 @@ def verify_package(
                         ) or []
                     )
                 }
+                if document is not None and uses_name_labels(document):
+                    display_id_kinds = set(NATIVE_ALIAS_KEYS)
                 for model in model_paths:
                     checks.extend(
                         tmforge_model_checks(
@@ -1008,6 +1030,12 @@ elif arguments[:2] == [\"list\", \"threats\"]:
     print(json.dumps({\"data\": {\"items\": []}}))
 elif arguments and arguments[0] == \"threats\":
     print(json.dumps({\"data\": {\"threats\": []}}))
+elif arguments and arguments[0] == "show":
+    document = json.loads((Path(arguments[1]).parent / "analysis.json").read_text())
+    alias = arguments[arguments.index("--id") + 1].upper()
+    item = next(item for kind in ("boundaries", "elements", "flows")
+                for item in document[kind] if item["id"] == alias)
+    print(json.dumps({"data": {"id": alias, "name": item["name"], "properties": {"Alias": alias}}}))
 elif arguments and arguments[0] == \"list\":
     document = json.loads((Path(arguments[2]).parent / \"analysis.json\").read_text())
     kind = arguments[1]
@@ -1018,7 +1046,7 @@ elif arguments and arguments[0] == \"list\":
                   \"trustBoundaryCount\": len(document[\"boundaries\"])}]
     else:
         source = document[{\"components\": \"elements\"}.get(kind, kind)]
-        items = [{\"id\": item[\"id\"], \"name\": item[\"id\"] + \": \" + item[\"name\"],
+        items = [{\"id\": item[\"id\"], \"name\": item[\"name\"],
                   \"diagramHeader\": \"Diagram 1\",
                   \"sourceComponentID\": item.get(\"sourceId\"),
                   \"targetComponentID\": item.get(\"targetId\")} for item in source]
@@ -1049,6 +1077,14 @@ else:
 
         scope = as_object(document.get("scope"))
         assert scope is not None
+        # Isolate lifecycle parity from the example's pending attribution review.
+        scope["exclusions"] = ["This fixture reviews integrity only, not attribution."]
+        for cell in as_object_list(document.get("coverage")) or []:
+            if cell.get("disposition") == "unresolved":
+                del cell["unknownId"]
+                cell.update(
+                    disposition="not-applicable", rationale=scope["exclusions"][0]
+                )
         baseline = {
             "revision": "a" * 40,
             "date": "2026-09-16",
