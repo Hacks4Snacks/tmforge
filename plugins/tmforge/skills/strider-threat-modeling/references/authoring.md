@@ -18,16 +18,28 @@ architecture document.
    as you find them. Leave unfinished mappings absent rather than inventing exclusions or unknowns.
 2. Save the architecture as each path is traced. Reconcile the inventory, placements, handoffs and guarantees
    before assessing threats. Assign stable IDs to the sorted inventory; never renumber an established ID.
-3. Record findings and coverage in batches. On resume, confirm the source revisions still match. Revisit
-   changed evidence and dependent decisions. This does not replace the final review against original sources.
+3. Record findings and their applicable coverage together. Check progress after each batch. On resume,
+   confirm the source revisions still match. Revisit changed evidence and dependent decisions. This does
+   not replace the final review against original sources.
 
 ```bash
 python3 <skill-directory>/scripts/validate_analysis.py <work.json> --progress
 ```
 
-This read-only summary lists missing sections, unmapped source items, unassessed guarantees and missing
-dispositions by target (`"F1": "TR"` means Tampering and Repudiation still need decisions). Recorded
-`unresolved` cells are counted separately. This is a work list, **not** validation.
+This read-only work list is **not** validation. `coverageCounts.recorded` counts distinct required cells
+with a disposition, not completed assessments. The following lists use target IDs and STRIDE letters
+(`"F1": "TR"` means Tampering and Repudiation on F1). A cell can have more than one issue.
+
+- `missingCoverage`: no disposition. `missingFindings`: applicable but no linked finding matches both
+  target and category. Finish the finding or reassess the decision; never invent a finding to clear the list.
+- `conflictingCoverage`: duplicate or out-of-scope cells, mismatched finding links, or findings contradicting
+  a `not-applicable` or `unresolved` decision.
+- `incompleteCoverage`: missing rationale, missing or unknown evidence, or an unresolved question without
+  a decision for this category. Recorded unknowns still count in `unresolvedCoverageCount`.
+
+Check `missingSections`, `unmappedInventory` and `unassessedGuarantees` too. `guaranteeIssues` explains
+missing or invalid finding links by guarantee ID. Record `threatIds` explicitly on each guarantee, or
+`[]` with a rationale. A shared target alone does not establish that a finding affects a guarantee.
 
 Use the ledger fields in `work.json`, omitting mechanical values:
 
@@ -35,9 +47,39 @@ Use the ledger fields in `work.json`, omitting mechanical values:
   `operations`, give each step's `flowId` and omit the duplicate `flowIds` list.
 - Give each finding's ID, category, targets, likelihood and impact. Omit `area`, `score`, `level` and the
   top-level `summary`. Assembly sorts ID collections without assigning IDs or changing path or page order.
-- Decide each coverage cell explicitly. Omit `coverage[].threatIds`: an `applicable` cell gets all matching
-  findings for that target and category; other cells get `[]`. **Author guarantee links separately.**
-  Shared targets alone do not establish which guarantee a finding affects.
+- Decide every coverage cell explicitly. Omit `coverage[].threatIds`: assembly links all matching findings
+  separately for each target and category; other dispositions get `[]`.
+
+### Record applicable coverage once
+
+Only in `work.json`, a finding can carry a `coverage` array. Each entry explicitly declares **applicable**
+for that finding's category and targets. Give the coverage rationale and its own `evidenceIds`, even when
+they match the finding's evidence. For example, inside a finding (other required finding fields omitted):
+
+```json
+{
+  "id": "EXAMPLEREQUE-T-001", "category": "T", "targetIds": ["F1", "P1"],
+  "evidenceIds": ["E001", "E002"],
+  "coverage": [
+    {"rationale": "The handler consumes the same boundary-crossing input.", "evidenceIds": ["E001"]}
+  ]
+}
+```
+
+Omit the entry's `targetIds` only when the same reasoning applies to **all** finding targets and all
+require coverage. Otherwise name a non-empty subset, for example `"targetIds": ["F1"]`. Use separate
+entries when the evidence or rationale differs. Do not inherit a control, identity or trust assumption
+across targets merely because they share a finding.
+
+Declare each cell **once**, even if several findings match. For example, another tampering finding on P1
+alone needs no second decision for P1. Assembly links both findings to P1 and only the first to F1.
+A finding without `coverage` does not decide any cell. Assembly removes the nested entries from findings
+and writes the normal top-level `coverage` matrix to `analysis.json`.
+
+### Other decisions and assembly
+
+Keep `not-applicable` and `unresolved` decisions in top-level `coverage`. Use that form for applicable
+decisions too when no single finding names the whole group, or when retaining existing decisions.
 
 Only in the working copy, use `targetIds` instead of `targetId` when all named targets share the same
 question or the same rationale and evidence for **one** category. For example:

@@ -111,8 +111,10 @@ It asks for a path or excerpt and offers to continue without it. Decline or requ
 the question explicit. A reference alone never grants access.
 
 Strider [saves work incrementally](skills/strider-threat-modeling/references/authoring.md#work-incrementally)
-outside the package. Python derives crossings, coverage links and risk arithmetic from the recorded decisions.
-The working copy stays private. Only the structurally validated `analysis.json` goes into the package.
+outside the package. Authors can record applicable coverage on a finding once. `--progress` distinguishes
+missing decisions from missing findings, conflicting coverage and incomplete guarantee links. `--assemble`
+derives crossings, links findings per target and category, and calculates risk scores. Only the structurally
+validated `analysis.json` goes into the package.
 
 Strider reconciles the source inventory with the architecture, establishes trust tiers and security guarantees,
 then traces normal workflows before STRIDE assessment. An `unresolved` cell waits on a named evidence

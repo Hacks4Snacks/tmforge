@@ -130,9 +130,10 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    equivalence. Never invent a direct arrow across missing hops.
    Recheck the boundaries actually crossed at each handoff. Unless verifying, save the architecture and paths
    before assessment.
-5. **Assess**: In `verify`, inspect the original without edits. Otherwise use `validate_analysis.py --progress`
-   to find outstanding decisions and `--assemble` to build `analysis.json`. Relate findings to the guarantees
-   at stake. Each required STRIDE cell needs a matching finding, an evidence-backed
+5. **Assess**: In `verify`, inspect the original without edits. Otherwise record applicable decisions with
+   their findings in the working copy. Run `validate_analysis.py --progress` after each batch and resolve
+   missing or contradictory links before `--assemble` builds `analysis.json`. Relate findings explicitly
+   to the guarantees at stake. Each required STRIDE cell needs a matching finding, an evidence-backed
    `not-applicable` reason, or `unresolved` under the evidence question that decides it. State each question
    once with what its answer settles. Score current residual risk using only proven controls. Unknown
    controls do not reduce risk.

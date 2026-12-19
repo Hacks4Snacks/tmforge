@@ -291,6 +291,11 @@ a threat from any origin may be `open`, `mitigated`, `accepted`, `transferred`, 
 Required coverage targets are every material element and every material flow that crosses a trust boundary. Evaluate
 all six STRIDE categories for each target in fixed order.
 
+In the working copy, [record applicable decisions with their findings](./references/authoring.md#record-applicable-coverage-once).
+Declare each applicable cell once with its rationale and evidence. Keep other decisions in top-level `coverage`.
+After each batch, use `--progress` to find missing findings, conflicts, incomplete support and guarantee links.
+A recorded disposition alone does not mean the assessment is complete.
+
 Each coverage cell must be exactly one of:
 
 - `applicable`: references one or more threat IDs for the same target and category;
