@@ -28,8 +28,9 @@ commands to isolate parallel sessions; the default is `~/.copilot-threat-model-v
 
 ## Render from the reviewed ledger
 
-Validate the ledger first. `--root` checks that cited source files exist; repeat it for each reviewed
-repository. Omit `--baseline` only when there is no previous ledger:
+[Assembling the working copy](./authoring.md#work-incrementally) validates the ledger before writing it.
+To check an already assembled ledger, use the read-only invocation below. `--root` checks that cited source
+files exist; repeat it for each reviewed repository. Omit `--baseline` only when there is no previous ledger:
 
 ```bash
 python3 <skill-directory>/scripts/validate_analysis.py <package-directory>/analysis.json \

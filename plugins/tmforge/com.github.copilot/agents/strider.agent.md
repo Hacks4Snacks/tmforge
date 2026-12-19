@@ -115,8 +115,10 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    with `--root` set to the analyzed repository, not the installed plugin.
 3. **Discover**: Read the repository's own account of the scoped workflow first: README, design documents, diagrams
    and API or resource definitions. Treat it as a map of systems, people and names to verify, not as proof of
-   behavior. Then follow material data flows and security-control dependencies. Resolve the producer of every store
-   and the trigger of every unit of work from the wiring. Walk the primary workflow from the first sender the
+   behavior. Unless verifying, save scope, claims, locators and gaps in the core skill's private working copy
+   starting with the first source batch. Then follow material data flows and security-control dependencies.
+   Resolve the producer of every store and the trigger of every unit of work from the wiring.
+   Walk the primary workflow from the first sender the
    sources name to where its result is used: who initiates each handoff, which way does the payload move, and what
    happens next? Investigate isolated components and breaks. Request material missing sources before treating
    the discovery inventory as settled. Never infer an undocumented intermediary.
@@ -126,9 +128,11 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    `workflowPaths` in payload order, including distinct outcomes. Model one flow per architectural handoff;
    reuse it only for equivalent operations. Matching endpoints or STRIDE decisions do not establish
    equivalence. Never invent a direct arrow across missing hops.
-   Recheck the boundaries actually crossed at each handoff.
-5. **Assess**: Build the canonical `analysis.json`, or inspect the original in `verify`. Relate findings to
-   the guarantees at stake. Each required STRIDE cell needs a matching finding, an evidence-backed
+   Recheck the boundaries actually crossed at each handoff. Unless verifying, save the architecture and paths
+   before assessment.
+5. **Assess**: In `verify`, inspect the original without edits. Otherwise use `validate_analysis.py --progress`
+   to find outstanding decisions and `--assemble` to build `analysis.json`. Relate findings to the guarantees
+   at stake. Each required STRIDE cell needs a matching finding, an evidence-backed
    `not-applicable` reason, or `unresolved` under the evidence question that decides it. State each question
    once with what its answer settles. Score current residual risk using only proven controls. Unknown
    controls do not reduce risk.

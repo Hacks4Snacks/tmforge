@@ -595,7 +595,7 @@ class PackageDiscoveryTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command[command.index("--timeout") + 1], "90")
         self.assertEqual(command[command.index("--tmforge") + 1], "wrapper --")
-        self.assertEqual(run.call_args.kwargs["timeout"], 30 + 90 * (1 + 2 * (9 + 1)))
+        self.assertEqual(run.call_args.kwargs["timeout"], 30 + 90 * (1 + 2 * (10 + 1)))
 
     def test_timeout_cli_is_forwarded_and_must_be_positive(self) -> None:
         arguments = [

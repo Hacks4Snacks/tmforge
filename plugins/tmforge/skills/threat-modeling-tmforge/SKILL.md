@@ -37,8 +37,8 @@ core skill's source review before delivery; native validation cannot confirm tha
    This is not permission to collapse distinct resources already evidenced in scope.
 6. **Use a candidate workflow.** Create or update a temporary candidate first. Do not replace the owned artifact until
    the candidate opens, inventories, renders, analyzes, and threat-lists successfully.
-7. **Read mutations back.** After every property change, removal, connection, layout, apply, or threat operation, use
-   `show`, `list`, or `threats` to verify the serialized result.
+7. **Read mutations back.** Use [bulk property readback](./references/cli-workflow.md#bulk-property-readback)
+   after an apply or layout, `show` for individual changes, and `list` or `threats` for removals and threat operations.
 8. **Keep threat sets distinct.** Reconcile generated analyzer instances, persisted triage/register entries, and
    manual STRIDE findings. Never infer that one set contains the others.
 9. **No stale triage.** Persisted entries must reference objects in the final topology. Regenerate cleanly or remove
@@ -130,7 +130,7 @@ candidate unless the user requests an update.
    a summary. Keep the candidate outside the owned artifact path. For a ledger with declared paths, use `apply --workflow-ledger <analysis.json>` (automatic in the package rebuild driver). After any separate native mutations, use `import-workflows` with the final candidate and matching ledger to produce a new guided candidate. Verify and promote the guided file, not its pre-import source. Never infer a workflow when no path is declared.
 5. **Analyze and reconcile**: inspect rule reports and generated instances separately; mirror every accepted or open
    material finding in the canonical STRIDE ledger. Recheck any new or changed claim against its source before promotion.
-6. **Validate**: open, list, show material properties, render, analyze, list generated threats, and list persisted
+6. **Validate**: open, list, read back material properties, render, analyze, list generated threats, and list persisted
    threats. Compare the candidate with the original by resource, page, endpoint, properties, and boundary membership,
    applying the core skill's removal and consolidation rules. On each rendered page, walk the declared paths, then
    trace any remaining connectors from source to arrowhead at normal reading size. Check the whole line, not just

@@ -108,6 +108,10 @@ missing reference could change the model, Strider explains where it was mentione
 It asks for a path or excerpt and offers to continue without it. Decline or request uninterrupted work to leave
 the question explicit. A reference alone never grants access.
 
+Strider [saves work incrementally](skills/strider-threat-modeling/references/authoring.md#work-incrementally)
+outside the package. Python derives crossings, coverage links and risk arithmetic from the recorded decisions.
+The working copy stays private. Only the structurally validated `analysis.json` goes into the package.
+
 Strider reconciles the source inventory with the architecture, establishes trust tiers and security guarantees,
 then traces normal workflows before STRIDE assessment. An `unresolved` cell waits on a named evidence
 question. It is neither a finding nor a `not-applicable` decision. The report states each question once, with

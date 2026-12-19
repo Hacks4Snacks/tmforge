@@ -193,10 +193,61 @@ def object_ids(data: JsonObject, collection_name: str = "items") -> set[str]:
     }
 
 
+def native_objects(
+    model: Path, invocation: list[str], timeout: int
+) -> dict[str, dict[str, JsonObject]]:
+    """Read all native properties in one invocation, indexed by kind and GUID."""
+    with tempfile.TemporaryDirectory(prefix="tmforge-readback-") as directory:
+        path = Path(directory) / "objects.tmforge.json"
+        stdout, failure = run_process(
+            invocation
+            + [
+                "convert",
+                str(model),
+                "--to",
+                "tmforge-json",
+                "--out",
+                str(path),
+                "--json",
+            ],
+            {0},
+            timeout,
+        )
+        if failure is not None:
+            raise ValueError(failure)
+        if get_case_insensitive(data_object(stdout or ""), "format") != "tmforge-json":
+            raise ValueError("unexpected native readback format")
+        projection = load_document(path)
+
+    # When diagrams are present the top-level arrays mirror the first page.
+    pages = as_object_list(projection.get("diagrams", [projection]))
+    if projection.get("schema") != "tmforge-json" or not pages:
+        raise ValueError("invalid tmforge-json readback")
+    objects: dict[str, dict[str, JsonObject]] = {kind: {} for kind in NATIVE_ALIAS_KEYS}
+    seen: set[str] = set()
+    for page in pages:
+        for field, kind in (("elements", "components"), ("flows", "flows")):
+            items = as_object_list(page.get(field))
+            if items is None:
+                raise ValueError(f"missing or malformed {field} in native readback")
+            for item in items:
+                raw_id = item.get("id")
+                identifier = normalize_guid(raw_id) if isinstance(raw_id, str) else None
+                if identifier is None or identifier in seen:
+                    raise ValueError(
+                        f"missing or duplicate native identifier: {identifier}"
+                    )
+                seen.add(identifier)
+                boundary = field == "elements" and item.get("kind") == "boundary"
+                group = "boundaries" if boundary else kind
+                objects[group][identifier] = item
+    return objects
+
+
 def native_aliases(
-    model: Path, inventory: JsonObject, invocation: list[str], timeout: int
+    inventory: JsonObject, objects: dict[str, JsonObject]
 ) -> tuple[JsonObject, list[str]]:
-    """Read stable aliases by native GUID, never infer them from local labels."""
+    """Match the independent list inventory by GUID, never by label or position."""
     aliases: JsonObject = {}
     errors: list[str] = []
     items = as_object_list(get_case_insensitive(inventory, "items"))
@@ -207,31 +258,19 @@ def native_aliases(
         if identifier is None:
             errors.append("object has no native identifier for alias readback")
             continue
-        stdout, failure = run_process(
-            invocation + ["show", str(model), "--id", identifier, "--json"],
-            {0},
-            timeout,
-        )
-        if failure is not None:
-            errors.append(f"{identifier}: {failure}")
-            continue
-        try:
-            detail = data_object(stdout or "")
-        except ValueError as exc:
-            errors.append(f"{identifier}: invalid alias readback: {exc}")
-            continue
-        properties = as_object(get_case_insensitive(detail, "properties")) or {}
+        detail = objects.get(identifier, {})
+        properties = as_object(detail.get("properties")) or {}
         alias = get_case_insensitive(properties, "Alias")
         if (
-            normalize_guid(get_case_insensitive(detail, "id")) != identifier
-            or get_case_insensitive(detail, "name")
-            != get_case_insensitive(item, "name")
+            detail.get("name") != get_case_insensitive(item, "name")
             or not isinstance(alias, str)
             or not alias.strip()
         ):
             errors.append(f"{identifier}: missing Alias or mismatched native readback")
             continue
         aliases[identifier] = alias
+    if not errors and (len(aliases) != len(items) or aliases.keys() != objects.keys()):
+        errors.append("native identifiers differ between inventory and readback")
     return aliases, errors
 
 
@@ -278,20 +317,28 @@ def tmforge_model_checks(
                 continue
         checks.append(make_check(check_name, "pass", "command completed"))
 
-    for kind in sorted(display_id_kinds or ()):
-        aliases, errors = native_aliases(
-            model, outputs.get(kind, {}), invocation, timeout
-        )
-        alias_key = NATIVE_ALIAS_KEYS[kind]
-        outputs[alias_key] = aliases
-        checks.append(
-            make_check(
-                f"tmforge.{relative_model}.{alias_key}",
-                "fail" if errors else "pass",
-                "; ".join(errors) if errors else f"stable {kind} aliases read by GUID",
-                errors=errors,
+    if display_id_kinds:
+        try:
+            objects = native_objects(model, invocation, timeout)
+        except (OSError, ValueError) as exc:
+            checks.append(
+                make_check(f"tmforge.{relative_model}.alias-readback", "fail", str(exc))
             )
-        )
+        else:
+            for kind in sorted(display_id_kinds):
+                aliases, errors = native_aliases(outputs.get(kind, {}), objects[kind])
+                alias_key = NATIVE_ALIAS_KEYS[kind]
+                outputs[alias_key] = aliases
+                checks.append(
+                    make_check(
+                        f"tmforge.{relative_model}.{alias_key}",
+                        "fail" if errors else "pass",
+                        "; ".join(errors)
+                        if errors
+                        else f"stable {kind} aliases read by GUID",
+                        errors=errors,
+                    )
+                )
     if inventories is not None:
         inventories[relative_model] = outputs
 
@@ -1017,12 +1064,16 @@ elif arguments[:2] == [\"list\", \"threats\"]:
     print(json.dumps({\"data\": {\"items\": []}}))
 elif arguments and arguments[0] == \"threats\":
     print(json.dumps({\"data\": {\"threats\": []}}))
-elif arguments and arguments[0] == "show":
+elif arguments and arguments[0] == "convert":
     document = json.loads((Path(arguments[1]).parent / "analysis.json").read_text())
-    alias = arguments[arguments.index("--id") + 1].upper()
-    item = next(item for kind in ("boundaries", "elements", "flows")
-                for item in document[kind] if item["id"] == alias)
-    print(json.dumps({"data": {"id": alias, "name": item["name"], "properties": {"Alias": alias}}}))
+    def detail(item):
+        return {"id": item["id"], "name": item["name"], "properties": {"Alias": item["id"]}}
+    projection = {"schema": "tmforge-json",
+                  "elements": [dict(detail(item), kind="boundary") for item in document["boundaries"]]
+                              + [detail(item) for item in document["elements"]],
+                  "flows": [detail(item) for item in document["flows"]]}
+    Path(arguments[arguments.index("--out") + 1]).write_text(json.dumps(projection))
+    print(json.dumps({"data": {"format": "tmforge-json"}}))
 elif arguments and arguments[0] == \"list\":
     document = json.loads((Path(arguments[2]).parent / \"analysis.json\").read_text())
     kind = arguments[1]

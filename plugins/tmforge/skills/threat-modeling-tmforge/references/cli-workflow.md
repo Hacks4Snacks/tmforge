@@ -75,9 +75,8 @@ tmf threats <model.tm7> --json
 tmf list threats <model.tm7> --json
 ```
 
-For every material object and flow, use `show` to inspect encoded security properties. Names containing words such as
-"secure", "authenticated", "encrypted", or a protocol name are labels, not proof that the corresponding property is
-set.
+Use [bulk property readback](#bulk-property-readback) for every material object and flow. Names containing words
+such as "secure", "authenticated", "encrypted", or a protocol name are labels, not proof of the property.
 
 Record the model title, page names, boundary/element/flow counts, stable IDs, generated-threat count, persisted-threat
 count, and rendered boundary membership. Compare them to companion artifacts and current evidence. A scope or metadata
@@ -87,6 +86,21 @@ On update, compare the candidate inventory with this original baseline as well a
 consolidations using the core skill's criteria and existing evidence and scope rationale; a lower count alone is neither
 success nor failure.
 
+## Bulk property readback
+
+For each saved model, read all properties with one conversion to a fresh private temporary file:
+
+```bash
+tmf convert <model.tm7> --to tmforge-json --out <temporary-directory>/readback.tmforge.json --json
+```
+
+Read `elements` (including boundaries) and `flows` on every `diagrams` page, or at the top level only
+when `diagrams` is absent. The top-level arrays otherwise repeat the first page. Match `id` to native
+inventory GUIDs and compare `properties` with the source, including `Alias` and any `ReviewContext`.
+Use `show --id <guid> --json` for a targeted inspection, not once per object. Discard the temporary file.
+The projection does not carry the native knowledge base, workflow guide or full generated register.
+Never promote it or use it instead of native analysis, threat lists, geometry or visual review.
+
 ## Declarative Manifest Workflow
 
 The ledger's `labelStyle` decides the diagram name. With `"labelStyle": "name"`, ledger
@@ -94,7 +108,7 @@ The ledger's `labelStyle` decides the diagram name. With `"labelStyle": "name"`,
 identity and the name is all the reader sees. With `"labelStyle": "id-and-name"`, the same flow becomes
 `{"alias":"F7","name":"F7: Read records"}`. Use the same rule for elements and boundaries. Never put the prefix
 inside the ledger's `name`. `models.parity` compares each diagram name with the one the ledger's style expects; for a
-name-labelled ledger it reads every object's `Alias` through `show --id <GUID> --json`.
+name-labelled ledger the verifier reads every object's `Alias` by GUID in one bulk readback.
 
 To change a package's style on request, change `labelStyle`, give each manifest object the matching `name`,
 and rebuild. If a name repeats on a page, ask before renaming it: `--baseline` reports a renamed object as a
@@ -105,14 +119,14 @@ In a ledger that keeps ID labels, page-local numbering is available. Ledger
 `{"id":"F68","displayId":"F1","name":"Action results"}` becomes manifest
 `{"alias":"F68","name":"F1: Action results"}`. The native `Alias` remains `F68`; only the visible prefix changes.
 Declare pages and number every flow on an opted-in page from F1 without gaps or duplicates. Repeating F1 on another
-page is intentional. The verifier resolves flow identity through `show --id <GUID> --json` and its `Alias` property,
+page is intentional. The verifier resolves flow identity through its GUID and `Alias` property,
 then checks the label, page and endpoints. Never infer the stable alias from a local label or native inventory order.
 Without `displayId`, the existing `id + ": " + name` convention is unchanged.
 
 The same convention applies to elements and boundaries: `{"id":"X28","displayId":"X2","name":"ARM"}` maps to
 `{"alias":"X28","name":"X2: ARM"}`. Number `A`, `X`, `P`, `DS`, and `TB` independently per page. Native object GUIDs,
 aliases, memberships and connector endpoints do not change. The verifier reads each opted-in object kind's aliases
-with `show`, so repeating a local label on another page does not merge identities. Retain existing geometry for a
+by GUID, so repeating a local label on another page does not merge identities. Retain existing geometry for a
 label-only update and check the resulting native labels and containment.
 
 When a manifest is source, edit the alias-keyed manifest and generate a candidate:
@@ -377,7 +391,7 @@ tmf open <candidate.tm7> --json
 tmf list boundaries <candidate.tm7> --json
 tmf list components <candidate.tm7> --json
 tmf list flows <candidate.tm7> --json
-tmf show <candidate.tm7> --id <material-guid> --json
+tmf convert <candidate.tm7> --to tmforge-json --out <temporary-directory>/readback.tmforge.json --json
 tmf render <candidate.tm7> --plain
 tmf analyze <candidate.tm7> --max-severity error
 tmf threats <candidate.tm7> --json

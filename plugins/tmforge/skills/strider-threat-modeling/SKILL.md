@@ -21,7 +21,7 @@ Read only the procedures needed for the task, **before** the work they cover. Ex
 | Trigger | Required guide |
 | --- | --- |
 | Creating, updating or verifying a retained package, before the first edit | [Package workflow, layout and verification](./references/packages.md) |
-| Reconciling architecture, tracing handoffs, writing or checking a ledger, or rendering a standalone report | [Authoring and examples](./references/authoring.md) |
+| Recording the first evidence, reconciling architecture, tracing handoffs, writing or checking a ledger, or rendering a standalone report | [Authoring and examples](./references/authoring.md) |
 | Recording or checking review decisions, resolving comments or removing findings | [Review dispositions](./references/triage.md) |
 
 If a required guide is unavailable, report the affected step as incomplete. Do not substitute a similarly
@@ -130,6 +130,10 @@ Before `verify` or `update`, compare scope, metadata, boundaries, elements, flow
 
 ## 2. Build the Evidence Ledger
 
+Unless in `verify`, [work incrementally](./references/authoring.md#work-incrementally) in a private working copy.
+Save source claims and locators as you discover them, then the reconciled architecture and paths before STRIDE.
+On resumption check the revision and use `validate_analysis.py --progress` to find unfinished work.
+
 Assign evidence IDs `E001`, `E002`, and so on. Preserve existing IDs and append monotonically. Sort new evidence by
 normalized reference and locator before allocation.
 
@@ -166,8 +170,9 @@ must reference at least one evidence ID. For unavailable evidence, create an `un
 
 ## 3. Build the Canonical Analysis Ledger
 
-Create `analysis.json` from the [schema](./assets/analysis.schema.json) before writing prose or diagrams. Use a
-temporary ledger in `analyze`; retain it in `formal-package` and `update`. In `verify`, inspect the original.
+Use `validate_analysis.py --assemble` to produce [schema-compliant](./assets/analysis.schema.json) `analysis.json`
+before writing prose or diagrams. Use a temporary ledger in `analyze`; retain it in `formal-package` and
+`update`. In `verify`, inspect the original without assembly.
 
 The ledger contains:
 
@@ -255,7 +260,7 @@ adding a placeholder source. Check the evidence for each store independently.
 ### Derive boundary crossings, do not assert them
 
 A flow crosses every boundary containing exactly one of its endpoints. Sharing one axis does not cancel a
-crossing on another. Record `crossesTrustBoundary` accordingly. Each exception requires a `crossingExemptions`
+crossing on another. Assembly derives `crossesTrustBoundary`. Each exception requires a `crossingExemptions`
 entry naming the specific boundary, rationale and supporting evidence.
 
 ## 4. Allocate Stable IDs and Ordering
@@ -266,7 +271,7 @@ ledger with `validate_analysis.py --baseline`.
 
 Follow the [allocation and labeling rules](./references/authoring.md#allocate-ids) for new entries. IDs are
 global even when visible labels are local to a page. Append above the highest historical suffix per prefix.
-Sort coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
+Assembly sorts coverage by natural target ID and STRIDE order `S`, `T`, `R`, `I`, `D`, `E`.
 
 IDs are references, not labels. A new ledger sets the top-level `labelStyle` to `name`, so diagrams show names
 and tables show the ID after the name; each boundary, element and flow name is then unique on its page. On
@@ -335,7 +340,7 @@ Choose the highest applicable impact anchor:
 | 4     | Broad sensitive-data exposure, high-impact privileged action, significant isolation failure, or prolonged outage. |
 | 5     | Systemic compromise, irreversible critical-data loss, catastrophic isolation failure, or safety-critical impact.  |
 
-Calculate `score = likelihood * impact` and map it exactly:
+Choose likelihood and impact explicitly. Assembly calculates `score = likelihood * impact` and maps it exactly:
 
 | Score | Level      |
 |-------|------------|

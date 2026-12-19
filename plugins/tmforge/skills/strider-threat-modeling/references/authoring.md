@@ -7,6 +7,59 @@ For `source` evidence, `reference` is the file's path relative to its repository
 line range in `locator`. Cite a file outside the reviewed repositories by URL. The validator's `--root` option
 rejects a `source` path that does not exist.
 
+## Work incrementally
+
+In `formal-package`, `analyze` and `update`, edit one private `work.json` in the session directory outside
+the package. On update, start from the existing ledger, preserving its IDs, evidence and review decisions.
+In `verify`, read the original without creating a working copy. Do not write a custom generator or a second
+architecture document.
+
+1. Save scope, revision, evidence claims and locators with the first source batch. Add source inventory items
+   as you find them. Leave unfinished mappings absent rather than inventing exclusions or unknowns.
+2. Save the architecture as each path is traced. Reconcile the inventory, placements, handoffs and guarantees
+   before assessing threats. Assign stable IDs to the sorted inventory; never renumber an established ID.
+3. Record findings and coverage in batches. On resume, confirm the source revisions still match. Revisit
+   changed evidence and dependent decisions. This does not replace the final review against original sources.
+
+```bash
+python3 <skill-directory>/scripts/validate_analysis.py <work.json> --progress
+```
+
+This read-only summary lists missing sections, unmapped source items, unassessed guarantees and missing
+dispositions by target (`"F1": "TR"` means Tampering and Repudiation still need decisions). Recorded
+`unresolved` cells are counted separately. This is a work list, **not** validation.
+
+Use the ledger fields in `work.json`, omitting mechanical values:
+
+- Give endpoint memberships and evidenced exemptions; omit `crossesTrustBoundary`. When a path has
+  `operations`, give each step's `flowId` and omit the duplicate `flowIds` list.
+- Give each finding's ID, category, targets, likelihood and impact. Omit `area`, `score`, `level` and the
+  top-level `summary`. Assembly sorts ID collections without assigning IDs or changing path or page order.
+- Decide each coverage cell explicitly. Omit `coverage[].threatIds`: an `applicable` cell gets all matching
+  findings for that target and category; other cells get `[]`. **Author guarantee links separately.**
+  Shared targets alone do not establish which guarantee a finding affects.
+
+Only in the working copy, use `targetIds` instead of `targetId` when all named targets share the same
+question or the same rationale and evidence for **one** category. For example:
+
+```json
+{"targetIds":["F1","P1"],"category":"S","disposition":"unresolved","unknownId":"U001"}
+```
+
+Assembly expands that row into two cells. It never fills unassessed cells, chooses a disposition, assigns
+control credit or supplies evidence. Conflicting or overlapping rows fail validation. Supplied values are
+checked, not silently corrected. On update, omit obsolete computed values so they can be recalculated.
+
+```bash
+python3 <skill-directory>/scripts/validate_analysis.py <work.json> --assemble <staging-directory>/analysis.json \
+  --root <repository-root> --baseline <previous-analysis.json>
+```
+
+Use an existing private staging directory. Repeat `--root` for each reviewed repository and omit `--baseline`
+for a new model. Only a successful full validation writes the separate ledger. Review the expanded decisions;
+correct the working copy and reassemble if needed. Only `analysis.json` feeds rendering, native generation and
+package checks. Discard `work.json` after delivery; it is not a package artifact.
+
 ## Reconcile sources and guarantees
 
 Every ledger requires top-level `inventory` and `guarantees`. Start from the sources, not a copy of the model.

@@ -1519,6 +1519,150 @@ class PackageContractTests(unittest.TestCase):
         for unknown in self.document["assumptions"]:
             del unknown["decides"]
 
+    def run_ledger(
+        self, source: Path, *options: str | Path
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(SCRIPTS / "validate_analysis.py"),
+                source,
+                *options,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_progress_reports_unfinished_work_without_publishing_a_ledger(self) -> None:
+        del self.document["threats"], self.document["summary"]
+        del self.document["flows"][0]["crossesTrustBoundary"]
+        del self.document["inventory"][0]["targetIds"]
+        del self.document["guarantees"][0]["threatIds"]
+        self.document["coverage"] = [
+            {
+                "targetIds": ["P1", "F1"],
+                "category": "S",
+                "disposition": "unresolved",
+                "unknownId": "U001",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory).resolve() / "work.json"
+            original = json.dumps(self.document)
+            work.write_text(original, encoding="utf-8")
+            result = self.run_ledger(work, "--progress")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            progress = json.loads(result.stdout)
+            self.assertNotIn("valid", progress)
+            self.assertIn("threats", progress["missingSections"])
+            self.assertEqual(
+                progress["unmappedInventory"], [self.document["inventory"][0]["name"]]
+            )
+            self.assertEqual(progress["unassessedGuarantees"], ["G001"])
+            self.assertEqual(
+                progress["missingCoverage"], {"F1": "TRIDE", "P1": "TRIDE"}
+            )
+            self.assertEqual(progress["unresolvedCoverageCount"], 2)
+            self.assertEqual(work.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(work.parent.iterdir()), [work])
+
+    def test_assemble_expands_work_to_the_same_canonical_ledger(self) -> None:
+        work = copy.deepcopy(self.document)
+        del work["summary"], work["flows"][0]["crossesTrustBoundary"]
+        del work["workflowPaths"][0]["flowIds"]
+        for field in ("area", "score", "level"):
+            del work["threats"][0][field]
+        work["elements"].reverse()
+        work["scope"]["inputs"].reverse()
+        for cell in work["coverage"]:
+            del cell["threatIds"]
+        shared = work["coverage"][0]
+        del shared["targetId"]
+        shared["targetIds"] = ["P1", "F1"]
+        del work["coverage"][6]
+        work["coverage"].reverse()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source, output = root / "work.json", root / "analysis.json"
+            original = json.dumps(work)
+            source.write_text(original, encoding="utf-8")
+            self.assertNotEqual(self.run_ledger(source).returncode, 0)
+            result = self.run_ledger(source, "--assemble", output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(output.read_bytes()), self.document)
+            self.assertEqual(source.read_text(encoding="utf-8"), original)
+            self.assertEqual(self.run_ledger(output).returncode, 0)
+
+    def test_grouped_decisions_link_each_target_to_its_own_findings(self) -> None:
+        validator = sys.modules[self.verifier.validate_document.__module__]
+        work = self.document
+        del work["summary"]
+        first = work["threats"][0]
+        other = {
+            **first,
+            "id": "EXAMPLEREQUE-T-002",
+            "targetIds": ["P1"],
+            "title": "A second assessment of the handler",
+            "impact": 5,
+        }
+        del other["score"], other["level"]
+        work["threats"].insert(0, other)
+        work["coverage"] = [c for c in work["coverage"] if c["category"] != "T"]
+        work["coverage"].append(
+            {
+                "category": "T",
+                "targetIds": ["P1", "F1"],
+                "disposition": "applicable",
+                "rationale": "The handler consumes the same unvalidated request.",
+                "evidenceIds": ["E001"],
+            }
+        )
+        ledger = validator.assemble_document(work)
+        self.assertEqual(validator.validate_document(ledger), [])
+        self.assertEqual(ledger["summary"]["riskCounts"]["high"], 1)
+        self.assertEqual(
+            {
+                c["targetId"]: c["threatIds"]
+                for c in ledger["coverage"]
+                if c["category"] == "T"
+            },
+            {"F1": [first["id"]], "P1": [first["id"], other["id"]]},
+        )
+        work["coverage"].append(ledger["coverage"][1])
+        errors = validator.validate_document(validator.assemble_document(work))
+        self.assertIn("duplicate coverage cell", "; ".join(errors))
+
+    def test_assembly_preserves_conflicts_and_never_writes_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source, output = root / "work.json", root / "analysis.json"
+            output.write_bytes(b"prior ledger")
+            work = copy.deepcopy(self.document)
+            work["coverage"] = [c for c in work["coverage"] if c["category"] != "T"]
+            work["threats"][0]["score"] = 25
+            work["flows"][0]["crossesTrustBoundary"] = False
+            source.write_text(json.dumps(work), encoding="utf-8")
+            result = self.run_ledger(source, "--assemble", output)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("score must equal", result.stderr)
+            self.assertIn("crossesTrustBoundary", result.stderr)
+            self.assertIn("missing required coverage cells", result.stderr)
+            source.write_text(json.dumps(self.document), encoding="utf-8")
+            result = self.run_ledger(source, "--assemble", output, "--root", root)
+            self.assertIn("source reference", result.stderr)
+            baseline = root / "previous.json"
+            self.document["flows"][0]["name"] = "Different operation"
+            baseline.write_text(json.dumps(self.document), encoding="utf-8")
+            result = self.run_ledger(
+                source, "--assemble", output, "--baseline", baseline
+            )
+            self.assertIn("reassigned", result.stderr)
+            self.assertEqual(output.read_bytes(), b"prior ledger")
+            result = self.run_ledger(source, "--assemble", source)
+            self.assertIn("distinct from input", result.stderr)
+
     def test_inventory_requires_a_single_disposition_and_material_mappings(
         self,
     ) -> None:
@@ -1762,6 +1906,10 @@ class PackageContractTests(unittest.TestCase):
             },
         ]
         self.assertEqual(self.verifier.validate_document(self.document), [])
+        validator = sys.modules[self.verifier.validate_document.__module__]
+        work = copy.deepcopy(self.document)
+        del work["workflowPaths"][0]["flowIds"]
+        self.assertEqual(validator.assemble_document(work), self.document)
         for change, expected in (
             (path["operations"][:2], "describe each of the 3 steps in flowIds once"),
             (
@@ -1876,6 +2024,12 @@ class PackageContractTests(unittest.TestCase):
         self.assertIn(
             "Exempt: Volume (TB4) [network-namespace]: Projected file (E001)", report
         )
+        validator = sys.modules[self.verifier.validate_document.__module__]
+        work = copy.deepcopy(self.document)
+        del work["flows"][0]["crossesTrustBoundary"]
+        self.assertEqual(validator.assemble_document(work), self.document)
+        work["elements"][0]["boundaryIds"] = ["TB2", "TB1"]
+        self.assertFalse(validator.assemble_document(work)["flows"][0]["crossesTrustBoundary"])
         for memberships in (["TB2", "TB4"], ["TB1", "TB2", "TB4"]):
             target["boundaryIds"] = memberships
             self.assertIn(
@@ -2469,46 +2623,61 @@ class PackageContractTests(unittest.TestCase):
             "name": flow["Name"],
             "properties": {"Alias": "F1"},
         }
-        with patch.object(
-            self.verifier,
-            "run_process",
-            return_value=(json.dumps({"data": detail}), None),
-        ) as run:
-            aliases, errors = self.verifier.native_aliases(
-                Path("model.tm7"), self.outputs["flows"], ["mock-tmforge"], 60
-            )
-        self.assertEqual((aliases, errors), ({"f1": "F1"}, []))
-        run.assert_called_once_with(
-            ["mock-tmforge", "show", "model.tm7", "--id", "f1", "--json"], {0}, 60
-        )
-        invalid = [
-            (json.dumps({"data": {**detail, "id": "wrong"}}), None),
-            (json.dumps({"data": {**detail, "name": "wrong"}}), None),
-            (json.dumps({"data": {**detail, "properties": {}}}), None),
-            ("invalid json", None),
-            (None, "readback failed"),
-        ]
-        for response in invalid:
-            with (
-                self.subTest(response=response),
-                patch.object(self.verifier, "run_process", return_value=response),
-            ):
-                aliases, errors = self.verifier.native_aliases(
-                    Path("model.tm7"), self.outputs["flows"], ["mock-tmforge"], 60
-                )
-                self.assertEqual(aliases, {})
+        for objects in (
+            {},
+            {"wrong": {**detail, "id": "wrong"}},
+            {"f1": {**detail, "name": "wrong"}},
+            {"f1": {**detail, "properties": {}}},
+            {"f1": {**detail, "properties": {"Alias": " "}}},
+            {"f1": detail, "extra": {**detail, "id": "extra"}},
+        ):
+            with self.subTest(objects=objects):
+                _, errors = self.verifier.native_aliases(self.outputs["flows"], objects)
                 self.assertTrue(errors)
         for inventory in ({}, {"items": "invalid"}, {"items": [{}]}):
-            with (
-                self.subTest(inventory=inventory),
-                patch.object(self.verifier, "run_process") as run,
-            ):
+            with self.subTest(inventory=inventory):
                 aliases, errors = self.verifier.native_aliases(
-                    Path("model.tm7"), inventory, ["mock-tmforge"], 60
+                    inventory, {"f1": detail}
                 )
                 self.assertEqual(aliases, {})
                 self.assertTrue(errors)
-                run.assert_not_called()
+
+    def test_bulk_alias_failure_is_not_replaced_by_label_inference(self) -> None:
+        page = {"elements": [{"id": "X1"}], "flows": []}
+        duplicate = {"elements": [], "flows": [{"id": "x1"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory).resolve()
+            model = package / "model.tm7"
+            model.write_bytes(b"fixture")
+            for payload in (
+                None,
+                "not json",
+                json.dumps({"schema": "tmforge-json", "elements": []}),
+                json.dumps({"schema": "tmforge-json", "diagrams": [page, duplicate]}),
+            ):
+
+                def run(command, allowed, timeout):
+                    if command[1] == "convert":
+                        if payload is None:
+                            return None, "conversion failed"
+                        path = Path(command[command.index("--out") + 1])
+                        path.write_text(payload, encoding="utf-8")
+                        return '{"data": {"format": "tmforge-json"}}', None
+                    self.assertNotEqual(command[1], "show")
+                    return '{"data": {"items": []}}', None
+
+                with (
+                    self.subTest(payload=payload),
+                    patch.object(self.verifier, "run_process", side_effect=run),
+                ):
+                    checks = self.verifier.tmforge_model_checks(
+                        model, package, ["mock-tmforge"], 60, display_id_kinds={"flows"}
+                    )
+                    failed = [c["name"] for c in checks if c["status"] == "fail"]
+                    self.assertEqual(failed, ["tmforge.model.tm7.alias-readback"])
+                    self.assertTrue(
+                        any(c["name"].endswith(".stale-register") for c in checks)
+                    )
 
     def test_verified_lifecycle_requires_baseline_not_embedded_approval(self) -> None:
         self.document["scope"]["lifecycle"] = "verified"
@@ -2639,12 +2808,32 @@ class PackageContractTests(unittest.TestCase):
                 self.outputs[kind]["items"][0]["Name"] = name
                 self.assertIn("name differs", self.check()["detail"])
 
-    def test_package_verdict_reads_aliases_for_a_name_labelled_model(self) -> None:
-        self.document["labelStyle"] = "name"
-        names: dict[str, str] = {}
-        for kind in ("boundaries", "components", "flows"):
-            for item in self.outputs[kind]["items"]:
-                item["Name"] = names[item["ID"]] = item["Name"].partition(": ")[2]
+    def test_package_reads_all_aliases_once_across_pages(self) -> None:
+        self.use_name_labels()
+        self.document["flows"][1]["name"] = self.document["flows"][0]["name"]
+        self.outputs["flows"]["items"][1]["Name"] = self.document["flows"][1]["name"]
+        pages = {
+            page["name"]: {"elements": [], "flows": []}
+            for page in self.document["pages"]
+        }
+        for kind in ("components", "boundaries", "flows"):
+            for item in reversed(self.outputs[kind]["items"]):
+                identifier = item["ID"].upper()
+                detail = {
+                    "id": identifier,
+                    "name": item["Name"],
+                    "properties": {"alias": identifier},
+                }
+                if kind == "boundaries":
+                    detail["kind"] = "boundary"
+                page = pages[item["DiagramHeader"]]
+                page["flows" if kind == "flows" else "elements"].append(detail)
+        projection = {
+            "schema": "tmforge-json",
+            **pages["Runtime"],
+            "diagrams": list(pages.values()),
+        }
+        readbacks = []
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory).resolve()
             (package / "analysis.json").write_text(
@@ -2664,18 +2853,24 @@ class PackageContractTests(unittest.TestCase):
                 data: dict[str, Any] = {"threats": []}
                 if command[1] == "list":
                     data = self.outputs.get(command[2], {"items": []})
-                if command[1] == "show":
-                    identifier = command[command.index("--id") + 1]
-                    data = {
-                        "id": identifier,
-                        "name": names[identifier],
-                        "properties": {"Alias": identifier.upper()},
-                    }
+                self.assertNotEqual(command[1], "show")
+                if command[1] == "convert":
+                    self.assertEqual(
+                        command[2:5],
+                        [str(package / "model.tm7"), "--to", "tmforge-json"],
+                    )
+                    path = Path(command[command.index("--out") + 1])
+                    self.assertFalse(path.is_relative_to(package))
+                    readbacks.append(path)
+                    path.write_text(json.dumps(projection), encoding="utf-8")
+                    data = {"format": "tmforge-json"}
                 return json.dumps({"data": data}), None
 
             with patch.object(self.verifier, "run_process", side_effect=run):
                 report = self.verifier.verify_package(package, ["mock-tmforge"])
             self.assertTrue(report["valid"], report)
+            self.assertEqual(len(readbacks), 1)
+            self.assertFalse(readbacks[0].exists())
             self.assertEqual(report["inventory"]["unresolvedCoverage"], 4)
             self.assertIn(
                 "coverage.unresolved",
