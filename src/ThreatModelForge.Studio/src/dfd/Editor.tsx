@@ -45,7 +45,7 @@ import { TraceContext, WalkthroughBar, routeBounds, routeScene, traceRoute, useW
 import { DetailContext, DiagramDetail, DiagramNode, useDiagramDetail } from './DiagramDetail';
 import { LensPicker, useDiagramLens } from './DiagramLens';
 import { atLevel, type Detail } from './detail';
-import { buildOutline, buildReviewIndex, compactWorkflowGuide, componentConnections, resolveEmbeddedPaths, styleBoundaries, zoneTree, type OutlineOrder, type Zone } from './outline';
+import { buildOutline, buildReviewIndex, compactWorkflowGuide, componentConnections, isWorkflowGuideWarning, resolveEmbeddedPaths, styleBoundaries, workflowDiagnostics, zoneTree, type OutlineOrder, type Zone } from './outline';
 import { DEFAULT_NODE_SIZE, analysisModelJson, analysisScope, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, scopeKey, threatTargets, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, nextRouteWaypoints, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
@@ -1354,20 +1354,9 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     finishPreflight(false);
     const result = await engine.preflight(bytes, format, target);
     const recovery = operation === 'import' && result.canRecover === true && !result.success;
-    if (result.success && result.format === 'tmforge-json' && !target) {
-      const guideWarning = result.diagnostics.find(item => item.code === 'input.unknown-field'
-        && item.path === '$.workflowGuide' && item.severity === 'warning');
-      if (guideWarning) {
-        try {
-          const model = await engine.read(new TextDecoder().decode(bytes));
-          if (model.workflowGuide) {
-            resolveEmbeddedPaths(model.workflowGuide, buildReviewIndex(pagesFromModel(model)).flows);
-            result.diagnostics = result.diagnostics.filter(item => item !== guideWarning);
-          }
-        } catch {
-          guideWarning.message = 'Studio could not resolve the embedded workflow guide. Review its paths before relying on playback.';
-        }
-      }
+    if (result.success && result.format === 'tmforge-json' && !target && result.diagnostics.some(isWorkflowGuideWarning)) {
+      const model = await engine.read(new TextDecoder().decode(bytes));
+      result.diagnostics = workflowDiagnostics(result.diagnostics, model.workflowGuide, pagesFromModel(model));
     }
     if (preserveNative && !recovery) {
       result.targetFormat = undefined;

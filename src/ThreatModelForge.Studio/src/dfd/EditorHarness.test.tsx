@@ -3178,6 +3178,28 @@ describe('Editor URL sharing', () => {
     expect(undoButton()).toBeDisabled();
   });
 
+  it.each([false, true])('checks the embedded workflow in a shared link without hiding other warnings (stale: %s)', async stale => {
+    await localEngine(async () => ({ success: true, format: 'tmforge-json', diagnostics: [
+      { code: 'input.unknown-field', severity: 'warning', path: '$.workflowGuide', message: 'Unknown workflow guide.' },
+      { code: 'input.unknown-field', severity: 'warning', path: '$.other', message: 'Unknown other field.' },
+    ] }));
+    await mountEditor(chain());
+    const dialog = within(await navigateToShare(JSON.stringify({ ...chain(), other: true, workflowGuide: {
+      version: 1, stale, paths: [{ name: 'Delivery', flowIds: ['ab'] }], bindings: { ab: { source: 'a', target: 'b' } },
+    } })));
+    await dialog.findByText('Unknown other field.');
+    expect(dialog.getByText(/replaces the current workspace/)).toBeVisible();
+    expect(dialog.queryByText('Unknown workflow guide.')).toBeNull();
+    expect(Boolean(dialog.queryByText(/could not resolve the embedded workflow guide/))).toBe(stale);
+    fireEvent.click(dialog.getByRole('button', { name: 'Open model' }));
+    if (stale) {
+      expect(screen.getByRole('button', { name: 'Workflows: Needs refresh' })).toBeVisible();
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Workflows' }));
+      expect(screen.getByLabelText('Declared workflow')).toHaveDisplayValue(/Delivery/);
+    }
+  });
+
   it('keeps dirty edits, metadata and undo when a received link is cancelled', async () => {
     await localEngine();
     await mountEditor(sharedModel());

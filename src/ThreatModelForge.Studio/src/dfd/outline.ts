@@ -1,4 +1,5 @@
 import { boundaryParents, declaredBoundary, rectOf, resolveBoundary } from './autosize';
+import type { DocumentDiagnostic } from './engineClient';
 import type { PageGraph } from './mapping';
 import type { DfdEdge, DfdNode, TmForgeModel } from './types';
 
@@ -409,6 +410,21 @@ export function bindWorkflowPaths(value: unknown, flows: ReviewFlow[]) {
   const guide = compactWorkflowGuide(resolveSteps(paths, byId));
   resolveEmbeddedPaths(guide, flows);
   return guide;
+}
+
+export function isWorkflowGuideWarning(item: DocumentDiagnostic) {
+  return item.code === 'input.unknown-field' && item.path === '$.workflowGuide' && item.severity === 'warning';
+}
+
+export function workflowDiagnostics(diagnostics: DocumentDiagnostic[], guide: TmForgeModel['workflowGuide'], pages: PageGraph[]) {
+  if (!guide || !diagnostics.some(isWorkflowGuideWarning)) return diagnostics;
+  try {
+    resolveEmbeddedPaths(guide, buildReviewIndex(pages).flows);
+    return diagnostics.filter(item => !isWorkflowGuideWarning(item));
+  } catch {
+    return diagnostics.map(item => isWorkflowGuideWarning(item) ? { ...item, code: 'workflow.unresolved-guide',
+      message: 'Studio could not resolve the embedded workflow guide. Open Workflows to see what needs refreshing.' } : item);
+  }
 }
 
 export function resolveEmbeddedPaths(guide: NonNullable<TmForgeModel['workflowGuide']>, flows: ReviewFlow[]): ReviewPath[] {
