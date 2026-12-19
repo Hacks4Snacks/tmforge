@@ -6,6 +6,7 @@
   "description": "Threat Model Forge Studio — the React Flow DFD canvas over the .NET engine's /v1 API. Built into the API's wwwroot by the .NET build.",
   "scripts": {
     "dev": "vite",
+    "copilot": "node scripts/copilot.mjs",
     "build": "tsc && vite build",
     "build:extension": "tsc && vite build --mode vscode",
     "preview": "vite preview",

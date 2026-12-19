@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi } from 'vitest';
-import { act, render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, renderHook, screen, fireEvent, within } from '@testing-library/react';
+import { useWalkthrough, WalkthroughBar } from './Walkthrough';
 import { useState, type ComponentProps } from 'react';
 import { ModelOutline, WorkflowLedgerPicker, WorkflowNavigator, useWorkflowReview } from './ModelOutline';
 import { buildOutline, compactWorkflowGuide, readWorkflowLedger, resolveReviewPaths, type OutlineOrder, type ReviewFlow } from './outline';
@@ -144,6 +145,87 @@ describe('ModelOutline — objects', () => {
   });
 });
 
+describe('Walkthrough playback', () => {
+  it('seeks by position, shows actual crossings and supports keyboard controls', () => {
+    const key = Symbol();
+    const { flows } = buildOutline(NODES, EDGES);
+    function Harness() {
+      const player = useWalkthrough(key, 'model', 'sheet', EDGES, undefined, true, true);
+      return player.active ? <WalkthroughBar player={player} flow={flows[player.step]} onClose={player.stop} />
+        : <button onClick={() => player.start('sheet', ['f1', 'f2'], 0)}>Play</button>;
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByText('Play'));
+    expect(screen.getByRole('status')).toHaveTextContent('Crosses TB1: Azure control plane, TB2: Cluster');
+    const slider = screen.getByRole('slider', { name: 'Walkthrough step' });
+    fireEvent.change(slider, { target: { value: '2' } });
+    expect(screen.getByRole('status')).toHaveTextContent('Step 2 of 2');
+    expect(screen.getByRole('status')).not.toHaveTextContent('Crosses');
+    const resume = screen.getByRole('button', { name: 'Resume walkthrough' });
+    fireEvent.keyDown(resume, { key: 'ArrowLeft' });
+    expect(slider).toHaveValue('1');
+    fireEvent.keyDown(resume, { key: 'Escape' });
+    expect(screen.queryByRole('region', { name: 'Flow walkthrough' })).toBeNull();
+  });
+
+  it('keeps fractional progress on pause, changes speed, handles a repeated flow and stops at the last step', () => {
+    vi.useFakeTimers();
+    try {
+      const key = Symbol();
+      const guide = {};
+      const { result } = renderHook(() => useWalkthrough(key, 'original', 'page', EDGES, guide, true, true));
+      act(() => result.current.start('page', ['f1', 'f2', 'f1'], 0));
+      act(() => vi.advanceTimersByTime(1200));
+      act(() => result.current.toggle());
+      act(() => vi.advanceTimersByTime(5000));
+      expect(result.current.step).toBe(0);
+      act(() => { result.current.setSpeed(2); result.current.toggle(); });
+      act(() => vi.advanceTimersByTime(999));
+      expect(result.current.step).toBe(0);
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current.current.id).toBe('f2');
+      act(() => vi.advanceTimersByTime(1600));
+      expect(result.current.step).toBe(2);
+      expect(result.current.current.id).toBe('f1');
+      act(() => vi.advanceTimersByTime(1600));
+      expect(result.current.complete).toBe(true);
+      expect(result.current.playing).toBe(false);
+      act(() => result.current.toggle());
+      expect(result.current.step).toBe(0);
+      act(() => result.current.seek(1, false));
+      expect(result.current.current.id).toBe('f2');
+      expect(result.current.playing).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('holds the current step when the tab is hidden, without automatically resuming', () => {
+    const key = Symbol();
+    const { result } = renderHook(() => useWalkthrough(key, 'model', 'sheet', EDGES, undefined, true, true));
+    const hidden = vi.spyOn(document, 'hidden', 'get');
+    try {
+      act(() => result.current.start('sheet', ['f1', 'f2'], 0, 1));
+      hidden.mockReturnValue(true);
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      hidden.mockReturnValue(false);
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(result.current.playing).toBe(false);
+      expect(result.current.current.id).toBe('f2');
+    } finally { hidden.mockRestore(); }
+  });
+
+  it('cancels playback when the guide, page, model or workspace changes', () => {
+    const props = { key: Symbol(), guide: {}, page: 'sheet', model: 'original', open: true };
+    const { result, rerender } = renderHook(state => useWalkthrough(state.key, state.model, state.page, EDGES, state.guide, true, state.open), { initialProps: props });
+    for (const change of [{ guide: {} }, { page: 'other' }, { key: Symbol() }, { model: 'edited' }, { open: false }]) {
+      act(() => result.current.start('sheet', ['f1', 'f2'], 0));
+      expect(result.current.playing).toBe(true);
+      rerender({ ...props, ...change });
+      rerender(props);
+      expect(result.current.active).toBeUndefined();
+    }
+  });
+});
+
 describe('WorkflowNavigator', () => {
   function NavigatorFixture({ documentKey, flows, embedded, ...props }: Omit<ComponentProps<typeof WorkflowNavigator>, 'review'> & {
     documentKey: symbol; flows: ReviewFlow[]; embedded?: TmForgeModel['workflowGuide'];
@@ -187,6 +269,16 @@ describe('WorkflowNavigator', () => {
     expect(screen.getByText('Step 1 of 1 · Arc')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Back to F96/ }));
     expect(screen.getByText('Step 2 of 2 · Site')).toBeInTheDocument();
+  });
+
+  it('holds a completed path at its declared continuation until the reader chooses it', () => {
+    const embedded = compactWorkflowGuide(resolveReviewPaths(readWorkflowLedger(ledger), flows));
+    const props = { open: true, documentKey: Symbol(), flows, embedded, selectedFlowId: null, pageId: 'Site', onJump: vi.fn() };
+    const { rerender } = render(<NavigatorFixture {...props} playback={{ path: 0, step: 1, complete: true, seek: vi.fn() }} />);
+    rerender(<NavigatorFixture {...props} />);
+    expect(props.onJump).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /^Continues on: Arc/ }));
+    expect(props.onJump).toHaveBeenCalledWith(flows[2]);
   });
 
   it('does not reuse a guide for another document or a changed endpoint', async () => {

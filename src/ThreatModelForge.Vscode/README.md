@@ -17,6 +17,12 @@ text editor to Studio.
 
 ## Create with Copilot
 
+In a trusted workspace, open a diagram and choose **Copilot** beside Studio search. Right-click an
+object or flow to ask about it, or choose **Explain** on a finding. **Edit** previews names and
+property changes; **Draft** proposes a new page from a description or text files you attach.
+Only **Accept** applies a validated proposal. Use **Undo** to reverse it. VS Code handles model
+permissions and GitHub sign-in; this panel needs no local Copilot server or CLI.
+
 With GitHub Copilot Chat enabled, use the normal **Agent** mode and invoke the bundled **tmforge-vscode** skill:
 
 > /tmforge-vscode Create a draft threat model for this service. Use the current implementation as evidence and keep unknown controls explicit.
@@ -31,7 +37,7 @@ model documents. Chat results are limited to 1 MiB; larger models remain availab
 
 Only tmforge tools check model revisions and validate edits. The skill does not restrict other Copilot tools.
 
-Set `tmforge.copilot.enabled` to `false` to disable these contributions. Studio and local analysis
+Set `tmforge.copilot.enabled` to `false` to disable the panel and these contributions. Studio and local analysis
 continue to work without Copilot. If the skill is missing, check that Copilot Chat and agent mode are
 available under your organization's policy, the workspace is trusted, and the integration is enabled.
 
@@ -111,6 +117,9 @@ does not send model contents to a separate analysis service.
 When you use Copilot, repository evidence, model content returned by tools, and findings become
 part of the conversation and may reach your selected model provider. Use only material you are
 authorized to share. Using Studio without Copilot does not send the model to that provider.
+For the embedded panel, review **Context sent to Copilot** before sending. It includes selected
+model data, any enabled conversation history and the contents of explicitly attached files.
+The panel does not run tools or scan your workspace. Chat is not stored in model files.
 
 ## Support
 

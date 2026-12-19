@@ -1,4 +1,5 @@
 import { MAX_WAYPOINTS } from './mapping';
+import { StudioIcon } from './icons';
 import { BOUNDARY_COLORS } from './outline';
 import { boundaryParents, resolveBoundary } from './autosize';
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
@@ -93,6 +94,7 @@ interface InspectorProps {
   onPlacedNameFocus?: () => void;
   onRenameNode: (id: string, label: string) => void;
   onRenameEdge: (id: string, label: string) => void;
+  onPlayFlow?: (id: string) => void;
   onResetLabelAnchor?: (id: string) => void;
   onSetBend?: (id: string, offset: { x: number; y: number } | undefined) => void;
   onAddWaypoint?: (id: string) => void;
@@ -427,6 +429,9 @@ export function Inspector(props: InspectorProps) {
             />
           </label>
         )}
+        {single && props.onPlayFlow && <button type="button" className="btn walk-start" onClick={() => props.onPlayFlow?.(single.id)}>
+          <StudioIcon name="play" />Play flow
+        </button>}
         {single && props.onSetBend && <div className="inspector-field">
           <span>Line routing</span>
           <div className="edge-anchor-setting"><span>{pointCount ? `${pointCount} waypoint${pointCount === 1 ? '' : 's'}` : single.data?.bendOffset == null ? 'Automatic'

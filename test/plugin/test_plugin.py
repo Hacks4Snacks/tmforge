@@ -25,7 +25,7 @@ from urllib.parse import SplitResult, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins" / "tmforge"
-SKILL = PLUGIN / "skills" / "threat-modeling"
+SKILL = PLUGIN / "skills" / "strider-threat-modeling"
 SCRIPTS = SKILL / "scripts"
 
 layout_spec = importlib.util.spec_from_file_location(
@@ -134,19 +134,29 @@ class PluginTests(unittest.TestCase):
         )
 
     def test_agent_and_skills_are_discoverable(self):
-        agents = list((PLUGIN / "com.github.copilot" / "agents").glob("*.agent.md"))
-        self.assertEqual([path.name for path in agents], ["strider.agent.md"])
-        agent = agents[0].read_text(encoding="utf-8")
+        agents = {
+            path.name: path
+            for path in (PLUGIN / "com.github.copilot" / "agents").glob("*.agent.md")
+        }
+        self.assertEqual(
+            agents.keys(), {"strider.agent.md", "strider-reviewer.agent.md"}
+        )
+        agent = agents["strider.agent.md"].read_text(encoding="utf-8")
         frontmatter = agent.split("---", 2)[1]
         self.assertIn("name: Strider\n", frontmatter)
         self.assertNotRegex(frontmatter, r"(?m)^(target|id|skills):")
-        self.assertIn("tools: [read, search, execute, edit, todo]", frontmatter)
+        self.assertIn(
+            "tools: [read, search, execute, edit, todo, skill, ask_user, agent]",
+            frontmatter,
+        )
+        reviewer = agents["strider-reviewer.agent.md"].read_text(encoding="utf-8")
+        self.assertIn("tools: [read, search]\n", reviewer.split("---", 2)[1])
         skills = sorted((PLUGIN / "skills").glob("*/SKILL.md"))
         self.assertEqual(
             [path.parent.name for path in skills],
-            ["threat-modeling", "threat-modeling-tmforge"],
+            ["strider-threat-modeling", "threat-modeling-tmforge"],
         )
-        for path in [*agents, *skills]:
+        for path in [*agents.values(), *skills]:
             with self.subTest(path=path.relative_to(PLUGIN)):
                 text = path.read_text(encoding="utf-8")
                 self.assertTrue(text.startswith("---\n"))
@@ -164,6 +174,11 @@ class PluginTests(unittest.TestCase):
         skill_roots = [
             path.parent.resolve() for path in (PLUGIN / "skills").glob("*/SKILL.md")
         ]
+        unlisted = {
+            guide
+            for root in skill_roots
+            for guide in (root / "references").rglob("*.md")
+        }
         for path in PLUGIN.rglob("*.md"):
             # A skill's assets must be self-contained, not merely inside the plugin.
             link_root = next(
@@ -184,6 +199,9 @@ class PluginTests(unittest.TestCase):
                         f"{link} leaves its resource root: {link_root}",
                     )
                     self.assertTrue(target.exists(), str(target))
+                    if path.name == "SKILL.md":
+                        unlisted.discard(target)
+        self.assertFalse(unlisted, f"Guides missing from SKILL.md: {unlisted}")
 
     def test_payload_has_no_binaries_caches_or_symlinks(self):
         forbidden = {
@@ -270,10 +288,129 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(
                 [path.name for path in Path(directory).iterdir()], ["report.md"]
             )
-            self.assertNotIn(
-                "analysis.example.json", report.read_text(encoding="utf-8")
+            content = report.read_text(encoding="utf-8")
+            self.assertNotIn("analysis.example.json", content)
+            self.assertNotIn("data-flow.md", content)
+            self.assertNotIn("```mermaid", content)
+            self.assertIn("Enter Service boundary (TB1) [authority]", content)
+            self.assertIn("## Architecture Reconciliation", content)
+            self.assertIn("## Security Guarantees", content)
+            self.assertIn("**Guarantee at stake:**", content)
+            self.assertIn("**Unresolved cells: 4.**", content)
+            self.assertIn("[Submit request (F1)](#flow-f1)", content)
+
+
+class AccuracyBenchmarkTests(unittest.TestCase):
+    def benchmark(self, *args: str, error: str | None = None):
+        result = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "test/plugin/score_accuracy.py"), *args],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        (self.root / "key.json").write_text(
+            '{"G1":"Integrity of the request","G2":"Retention of the response"}',
+            encoding="utf-8",
+        )
+        for name in ("A", "B"):
+            run = self.root / name
+            run.mkdir()
+            (run / "analysis.json").write_bytes(
+                (SKILL / "assets/analysis.example.json").read_bytes()
             )
-            self.assertNotIn("data-flow.md", report.read_text(encoding="utf-8"))
+            (run / "run.json").write_text(
+                '{"model":"same","prompt":"same","sources":"rev1","tools":"same","budget":100}',
+                encoding="utf-8",
+            )
+            review = self.benchmark("ballot", name)
+            review["architecture"] = dict.fromkeys(review["architecture"], "supported")
+            review["findings"]["EXAMPLEREQUE-T-001"] = (
+                "G1" if name == "A" else "unmatched"
+            )
+            review["controls"]["EXAMPLEREQUE-T-001:1"] = "not-credited"
+            if name == "B":
+                review["architecture"]["F1"] = "unsupported"
+                review["controls"]["EXAMPLEREQUE-T-001:1"] = "unsupported"
+            (run / "review.json").write_text(json.dumps(review), encoding="utf-8")
+        self.compare = ("compare", "key.json", "--inline", "A", "--references", "B")
+
+    def test_scores_evidence_separately_from_finding_matches(self):
+        result = self.benchmark(*self.compare)
+        a, b = result["inline"]["pooled"], result["references"]["pooled"]
+        self.assertEqual((a["precision"], a["recall"]), (1, 0.5))
+        self.assertEqual(a["creditedControls"], 0)
+        self.assertEqual((b["precision"], b["recall"]), (0, 0))
+        self.assertEqual(
+            (b["unsupportedArchitecture"], b["incorrectControlCredits"]), (1, 1)
+        )
+        self.assertNotIn("architectureRecall", a)
+
+    def test_architecture_recall_counts_omissions_and_checks_flow_direction(self):
+        key_path = self.root / "key.json"
+        architecture = {
+            "caller": {"kind": "actor", "description": "Person submitting data"},
+            "api": {"kind": "component", "description": "Request handler"},
+            "service": {"kind": "boundary", "description": "Service authority"},
+            "submit": {
+                "kind": "flow",
+                "description": "Submitted data",
+                "source": "caller",
+                "target": "api",
+            },
+        }
+        key = {
+            "findings": json.loads(key_path.read_bytes()),
+            "architecture": architecture,
+        }
+        key_path.write_text(json.dumps(key), encoding="utf-8")
+        path = self.root / "A/review.json"
+        review = json.loads(path.read_bytes())
+        review["architecture"].update(A1="caller", P1="api", TB1="service", F1="submit")
+        path.write_text(json.dumps(review), encoding="utf-8")
+        result = self.benchmark(*self.compare)
+        self.assertEqual(result["inline"]["pooled"]["architectureRecall"], 1)
+        trial = result["references"]["trials"][0]
+        self.assertEqual(trial["missingArchitectureIds"], sorted(architecture))
+        for kind in ("Actors", "Components", "Boundaries", "Flows"):
+            self.assertEqual(trial[f"missing{kind}"], 1)
+        self.assertEqual(trial["unsupportedArchitecture"], 1)
+        architecture["submit"].update(source="api", target="caller")
+        key_path.write_text(json.dumps(key), encoding="utf-8")
+        self.benchmark(*self.compare, error="directed endpoints do not match")
+        review["architecture"]["F1"] = "service"
+        path.write_text(json.dumps(review), encoding="utf-8")
+        self.benchmark(*self.compare, error="wrong architecture kind")
+
+    def test_rejects_ungraded_and_stale_reviews(self):
+        path = self.root / "B/review.json"
+        review = json.loads(path.read_text(encoding="utf-8"))
+        review["architecture"]["P1"] = None
+        path.write_text(json.dumps(review), encoding="utf-8")
+        self.benchmark(*self.compare, error="invalid grade for architecture.P1")
+        ledger = self.root / "B/analysis.json"
+        ledger.write_bytes(
+            ledger.read_bytes().replace(b"Request handler", b"Other handler")
+        )
+        self.benchmark(*self.compare, error="not for this ledger revision")
+
+    def test_rejects_different_experimental_conditions(self):
+        path = self.root / "B/run.json"
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        settings["sources"] = "rev2"
+        path.write_text(json.dumps(settings), encoding="utf-8")
+        self.benchmark(*self.compare, error="run settings differ")
 
 
 class SidecarWriteTests(unittest.TestCase):
@@ -501,6 +638,42 @@ class SidecarWriteTests(unittest.TestCase):
         self.assertIn("ID: Name", missing[0])
         self.assertIn("ID Name", missing[0])
         self.assertNotIn("unparsed", missing[0])
+
+    def test_name_labelled_suppression_targets_keep_the_whole_name(self) -> None:
+        name = "F5 load balancer (edge)"
+        files = {
+            "model.tm7": "fixture",
+            "justifications.json": json.dumps({"TM1014": {name: "Evidenced posture."}}),
+            "analyzer.txt": "model.tm7: Warning TM1014: Diagram 1: Data store "
+            f"[{name} (Generic Data Store) ID=ba30dd09-8f8f-5d2e-aa29-fb85377fb829] "
+            "stores data.\n",
+        }
+        for filename, content in files.items():
+            (self.package / filename).write_text(content, encoding="utf-8")
+        arguments = [
+            "generate_suppressions.py",
+            str(self.package / "model.tm7"),
+            str(self.package / "justifications.json"),
+            "--analyzer-output",
+            str(self.package / "analyzer.txt"),
+        ]
+        for style, code in ((["--label-style", "name"], 0), ([], 1)):
+            output, errors = io.StringIO(), io.StringIO()
+            with (
+                self.subTest(style=style),
+                patch.object(sys, "argv", arguments + style),
+                redirect_stdout(output),
+                redirect_stderr(errors),
+            ):
+                self.assertEqual(self.writer.main(), code, errors.getvalue())
+                if code:
+                    # Read as "ID Name", the leading token is dropped from the lookup.
+                    self.assertIn("TM1014 on 'load balancer (edge)'", errors.getvalue())
+                    self.assertFalse(self.sidecar.exists())
+                else:
+                    written = json.loads(self.sidecar.read_text(encoding="utf-8"))
+                    self.assertEqual(len(written["files"][0]["suppressions"]), 1)
+                    self.sidecar.unlink()
 
     def test_unparsed_diagnostics_never_publish_a_sidecar(self) -> None:
         diagnostic = (
@@ -898,6 +1071,29 @@ class NestedBoundaryTests(unittest.TestCase):
         report = self.check()
         self.assertTrue(report["ok"], report["failures"])
 
+    def test_unbounded_actor_cannot_be_drawn_inside_a_boundary(self) -> None:
+        self.ledger["elements"].append({"id": "caller", "boundaryIds": []})
+        caller = {"left": 20, "top": 20, "width": 30, "height": 30}
+        self.geometry["elements"]["caller"] = caller
+        self.assertIn(
+            "element caller overlaps boundary outer it does not belong to",
+            self.check()["failures"],
+        )
+        caller["left"] = 650
+        self.assertTrue(self.check()["ok"])
+
+    def test_native_page_must_show_the_declared_containment_chain(self) -> None:
+        del self.geometry["boundaries"]["middle"]
+        self.assertIn(
+            "boundary inner has no ancestor middle on this page",
+            self.check()["failures"],
+        )
+        del self.geometry["boundaries"]["inner"]
+        self.assertIn(
+            "element worker has no boundary inner on this page",
+            self.check()["failures"],
+        )
+
     def test_skinny_boundary_warns_even_when_the_canvas_is_balanced(self) -> None:
         self.geometry = {
             "boundaries": {
@@ -1125,6 +1321,8 @@ class PackageContractTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
+        # The mock native inventory below uses the original ID-prefixed convention.
+        self.document.pop("labelStyle")
         self.outputs: dict[str, Any] = {}
         for kind, ledger_kind in (
             ("boundaries", "boundaries"),
@@ -1159,6 +1357,161 @@ class PackageContractTests(unittest.TestCase):
         return self.verifier.model_inventory_check(
             self.document, {"model.tm7": self.outputs}
         )
+
+    def test_inventory_requires_a_single_disposition_and_material_mappings(
+        self,
+    ) -> None:
+        for change, expected in (
+            ({"excluded": "Already represented"}, "exactly one alternative"),
+            ({"targetIds": ["F99"]}, "unknown architecture targets"),
+            ({"targetIds": ["P1", "F1"]}, "missing mappings for material architecture"),
+            ({"evidenceIds": ["E999"]}, "unknown evidence ids"),
+        ):
+            with self.subTest(change=change):
+                document = copy.deepcopy(self.document)
+                document["inventory"][0].update(change)
+                errors = self.verifier.validate_document(document)
+                self.assertIn(expected, "; ".join(errors))
+        del self.document["inventory"][1]["unknownId"]
+        self.assertIn(
+            "exactly one alternative",
+            "; ".join(self.verifier.validate_document(self.document)),
+        )
+
+    def test_guarantee_must_have_support_and_a_related_assessment(self) -> None:
+        guarantee = self.document["guarantees"][0]
+        for change, expected in (
+            ({"threatIds": ["EXAMPLEREQUE-T-099"]}, "unknown threat id"),
+            ({"targetIds": ["A1"]}, "no target in common"),
+            ({"threatIds": []}, "missing required fields: ['rationale']"),
+        ):
+            with self.subTest(change=change):
+                document = copy.deepcopy(self.document)
+                document["guarantees"][0].update(change)
+                self.assertIn(
+                    expected, "; ".join(self.verifier.validate_document(document))
+                )
+        guarantee.update(
+            threatIds=[], rationale="The guarantee concerns an excluded response."
+        )
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        self.document["evidence"][2]["type"] = "assumption"
+        self.assertIn(
+            "guarantees.G001: assumptions alone",
+            "; ".join(self.verifier.validate_document(self.document)),
+        )
+
+    def test_unresolved_coverage_requires_a_real_unknown_and_no_finding(self) -> None:
+        for change, expected in (
+            ({"unknownId": "U999"}, "must reference an unknown"),
+            ({"threatIds": ["EXAMPLEREQUE-T-001"]}, "threatIds: must equal []"),
+            ({"disposition": "not-applicable"}, "only unresolved coverage"),
+        ):
+            with self.subTest(change=change):
+                document = copy.deepcopy(self.document)
+                document["coverage"][0].update(change)
+                self.assertIn(
+                    expected, "; ".join(self.verifier.validate_document(document))
+                )
+        missing = copy.deepcopy(self.document)
+        del missing["coverage"][0]["unknownId"]
+        self.assertIn(
+            "coverage[0]: missing required fields: ['unknownId']",
+            self.verifier.validate_document(missing),
+        )
+        self.document["assumptions"][0]["kind"] = "assumption"
+        errors = "; ".join(self.verifier.validate_document(self.document))
+        for owner in ("scope.inputs.SI003", "inventory[1]", "coverage[0](F1,S)"):
+            self.assertIn(f"{owner}: unknownId U001 must reference an unknown", errors)
+        self.document["assumptions"][0]["kind"] = "unknown"
+        self.document["coverage"][1].update(
+            disposition="unresolved", threatIds=[], unknownId="U001"
+        )
+        self.assertIn(
+            "contradicted by threats",
+            "; ".join(self.verifier.validate_document(self.document)),
+        )
+
+    def test_nested_transitions_respect_shared_ancestors_and_exemptions(self) -> None:
+        self.document["boundaries"].extend(
+            [
+                {
+                    **self.document["boundaries"][0],
+                    "id": "TB2",
+                    "name": "Worker",
+                    "parentId": "TB1",
+                },
+                {
+                    "id": "TB3",
+                    "name": "Origin host",
+                    "axis": "host",
+                    "evidenceIds": ["E001"],
+                },
+                {
+                    "id": "TB4",
+                    "name": "Volume",
+                    "axis": "network-namespace",
+                    "evidenceIds": ["E001"],
+                },
+            ]
+        )
+        self.document["inventory"][0]["targetIds"].extend(["TB2", "TB3", "TB4"])
+        source, target = self.document["elements"]
+        source["boundaryIds"] = ["TB1", "TB3"]
+        target["boundaryIds"] = ["TB2", "TB1", "TB4"]
+        self.document["flows"][0]["crossingExemptions"] = [
+            {
+                "boundaryId": "TB4",
+                "rationale": "Projected file",
+                "evidenceIds": ["E001"],
+            }
+        ]
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        report = self.verifier.render_documents(self.document)["data-flow.md"]
+        self.assertIn("Leave Origin host (TB3) [host]", report)
+        self.assertIn("Enter Worker (TB2) [authority]", report)
+        self.assertNotRegex(report, r"(Enter|Leave) (Service boundary|Volume)")
+        self.assertIn(
+            "Exempt: Volume (TB4) [network-namespace]: Projected file (E001)", report
+        )
+        for memberships in (["TB2", "TB4"], ["TB1", "TB2", "TB4"]):
+            target["boundaryIds"] = memberships
+            self.assertIn(
+                "include parent TB1 after TB2",
+                "; ".join(self.verifier.validate_document(self.document)),
+            )
+        self.document["boundaries"][0]["parentId"] = "TB2"
+        self.assertIn(
+            "cyclic parent hierarchy",
+            "; ".join(self.verifier.validate_document(self.document)),
+        )
+
+    def test_legacy_package_parity_is_exact_and_read_only_until_render(self) -> None:
+        renderer = sys.modules[self.verifier.render_documents.__module__]
+        document = self.document
+        del document["inventory"], document["guarantees"]
+        document["scope"]["inputs"].pop()
+        document["scope"]["mode"] = "analyze"
+        document["scope"]["ownershipDecision"]["action"] = "analysis-only"
+        for cell in document["coverage"]:
+            if cell.pop("unknownId", None):
+                cell["disposition"] = "not-applicable"
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory).resolve()
+            ledger = package / "analysis.json"
+            ledger.write_text(json.dumps(document), encoding="utf-8")
+            reports = renderer.render_documents(document)
+            old = renderer.render_data_flow(document, ledger.name, legacy=True)
+            self.assertIn("```mermaid", old)
+            renderer.write_documents({**reports, "data-flow.md": old}, package)
+            flow = package / "data-flow.md"
+            self.assertTrue(self.verifier.verify_package(package)["valid"])
+            self.assertEqual(flow.read_bytes(), old.encode())
+            flow.write_bytes(old.replace("N_A1 -->", "N_P1 -->").encode())
+            self.assertFalse(self.verifier.verify_package(package)["valid"])
+            renderer.write_documents(reports, package)
+            self.assertNotIn(b"```mermaid", flow.read_bytes())
+            self.assertTrue(self.verifier.verify_package(package)["valid"])
 
     def test_workflow_paths_render_connected_branches_in_both_reports(self) -> None:
         self.document["elements"].append(
@@ -1200,6 +1553,13 @@ class PackageContractTests(unittest.TestCase):
             {"name": "Forward", "flowIds": ["F3", "F1"], "evidenceIds": ["E001"]},
             {"name": "Reject", "flowIds": ["F3", "F2"], "evidenceIds": ["E001"]},
         ]
+        self.document["inventory"].append(
+            {
+                "name": "Gateway",
+                "evidenceIds": ["E001"],
+                "targetIds": ["X1", "F2", "F3"],
+            }
+        )
         self.assertEqual(self.verifier.validate_document(self.document), [])
         renderer = sys.modules[self.verifier.render_documents.__module__]
         rendered = self.verifier.render_documents(self.document)
@@ -1207,39 +1567,18 @@ class PackageContractTests(unittest.TestCase):
             self.document, "analysis.json", standalone=True
         )
         data_flow = rendered["data-flow.md"]
-        self.assertEqual(
-            [line.strip() for line in data_flow.splitlines() if " -->|" in line],
-            [
-                'N_X1 -->|"F1: Forward request"| N_P1',
-                'N_X1 -->|"F2: Reject request"| N_A1',
-                'N_A1 -->|"F3: Receive request"| N_X1',
-            ],
-        )
         self.assertIn("./data-flow.md#workflow-paths", rendered["threat-model.md"])
         self.assertNotIn("data-flow.md", standalone)
         for report in (data_flow, standalone):
-            blocks = re.findall(
-                r"```mermaid\nsequenceDiagram\n(.*?)```", report, re.DOTALL
-            )
-            self.assertEqual(len(blocks), 2)
-            self.assertEqual(report.count("  autonumber\n"), 2)
-            self.assertEqual(
-                [
-                    [line.strip() for line in block.splitlines() if "->>" in line]
-                    for block in blocks
-                ],
-                [
-                    [
-                        "N_A1->>N_X1: F3 - Receive request",
-                        "N_X1->>N_P1: F1 - Forward request",
-                    ],
-                    [
-                        "N_A1->>N_X1: F3 - Receive request",
-                        "N_X1->>N_A1: F2 - Reject request",
-                    ],
-                ],
-            )
-            self.assertNotIn("participant N_P1", blocks[1])
+            self.assertNotIn("```mermaid", report)
+            paths = report.split("## Workflow Paths\n")[1].split("\n## ")[0]
+            forward, reject = paths.split("### Reject")
+            self.assertEqual(re.findall(r"#flow-(f\d+)", forward), ["f3", "f1"])
+            self.assertEqual(re.findall(r"#flow-(f\d+)", reject), ["f3", "f2"])
+            self.assertIn("Caller -> Gateway", forward)
+            self.assertIn("Gateway -> Request handler", forward)
+            self.assertIn("Gateway -> Caller", reject)
+            self.assertNotIn("Gateway -> Request handler", reject)
 
     def test_workflow_paths_resolve_stable_ids_and_validate_each_handoff(self) -> None:
         self.use_local_flow_numbers()
@@ -1248,11 +1587,12 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual(self.verifier.validate_document(self.document), [])
         rendered = self.verifier.render_documents(self.document)["data-flow.md"]
         self.assertIn("### PG2: Build / Publish\n\nEvidence: E001", rendered)
-        self.assertIn("N_X2->>N_X3: F1 - Build records", rendered)
-        self.assertNotIn("N_A1->>N_P1", rendered)
+        path_text = rendered.split("## Workflow Paths\n")[1]
+        self.assertIn("Build sender -> Build receiver", path_text)
+        self.assertNotIn("Caller -> Request handler", path_text)
         self.document["evidence"].append(
             {
-                "id": "E003",
+                "id": "E004",
                 "type": "assumption",
                 "reference": "review",
                 "claim": "Unconfirmed order",
@@ -1264,7 +1604,7 @@ class PackageContractTests(unittest.TestCase):
             ([], ["E001"], "flowIds: must have at least 1 items"),
             (["F9"], [], "evidenceIds: must have at least 1 items"),
             (["F9"], ["E999"], "unknown evidence ids"),
-            (["F9"], ["E003"], "assumptions alone"),
+            (["F9"], ["E004"], "assumptions alone"),
         ):
             with self.subTest(steps=steps, evidence=refs):
                 path.update(flowIds=steps, evidenceIds=refs)
@@ -1299,7 +1639,7 @@ class PackageContractTests(unittest.TestCase):
             self.assertIn(f"{label}: [Build / Publish](#path-2) (E001)", data_flow)
             self.assertIn("[Build](#sheet-pg2)", data_flow)
             self.assertIn("[Publish · 1](#path-2-step-1)", data_flow)
-            self.assertIn("[F9](#flow-f9)", data_flow)
+            self.assertIn("[Build records (F9)](#flow-f9)", data_flow)
             for anchor in ("sheet-pg2", "path-2", "path-2-step-1", "flow-f9"):
                 self.assertEqual(data_flow.count(f'id="{anchor}"'), 1)
             self.assertIn(
@@ -1362,14 +1702,15 @@ class PackageContractTests(unittest.TestCase):
     def test_workflow_paths_distinguish_legacy_from_no_evidenced_path(self) -> None:
         self.document.pop("workflowPaths")
         legacy = self.verifier.render_documents(self.document)["data-flow.md"]
-        self.assertIn("## Primary Workflow Sequence", legacy)
-        self.assertIn("N_A1->>N_P1: F1 - Submit request", legacy)
+        self.assertNotIn("## Workflow Paths", legacy)
+        self.assertNotIn("## Primary Workflow Sequence", legacy)
+        self.assertNotIn("```mermaid", legacy)
         self.document["workflowPaths"] = []
         self.assertEqual(self.verifier.validate_document(self.document), [])
         rendered = self.verifier.render_documents(self.document)["data-flow.md"]
         self.assertIn("No evidenced workflow path was identified.", rendered)
-        self.assertNotIn("sequenceDiagram", rendered)
-        self.assertIn('N_A1 -->|"F1: Submit request"| N_P1', rendered)
+        self.assertNotIn("```mermaid", rendered)
+        self.assertIn("Caller -> Request handler", rendered)
 
     def use_local_flow_numbers(self) -> None:
         self.document.pop("workflowPaths", None)
@@ -1440,6 +1781,9 @@ class PackageContractTests(unittest.TestCase):
 
     def use_local_object_numbers(self) -> None:
         self.use_local_flow_numbers()
+        self.document["inventory"].append(
+            {"name": "Build", "evidenceIds": ["E001"], "targetIds": ["TB9"]}
+        )
         self.document["boundaries"].append(
             {
                 **self.document["boundaries"][0],
@@ -1517,9 +1861,7 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual(errors, [])
         rendered = self.verifier.render_documents(self.document)
         data_flow = rendered["data-flow.md"]
-        self.assertIn('N_P9["P1: Build process [process]"]', data_flow)
-        self.assertIn("participant N_P9 as P1 - Build process", data_flow)
-        self.assertIn('B_TB9["TB1: Build boundary"]', data_flow)
+        self.assertNotIn("```mermaid", data_flow)
         for pattern in (
             r"\|\s*PG2\s*\|\s*P1\s*\|\s*P9\s*\|\s*Build process\s*\|",
             r"\|\s*PG2\s*\|\s*TB1\s*\|\s*TB9\s*\|\s*Build boundary\s*\|",
@@ -1622,8 +1964,8 @@ class PackageContractTests(unittest.TestCase):
         self.assertEqual(errors, [])
         rendered = self.verifier.render_documents(self.document)
         data_flow = rendered["data-flow.md"]
-        self.assertIn('N_X2 -->|"F1: Build records"| N_X3', data_flow)
-        self.assertIn("N_X2->>N_X3: F1 - Build records", data_flow)
+        self.assertIn("Build sender -> Build receiver", data_flow)
+        self.assertIn("[Build](#sheet-pg2)", data_flow)
         self.assertNotIn("F9: Build records", data_flow)
         self.assertRegex(
             data_flow, r"\|\s*PG2\s*\|\s*F1\s*\|\s*F9\s*\|\s*Build records\s*\|"
@@ -1758,6 +2100,20 @@ class PackageContractTests(unittest.TestCase):
             "revision": "fixture-revision",
             "date": "2026-09-23",
         }
+        self.assertIn(
+            "verified lifecycle cannot have unresolved coverage",
+            "; ".join(self.verifier.validate_document(self.document)),
+        )
+        self.document["scope"]["exclusions"].append(
+            "Caller attribution is out of scope."
+        )
+        for cell in self.document["coverage"]:
+            if cell["disposition"] == "unresolved":
+                del cell["unknownId"]
+                cell.update(
+                    disposition="not-applicable",
+                    rationale="The revised scope explicitly excludes caller attribution.",
+                )
         self.assertEqual(self.verifier.validate_document(self.document), [])
         report = self.verifier.render_documents(self.document)["threat-model.md"]
         self.assertRegex(report, r"(?m)^\|\s*Revision\s*\|\s*Date\s*\|$")
@@ -1780,6 +2136,156 @@ class PackageContractTests(unittest.TestCase):
                     self.assertTrue(
                         any("bare phrase" in error for error in errors), errors
                     )
+
+    def use_name_labels(self) -> None:
+        self.use_local_flow_numbers()
+        self.document["labelStyle"] = "name"
+        for flow in self.document["flows"]:
+            del flow["displayId"]
+        for kind, ledger_kind, alias_key in (
+            ("boundaries", "boundaries", "boundary-aliases"),
+            ("components", "elements", "component-aliases"),
+            ("flows", "flows", "flow-aliases"),
+        ):
+            names = {
+                item["id"].lower(): item["name"] for item in self.document[ledger_kind]
+            }
+            for item in self.outputs[kind]["items"]:
+                item["Name"] = names[item["ID"]]
+            self.outputs[alias_key] = {key: key.upper() for key in names}
+
+    def test_name_labels_need_distinct_names_per_page_and_no_display_ids(self) -> None:
+        self.use_name_labels()
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        receiver = self.document["elements"][-1]
+        submit, build = self.document["flows"]
+        # Another page is another diagram, so a name may repeat there.
+        receiver["name"], build["name"] = "Caller", "Submit request"
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        receiver["name"] = " build  SENDER "
+        self.document["flows"].append(
+            {
+                **build,
+                "id": "F10",
+                "name": "submit REQUEST",
+                "sourceId": "X3",
+                "targetId": "X2",
+            }
+        )
+        submit["displayId"] = "F1"
+        errors = self.verifier.validate_document(self.document)
+        for expected in (
+            "elements.X3: name ' build  SENDER ' is already used by X2",
+            "flows.F10: name 'submit REQUEST' is already used by F9",
+            'flows.F1: displayId is not used when labelStyle is "name"',
+        ):
+            self.assertTrue(any(error.startswith(expected) for error in errors), errors)
+        self.document["labelStyle"] = "names"
+        self.assertEqual(
+            self.verifier.validate_document(self.document),
+            ["labelStyle: must be one of ['id-and-name', 'name']"],
+        )
+
+    def test_name_labels_render_names_before_ids_and_map_their_pages(self) -> None:
+        self.use_name_labels()
+        rendered = self.verifier.render_documents(self.document)
+        data_flow, report = rendered["data-flow.md"], rendered["threat-model.md"]
+        for expected in (
+            "Enter Service boundary (TB1) [authority]",
+            "Caller -> Request handler",
+            "Build sender -> Build receiver",
+            '<a id="sheet-pg2"></a>Build',
+            '<a id="flow-f9"></a>Build records',
+        ):
+            self.assertIn(expected, data_flow)
+        self.assertNotRegex(data_flow + report, r"\b(?:TB|DS|PG|[AFPX])\d+(?::| -) ")
+        for document, cells in (
+            (
+                data_flow,
+                "Build|Build records|F9|Build sender (X2)|Build receiver (X3)"
+                "|Request data (AS1)",
+            ),
+            (data_flow, "Runtime|Request handler|P1|process|Service boundary (TB1)"),
+            (report, "Request handler (P1)|Spoofing"),
+            (report, "Submit request (F1), Request handler (P1)"),
+        ):
+            row = r"\s*\|\s*".join(re.escape(cell) for cell in cells.split("|"))
+            self.assertRegex(document, rf"\|\s*{row}\s*\|")
+        del self.document["labelStyle"]
+        self.assertEqual(
+            self.verifier.render_documents(
+                {**self.document, "labelStyle": "id-and-name"}
+            ),
+            self.verifier.render_documents(self.document),
+        )
+
+    def test_name_labelled_models_match_by_alias_and_whole_name(self) -> None:
+        self.use_name_labels()
+        self.assertEqual(self.check()["status"], "pass", self.check())
+        baseline = copy.deepcopy(self.outputs)
+        for alias_key in ("boundary-aliases", "component-aliases", "flow-aliases"):
+            with self.subTest(alias_key=alias_key):
+                self.outputs = copy.deepcopy(baseline)
+                self.outputs[alias_key] = {}
+                self.assertEqual(self.check()["status"], "fail")
+        for kind, name in (
+            ("boundaries", "TB1: Service boundary"),
+            ("components", "A1: Caller"),
+            ("flows", "Submit requests"),
+        ):
+            with self.subTest(kind=kind):
+                self.outputs = copy.deepcopy(baseline)
+                self.outputs[kind]["items"][0]["Name"] = name
+                self.assertIn("name differs", self.check()["detail"])
+
+    def test_package_verdict_reads_aliases_for_a_name_labelled_model(self) -> None:
+        self.document["labelStyle"] = "name"
+        names: dict[str, str] = {}
+        for kind in ("boundaries", "components", "flows"):
+            for item in self.outputs[kind]["items"]:
+                item["Name"] = names[item["ID"]] = item["Name"].partition(": ")[2]
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory).resolve()
+            (package / "analysis.json").write_text(
+                json.dumps(self.document), encoding="utf-8"
+            )
+            (package / "model.tm7").write_text("mock model, not XML", encoding="utf-8")
+            (package / "model.tm.evidence.json").write_text(
+                json.dumps({"state": "draft"}), encoding="utf-8"
+            )
+            self.verifier.write_documents(
+                self.verifier.render_documents(self.document), package
+            )
+
+            def run(
+                command: list[str], allowed: set[int], timeout: int
+            ) -> tuple[str, None]:
+                if command[1] in {"--version", "render"}:
+                    return "fixture", None
+                data: dict[str, Any] = {"threats": []}
+                if command[1] == "list":
+                    data = self.outputs.get(command[2], {"items": []})
+                if command[1] == "show":
+                    identifier = command[command.index("--id") + 1]
+                    data = {
+                        "id": identifier,
+                        "name": names[identifier],
+                        "properties": {"Alias": identifier.upper()},
+                    }
+                return json.dumps({"data": data}), None
+
+            with patch.object(self.verifier, "run_process", side_effect=run):
+                report = self.verifier.verify_package(package, ["mock-tmforge"])
+            self.assertTrue(report["valid"], report)
+            self.assertEqual(report["inventory"]["unresolvedCoverage"], 4)
+            self.assertIn(
+                "coverage.unresolved",
+                [
+                    item["name"]
+                    for item in report["checks"]
+                    if item["status"] == "warning"
+                ],
+            )
 
     def test_optional_pages_preserve_single_page_ledgers(self) -> None:
         self.assertEqual(self.verifier.validate_document(self.document), [])
@@ -1907,6 +2413,8 @@ class PackageContractTests(unittest.TestCase):
             ("scope",),
             ("scope", "inputs", 0),
             ("scope", "ownershipDecision"),
+            ("inventory", 0),
+            ("guarantees", 0),
             ("evidence", 0),
             ("boundaries", 0),
             ("elements", 0),
@@ -1968,7 +2476,9 @@ class PackageContractTests(unittest.TestCase):
         self.outputs["diagrams"]["items"][1]["connectorCount"] = 1
         self.assertIn("page differs from ledger", self.check()["detail"])
 
-    def test_rendered_diagrams_do_not_join_objects_from_different_pages(self) -> None:
+    def test_page_inventory_keeps_an_isolated_page_without_inventing_a_path(
+        self,
+    ) -> None:
         self.document.pop("workflowPaths")
         self.document["pages"] = [
             {"id": "PG1", "name": "Runtime"},
@@ -1989,15 +2499,13 @@ class PackageContractTests(unittest.TestCase):
         )
         original = copy.deepcopy(self.document)
         rendered = self.verifier.render_documents(self.document)["data-flow.md"]
-        diagrams = re.findall(
-            r"```mermaid\nflowchart LR\n(.*?)```", rendered, re.DOTALL
+        pages = rendered.split("## Diagram Pages\n")[1].split("\n## ")[0]
+        self.assertNotIn(
+            "X99", next(line for line in pages.splitlines() if "Runtime" in line)
         )
-        self.assertEqual(len(diagrams), 2)
-        self.assertNotIn("N_X99", diagrams[0])
-        self.assertIn("N_X99", diagrams[1])
-        self.assertNotIn("-->", diagrams[1])
-        self.assertEqual(rendered.count("sequenceDiagram"), 2)
-        self.assertIn("## Diagram Pages", rendered)
+        self.assertRegex(pages, r"Build\s*\|\s*None\s*\|\s*X99\s*\|\s*None\s*\|")
+        self.assertNotIn("## Workflow Paths", rendered)
+        self.assertNotIn("```mermaid", rendered)
         self.assertEqual(self.document, original)
         self.assertEqual(
             self.verifier.render_documents(self.document)["data-flow.md"], rendered
@@ -2021,10 +2529,24 @@ class PackageContractTests(unittest.TestCase):
     def test_local_object_labels_round_trip_through_real_tmforge(self) -> None:
         self.check_multi_page_round_trip(local_numbering=True, local_objects=True)
 
+    @unittest.skipUnless(
+        os.environ.get("TMFORGE_PLUGIN_TEST_CLI"), "opt-in real CLI round trip"
+    )
+    def test_name_labels_round_trip_through_real_tmforge(self) -> None:
+        self.check_multi_page_round_trip(local_numbering=False, named=True)
+
     def check_multi_page_round_trip(
-        self, local_numbering: bool, local_objects: bool = False
+        self, local_numbering: bool, local_objects: bool = False, named: bool = False
     ) -> None:
         invocation = shlex.split(os.environ["TMFORGE_PLUGIN_TEST_CLI"])
+        if named:
+            self.document["labelStyle"] = "name"
+
+        def label(item: dict[str, Any]) -> str:
+            if named:
+                return item["name"]
+            return f"{item.get('displayId', item['id'])}: {item['name']}"
+
         if local_objects:
             self.use_local_object_numbers()
         elif local_numbering:
@@ -2074,14 +2596,14 @@ class PackageContractTests(unittest.TestCase):
             "boundaries": [
                 {
                     "alias": item["id"],
-                    "name": f"{item.get('displayId', item['id'])}: {item['name']}",
+                    "name": label(item),
                 }
                 for item in self.document["boundaries"]
             ],
             "elements": [
                 {
                     "alias": item["id"],
-                    "name": f"{item.get('displayId', item['id'])}: {item['name']}",
+                    "name": label(item),
                     "kind": {"data-store": "store", "actor": "external"}.get(
                         item["kind"], item["kind"]
                     ),
@@ -2097,7 +2619,7 @@ class PackageContractTests(unittest.TestCase):
             "flows": [
                 {
                     "alias": item["id"],
-                    "name": f"{item.get('displayId', item['id'])}: {item['name']}",
+                    "name": label(item),
                     "from": item["sourceId"],
                     "to": item["targetId"],
                     "props": {"Protocol": "Unknown"},
@@ -2153,7 +2675,7 @@ class PackageContractTests(unittest.TestCase):
                 inventories,
                 display_id_kinds=(
                     {"boundaries", "components", "flows"}
-                    if local_objects
+                    if local_objects or named
                     else {"flows"} if local_numbering else set()
                 ),
             )
@@ -2404,19 +2926,19 @@ class PackageContractTests(unittest.TestCase):
         document["evidence"].extend(
             [
                 {
-                    "id": "E003",
+                    "id": "E004",
                     "type": "test",
                     "reference": "test-run/42",
                     "claim": "The mitigation verification passed.",
                 },
                 {
-                    "id": "E004",
+                    "id": "E005",
                     "type": "change-record",
                     "reference": "risk-review/42",
                     "claim": "The decision owner approved this disposition.",
                 },
                 {
-                    "id": "E005",
+                    "id": "E006",
                     "type": "contract",
                     "reference": "transfer/42",
                     "claim": "The receiving service carries this risk.",
@@ -2437,9 +2959,9 @@ class PackageContractTests(unittest.TestCase):
                 "rationale": "The cited records support this disposition.",
                 "reference": "review/42",
                 "evidenceIds": (
-                    ["E002", "E003"]
+                    ["E002", "E004"]
                     if status == "mitigated"
-                    else ["E004" if status == "accepted" else "E005"]
+                    else ["E005" if status == "accepted" else "E006"]
                 ),
             }
         )
@@ -2510,11 +3032,78 @@ class PackageContractTests(unittest.TestCase):
                         evidence["type"] = "documentation"
                 else:
                     threat["triage"][-1]["evidenceIds"] = {
-                        "no implementation": ["E003"],
+                        "no implementation": ["E004"],
                         "no verification": ["E002"],
                         "unknown evidence": ["E999"],
                     }[label]
                 self.assertTrue(self.verifier.validate_document(document))
+
+    def test_implemented_control_needs_evidence_beyond_intent(self) -> None:
+        def intent_only() -> bool:
+            return any(
+                "implemented control cites only" in error
+                for error in self.verifier.validate_document(self.document)
+            )
+
+        control = self.document["threats"][0]["currentControls"][0]
+        control["implementationStatus"] = "implemented"
+        control.pop("gap")
+        self.assertEqual(self.verifier.validate_document(self.document), [])
+        for kind in ("documentation", "change-record", "assumption"):
+            with self.subTest(kind=kind):
+                self.document["evidence"][1]["type"] = kind
+                self.assertTrue(intent_only())
+        control["evidenceIds"] = ["E001", "E002"]
+        self.assertFalse(intent_only())
+
+    def test_root_rejects_source_citations_that_do_not_exist(self) -> None:
+        validator = sys.modules[self.verifier.validate_document.__module__]
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            repository, other = base / "repository", base / "other"
+            for path in (
+                repository / "src/handler.example",
+                other / "lib/client.example",
+                base / "outside.example",
+            ):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("handleRequest\n", encoding="utf-8")
+            evidence = self.document["evidence"][0]
+            cases = (
+                ("src/handler.example", True),
+                ("src\\handler.example:12-20", True),
+                ("src/handler.example#L4-L9", True),
+                ("https://example.com/src/missing.example", True),
+                ("lib/client.example", True),
+                ("src/missing.example", False),
+                ("../outside.example", False),
+                (" ", False),
+            )
+            for reference, exists in cases:
+                with self.subTest(reference=reference):
+                    evidence["reference"] = reference
+                    errors = validator.source_citation_errors(
+                        self.document, [repository, other]
+                    )
+                    self.assertEqual(not errors, exists, errors)
+            evidence["reference"] = "lib/client.example"
+            ledger = base / "analysis.json"
+            ledger.write_text(json.dumps(self.document), encoding="utf-8")
+            for roots, code in (([repository, other], 0), ([repository], 1)):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-B",
+                        str(SCRIPTS / "validate_analysis.py"),
+                        str(ledger),
+                        *(part for root in roots for part in ("--root", str(root))),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+            self.assertIn("evidence.E001: source reference", result.stderr)
 
     def test_disposition_requires_recorded_decisions_and_named_owners(self) -> None:
         for status in ("mitigated", "accepted", "transferred"):
@@ -2552,7 +3141,7 @@ class PackageContractTests(unittest.TestCase):
         threat = document["threats"][0]
         threat["mitigationOwner"] = "unassigned"
         self.assertEqual(self.verifier.validate_document(document), [])
-        threat["triage"][-1]["evidenceIds"] = ["E004"]
+        threat["triage"][-1]["evidenceIds"] = ["E005"]
         self.assertTrue(
             any(
                 "named mitigationOwner" in error
@@ -3083,6 +3672,37 @@ class FlowLabelSpacingTests(unittest.TestCase):
             self.layout._label_width(flow), self.layout._label_width(self.flow)
         )
         self.assertEqual(flow, original)
+
+    def test_name_labels_measure_and_require_the_name_alone(self) -> None:
+        document = {
+            "labelStyle": "name",
+            "boundaries": [],
+            "elements": [
+                {"id": "P1", "name": "Sender", "boundaryIds": []},
+                {"id": "P2", "name": "Receiver", "boundaryIds": []},
+            ],
+            "flows": [
+                {"id": "F1", "name": "x" * 40, "sourceId": "P1", "targetId": "P2"}
+            ],
+        }
+        layouts = self.layout.compute_pages(document)
+        prefixed = {key: document[key] for key in ("boundaries", "elements", "flows")}
+        self.assertEqual(
+            self.layout.compute_pages(prefixed)[0]["width"] - layouts[0]["width"],
+            len("F1: ") * self.layout.LABEL_CHAR_W,
+        )
+        manifest = {
+            "elements": [
+                {"alias": item["id"], "name": item["name"]}
+                for item in document["elements"]
+            ],
+            "flows": [{"alias": "F1", "from": "P1", "to": "P2", "name": "x" * 40}],
+        }
+        refreshed = self.layout.manifest_with_layout(document, manifest, layouts)
+        self.assertEqual(refreshed["flows"], manifest["flows"])
+        manifest["flows"][0]["name"] = "F1: " + "x" * 40
+        with self.assertRaisesRegex(ValueError, "without an ID"):
+            self.layout.manifest_with_layout(document, manifest, layouts)
 
     def test_adjacent_and_overlapping_flows_remain_order_independent(self) -> None:
         adjacent = {**self.flow, "targetId": "P2", "name": "x" * 50}

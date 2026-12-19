@@ -1,4 +1,4 @@
-"""Compare blind reviews of Strider ledgers with inline vs. on-demand guidance."""
+"""Compare blind Strider reviews against finding and optional architecture keys."""
 
 from __future__ import annotations
 
@@ -18,6 +18,13 @@ sys.path.insert(
 )
 from validate_analysis import validate_document
 
+MISSING_METRICS = {
+    "actor": "missingActors",
+    "component": "missingComponents",
+    "boundary": "missingBoundaries",
+    "flow": "missingFlows",
+}
+
 
 def read_object(path: Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -26,13 +33,52 @@ def read_object(path: Path) -> dict:
     return data
 
 
-def ballot(run: Path) -> dict:
+def read_key(path: Path) -> tuple[dict, dict]:
+    key = read_object(path)
+    if isinstance(key.get("architecture"), dict):
+        if set(key) != {"findings", "architecture"} or not isinstance(
+            key["findings"], dict
+        ):
+            raise ValueError("expected findings and architecture maps")
+        findings, architecture = key["findings"], key["architecture"]
+    else:
+        findings, architecture = key, {}
+    if findings.keys() & {"extra", "unmatched"} or any(
+        not name.strip() or not isinstance(text, str) or not text.strip()
+        for name, text in findings.items()
+    ):
+        raise ValueError("expected a mapping of unique finding IDs to descriptions")
+    for name, item in architecture.items():
+        if (
+            not name.strip()
+            or name in {"supported", "unsupported"}
+            or not isinstance(item, dict)
+            or not isinstance(item.get("kind"), str)
+            or item["kind"] not in MISSING_METRICS
+            or not isinstance(item.get("description"), str)
+            or not item["description"].strip()
+        ):
+            raise ValueError(f"invalid architecture key: {name!r}")
+    for name, item in architecture.items():
+        if item["kind"] == "flow":
+            for end in ("source", "target"):
+                ref = item.get(end)
+                if not isinstance(ref, str) or architecture.get(ref, {}).get(
+                    "kind"
+                ) not in ("actor", "component"):
+                    raise ValueError(
+                        f"architecture.{name}.{end} must name an actor or component"
+                    )
+    return findings, architecture
+
+
+def read_run(run: Path) -> tuple[dict, dict]:
     raw = (run / "analysis.json").read_bytes()
     ledger = json.loads(raw)
     errors = validate_document(ledger)
     if errors:
         raise ValueError(f"{run}: invalid ledger: {'; '.join(errors)}")
-    return {
+    return ledger, {
         "sha256": hashlib.sha256(raw).hexdigest(),
         "findings": dict.fromkeys(t["id"] for t in ledger["threats"]),
         "architecture": dict.fromkeys(
@@ -48,14 +94,41 @@ def ballot(run: Path) -> dict:
     }
 
 
-def score(run: Path, expected: dict) -> Counter:
-    template = ballot(run)
+def missing_architecture(ledger: dict, grades: dict, expected: dict) -> list[str]:
+    matched = set()
+    for group, kind in (
+        ("elements", "component"),
+        ("boundaries", "boundary"),
+        ("flows", "flow"),
+    ):
+        for item in ledger[group]:
+            grade = grades[item["id"]]
+            if grade not in expected:
+                continue
+            actual = "actor" if item.get("kind") == "actor" else kind
+            if expected[grade]["kind"] != actual:
+                raise ValueError(f"{item['id']}: wrong architecture kind for {grade}")
+            if kind == "flow" and any(
+                grades[item[f"{end}Id"]] != expected[grade][end]
+                for end in ("source", "target")
+            ):
+                raise ValueError(
+                    f"{item['id']}: directed endpoints do not match {grade}"
+                )
+            matched.add(grade)
+    return sorted(expected.keys() - matched)
+
+
+def score(
+    run: Path, expected: dict, architecture_key: dict
+) -> tuple[Counter, list[str]]:
+    ledger, template = read_run(run)
     review = read_object(run / "review.json")
     if review.get("sha256") != template["sha256"]:
         raise ValueError(f"{run}: review is not for this ledger revision")
     for group, allowed in (
         ("findings", {*expected, "extra", "unmatched"}),
-        ("architecture", {"supported", "unsupported"}),
+        ("architecture", {*architecture_key, "supported", "unsupported"}),
         ("controls", {"supported", "unsupported", "not-credited"}),
     ):
         rows = review.get(group)
@@ -69,7 +142,7 @@ def score(run: Path, expected: dict) -> Counter:
     matched = len(findings.keys() & expected.keys())
     architecture = Counter(review["architecture"].values())
     controls = Counter(review["controls"].values())
-    return Counter(
+    counts = Counter(
         reported=findings.total(),
         supported=matched + findings["extra"],
         matched=matched,
@@ -79,10 +152,19 @@ def score(run: Path, expected: dict) -> Counter:
         creditedControls=controls["supported"] + controls["unsupported"],
         incorrectControlCredits=controls["unsupported"],
     )
+    missing = missing_architecture(ledger, review["architecture"], architecture_key)
+    if architecture_key:
+        counts["expectedArchitecture"] = len(architecture_key)
+        counts["matchedArchitecture"] = len(architecture_key) - len(missing)
+        for kind, metric in MISSING_METRICS.items():
+            counts[metric] = sum(
+                architecture_key[key]["kind"] == kind for key in missing
+            )
+    return counts, missing
 
 
 def metrics(counts: Counter) -> dict:
-    return {
+    result = {
         **counts,
         "precision": counts["supported"] / counts["reported"]
         if counts["reported"]
@@ -91,15 +173,15 @@ def metrics(counts: Counter) -> dict:
         if counts["expected"]
         else None,
     }
+    if counts["expectedArchitecture"]:
+        result["architectureRecall"] = (
+            counts["matchedArchitecture"] / counts["expectedArchitecture"]
+        )
+    return result
 
 
 def compare(key: Path, inline: list[Path], references: list[Path]) -> dict:
-    expected = read_object(key)
-    if expected.keys() & {"extra", "unmatched"} or any(
-        not name.strip() or not isinstance(text, str) or not text.strip()
-        for name, text in expected.items()
-    ):
-        raise ValueError("expected a mapping of unique finding IDs to descriptions")
+    expected, architecture = read_key(key)
     if len(inline) != len(references):
         raise ValueError("supply equal numbers of inline and reference runs")
     settings = read_object(inline[0] / "run.json")
@@ -118,9 +200,12 @@ def compare(key: Path, inline: list[Path], references: list[Path]) -> dict:
             seen.add(run.resolve())
             if read_object(run / "run.json") != settings:
                 raise ValueError(f"{run}: run settings differ from {inline[0]}")
-            counts = score(run, expected)
+            counts, missing = score(run, expected, architecture)
             totals.update(counts)
-            trials.append({"run": str(run), **metrics(counts)})
+            trial = {"run": str(run), **metrics(counts)}
+            if architecture:
+                trial["missingArchitectureIds"] = missing
+            trials.append(trial)
         results[variant] = {"pooled": metrics(totals), "trials": trials}
     return results
 
@@ -139,7 +224,7 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == "ballot":
-            result = ballot(args.run)
+            _, result = read_run(args.run)
         else:
             result = compare(args.key, args.inline, args.references)
     except (OSError, ValueError) as error:

@@ -3,6 +3,7 @@ import type { NodeProps } from '@xyflow/react';
 import { atLevel, LEVELS, projectDetail, setZoneLevel, zoneMembers, type Detail, type Level, type Summary, type ZoneLevel } from './detail';
 import { StencilIcon, StudioIcon } from './icons';
 import { ShapeNode, ShapePorts } from './nodes/ShapeNode';
+import { useWalkRole } from './Walkthrough';
 import { zoneTree, type ModelOutline, type Zone } from './outline';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
@@ -15,7 +16,8 @@ interface DetailActions {
 }
 export const DetailContext = createContext<DetailActions | null>(null);
 
-export function useDiagramDetail(documentKey: symbol, pageId: string, outline: ModelOutline, nodes: DfdNode[], edges: DfdEdge[], portrait: boolean) {
+export function useDiagramDetail(documentKey: symbol, pageId: string, outline: ModelOutline, nodes: DfdNode[], edges: DfdEdge[], portrait: boolean,
+  walkthrough?: ReadonlySet<string>) {
   const grouped = outline.groups.some(group => group.objects.some(object => object.service));
   const enabled = grouped || outline.groups.some(group => group.id);
   const start: Level = grouped ? 'Services' : 'Components';
@@ -28,8 +30,11 @@ export function useDiagramDetail(documentKey: symbol, pageId: string, outline: M
   const detail = view.detail;
   const projection = useMemo(() => {
     if (!enabled || (detail.level === 'Components' && !detail.zones.size)) return null;
-    const reveal = new Set(nodes.filter(node => node.selected).map(node => node.id));
-    for (const edge of edges) if (edge.selected) { reveal.add(edge.source); reveal.add(edge.target); }
+    const reveal = new Set(walkthrough);
+    if (!walkthrough) {
+      for (const node of nodes) if (node.selected) reveal.add(node.id);
+      for (const edge of edges) if (edge.selected) { reveal.add(edge.source); reveal.add(edge.target); }
+    }
     const graph = projectDetail(nodes, edges, outline.groups, detail, reveal, portrait);
     const names = new Map(outline.flows.map(flow => [flow.id, flow.crossings]));
     const crossings = new Map<string, string[]>();
@@ -37,13 +42,14 @@ export function useDiagramDetail(documentKey: symbol, pageId: string, outline: M
       crossings.set(id, [...new Set(bundle.flatMap(flow => names.get(flow.id) ?? []))]);
     }
     return { ...graph, crossings };
-  }, [enabled, nodes, edges, outline, detail, portrait]);
+  }, [enabled, nodes, edges, outline, detail, portrait, walkthrough]);
   const change = (next: Detail) => { inspect(undefined); setView({ documentKey, pageId, detail: next }); };
   return { detail, start, enabled, projection, target, inspect, change };
 }
 
 export function DiagramNode(props: NodeProps<DfdNode>) {
   const actions = useContext(DetailContext);
+  const role = useWalkRole(props.id);
   if (!actions?.cards) return <ShapeNode {...props} />;
   const { id, data, type, selected } = props;
   const card = actions.cards.get(id);
@@ -52,7 +58,7 @@ export function DiagramNode(props: NodeProps<DfdNode>) {
   const caption = card ? `${card.members.length} components` : data.properties?.ServiceGroup || kind;
   return <>
     <ShapePorts />
-    <button type="button" className="detail-card nodrag nopan" data-summary={card ? kind : undefined}
+    <button type="button" className="detail-card nodrag nopan" data-summary={card ? kind : undefined} data-walk-node={role}
       style={color ? { borderColor: `var(--zone-${color})`, color: `var(--zone-${color})` } : undefined}
       title={`${data.label} · ${caption}`} aria-pressed={card ? undefined : Boolean(selected)}
       onClick={() => card ? actions.inspect({ kind: 'card', id }) : actions.select(id)}>

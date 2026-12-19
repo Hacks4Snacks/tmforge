@@ -38,6 +38,7 @@ import { createHttpEngine, fromBase64, loadWasmEngine, looksLikeManifest, offlin
 import { ThreatsPanel, type NewThreatDraft, type ThreatDraftAction, type ThreatEdit, type ThreatScopeOption } from './ThreatsPanel';
 import { CanvasSearch, type SearchItem } from './CanvasSearch';
 import { ModelOutline, WorkflowLedgerPicker, WorkflowNavigator, useWorkflowReview } from './ModelOutline';
+import { TraceContext, WalkthroughBar, routeBounds, routeScene, traceRoute, useWalkthrough } from './Walkthrough';
 import { DetailContext, DiagramDetail, DiagramNode, useDiagramDetail } from './DiagramDetail';
 import { atLevel, type Detail } from './detail';
 import { buildOutline, buildReviewIndex, compactWorkflowGuide, resolveEmbeddedPaths, styleBoundaries, zoneTree, type OutlineOrder, type Zone } from './outline';
@@ -54,7 +55,9 @@ import { webshopReview, type WebshopReview } from './webshop';
 import { PreflightDialog } from './PreflightDialog';
 import { ShareDialog, type ShareRequest } from './ShareDialog';
 import { SHARE_PREFIX } from './shareLink';
-import { DfdActionsContext, DfdReadOnlyContext, type DfdActions, type EditorHost } from './editorContext';
+import { DfdActionsContext, DfdReadOnlyContext, type AskCopilot, type DfdActions, type EditorHost } from './editorContext';
+import { CopilotPanel } from './CopilotPanel';
+import { draftPage, editGraph, type AssistantTarget, type Proposal } from './assistant';
 import { Toaster, toast } from './toast';
 import type { DfdEdge, DfdKind, DfdNode, ThreatTriage, TmForgeModel, TmForgeAnalysis, TmForgeExpectedRulePack } from './types';
 
@@ -100,6 +103,7 @@ export const RECENTS_MAX = 6;
 /** Canvas grid pitch (px). Shared by the dotted background and snap-to-grid so they line up. */
 const GRID_SIZE = 16;
 const PAGE_FIT = { padding: 0.25, maxZoom: 1.15 };
+const WALK_MIN_ZOOM = 0.05;
 const DELETE_KEYS = ['Backspace', 'Delete'];
 /** Offset (px) applied to pasted/duplicated elements so a copy is visibly distinct from its source. */
 const PASTE_OFFSET = { x: GRID_SIZE * 2, y: GRID_SIZE * 2 };
@@ -423,7 +427,7 @@ export function highlightForFocus(id: string, endpoints?: { source: string; targ
 
 type ScreenBox = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 
-export function visibleSubjectViewport(bounds: Rect, pane: ScreenBox, overlays: ScreenBox[], padding = 0.15) {
+export function visibleSubjectViewport(bounds: Rect, pane: ScreenBox, overlays: ScreenBox[], padding = 0.15, minZoom = 0.2) {
   let spaces = [{ left: pane.left, right: pane.right, top: pane.top, bottom: pane.bottom }];
   for (const overlay of overlays) {
     spaces = spaces.flatMap(space => {
@@ -434,7 +438,7 @@ export function visibleSubjectViewport(bounds: Rect, pane: ScreenBox, overlays: 
   }
   const scale = (box: ScreenBox) => Math.min((box.right - box.left) / bounds.width, (box.bottom - box.top) / bounds.height);
   const space = spaces.reduce<ScreenBox | undefined>((best, box) => !best || scale(box) > scale(best) ? box : best, undefined) ?? pane;
-  const viewport = getViewportForBounds(bounds, space.right - space.left, space.bottom - space.top, 0.2, 1.4, padding);
+  const viewport = getViewportForBounds(bounds, space.right - space.left, space.bottom - space.top, minZoom, 1.4, padding);
   return { ...viewport, x: viewport.x + space.left - pane.left, y: viewport.y + space.top - pane.top };
 }
 
@@ -541,7 +545,12 @@ export async function threatIdsForDeletedObjects(
   }).map(threat => threat.id));
 }
 
-export function Editor({ host }: { host?: EditorHost } = {}) {
+export function Editor({ host, assistant }: { host?: EditorHost; assistant?: AskCopilot } = {}) {
+  const askCopilot = host ? host.askCopilot : assistant;
+  const [chat, setChat] = useState<{ document: symbol; open: boolean; selection: string; target?: AssistantTarget }>();
+  const [copilotMenu, setCopilotMenu] = useState<{ left: number; top: number; ids: string[] }>();
+  const copilotButton = useRef<HTMLButtonElement>(null);
+  const hideCopilot = () => setChat(current => current && { ...current, open: false });
   const [initialWorkspace] = useState<StoredWorkspace>(() => {
     if (!host) return INITIAL_WORKSPACE;
     const initialPages = pagesFromModel(host.model);
@@ -700,6 +709,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const canvasTab = useRef<HTMLButtonElement>(null);
   const notesView = railOverride?.key === railKey && railOverride.notes;
   const openRail = (showNotes = false) => {
+    hideCopilot();
     focusOpenedRail.current = true;
     if (analysisPanel) setReviewView('properties');
     if (canvasTab.current?.getClientRects().length) setReviewPanel(null);
@@ -725,6 +735,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const canvasPane = useRef<HTMLDivElement>(null);
   const stencilSearch = useRef<HTMLInputElement>(null);
   const openStencils = () => {
+    hideCopilot();
     if (projection) changeDetail(atLevel('Components'));
     if (analysisPanel) selectAnalysisPanel(null);
     setReviewPanel(null);
@@ -733,6 +744,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   };
   useLayoutEffect(() => { if (compactPanel === 'stencils') stencilSearch.current?.focus(); }, [compactPanel]);
   const closeCompactPanel = () => {
+    hideCopilot();
     setReviewPanel(null);
     setCompactPanel('canvas');
     canvasTab.current?.focus();
@@ -768,6 +780,20 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const preflightDecision = useRef<((proceed: boolean) => void) | undefined>(undefined);
   const preflightVersion = useRef(0);
   const reviewDocumentKey = documentKey.current;
+  const chatOpen = Boolean(askCopilot && chat?.document === reviewDocumentKey && chat.open);
+  const openCopilot = (target?: AssistantTarget) => {
+    setCopilotMenu(undefined);
+    setChat({ document: reviewDocumentKey, open: true, selection: railKey, target });
+  };
+  const showCopilotMenu = (event: React.MouseEvent, ids: string[]) => {
+    event.preventDefault();
+    setCopilotMenu({ left: Math.max(4, Math.min(event.clientX, window.innerWidth - 140)),
+      top: Math.max(4, Math.min(event.clientY, window.innerHeight - 44)), ids });
+  };
+  useEffect(() => {
+    if (!askCopilot) setChat(undefined);
+    setCopilotMenu(undefined);
+  }, [askCopilot, reviewDocumentKey]);
   useLayoutEffect(() => { setReviewPanel(null); }, [reviewDocumentKey]);
   const hasOutline = nodes.length > 0 || edges.length > 0;
   const showOutline = hasOutline && reviewPanel === 'outline';
@@ -780,11 +806,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const canvasWidth = useStore(state => state.width);
   const canvasHeight = useStore(state => state.height);
   const portrait = canvasWidth > 0 && canvasWidth < 620 && canvasHeight > canvasWidth;
-  const diagram = useDiagramDetail(reviewDocumentKey, activePageId, outline, nodes, edges, portrait);
-  const { projection } = diagram;
-  const canvasNodes = useMemo(() => projection?.nodes ?? styleBoundaries(nodes, outline.groups), [projection, nodes, outline.groups]);
-  const visibleEdges = projection?.edges ?? edges;
-  const labelPreview = useLabelPreview(canvasPane, canvasNodes, visibleEdges, Boolean(projection));
   const analysisRequestRef = useRef(0);
   const [pendingAnalysis, setPendingAnalysis] = useState<number>();
   const [analysisAnnouncement, setAnalysisAnnouncement] = useState('');
@@ -821,6 +842,22 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const [analysisBasis, setAnalysisBasis] = useState<typeof analysisInput>();
   const hasAnalysisResults = Boolean(analysisBasis || threats.length || findings.length);
   const reviewing = showRules || (hasAnalysisResults && resultsExpanded);
+  const { items: searchItems, flows: reviewFlows } = useMemo(() => buildReviewIndex(allPages), [allPages]);
+  const workflows = useWorkflowReview(reviewDocumentKey, reviewFlows, workflowGuide);
+  const showWorkflows = workflows.visible && reviewPanel === 'workflows';
+  const player = useWalkthrough(reviewDocumentKey, currentJson, activePageId, edges, workflows.ledger ?? workflowGuide,
+    !editorBlocked && !reviewing, showWorkflows && !workflows.error);
+  const walking = Boolean(player.current);
+  const focusedPath = player.active?.path !== undefined && player.focus;
+  const scene = useMemo(() => focusedPath ? routeScene(nodes, edges, outline, player.endpoints, player.route) : { nodes, edges, outline },
+    [focusedPath, nodes, edges, outline, player.endpoints, player.route]);
+  const diagram = useDiagramDetail(reviewDocumentKey, activePageId, scene.outline, scene.nodes, scene.edges, portrait, walking ? player.endpoints : undefined);
+  const { projection } = diagram;
+  const walkFlow = walking ? outline.flows.find(flow => flow.id === player.current.id) : undefined;
+  const trace = traceRoute(player, walkFlow, projection?.directions);
+  const canvasNodes = useMemo(() => projection?.nodes ?? styleBoundaries(scene.nodes, scene.outline.groups), [projection, scene]);
+  const visibleEdges = projection?.edges ?? scene.edges;
+  const labelPreview = useLabelPreview(canvasPane, canvasNodes, visibleEdges, Boolean(projection || walking));
   const analysisStale = analysisBasis !== undefined && (analysisBasis.json !== analysisJson || analysisBasis.engine !== engine || analysisBasis.rules !== ruleCatalogToken);
   const findingCounts = useMemo(() => {
     if (!analysisBasis || analysisStale) return undefined;
@@ -2059,9 +2096,6 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     [elementPageIndex, activePageId, pages],
   );
 
-  // Every placed element and flow across all pages, for the canvas search box.
-  const { items: searchItems, flows: reviewFlows } = useMemo(() => buildReviewIndex(allPages), [allPages]);
-  const workflows = useWorkflowReview(reviewDocumentKey, reviewFlows, workflowGuide);
   const workflowTrigger = useRef<HTMLButtonElement>(null);
   const focusNavigator = (panel: 'outline' | 'workflows') => {
     const trigger = panel === 'outline' ? outlineTrigger : workflowTrigger;
@@ -2138,6 +2172,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   const previousPane = useRef<DOMRect | null>(null);
   const previousPortrait = useRef(portrait);
   const refitDetail = useRef(false);
+  const beforeWalk = useRef<{ key: symbol; page: string; viewport: ReturnType<typeof getViewport> } | null>(null);
+  const followStep = player.follow ? player.current : undefined;
   useLayoutEffect(() => {
     const frame = subjectFrame.current;
     subjectFrame.current = null;
@@ -2151,6 +2187,22 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     previousPane.current = pane;
     const refit = refitDetail.current || (changedOrientation && Boolean(projection));
     refitDetail.current = false;
+    if (walking && !frame) {
+      beforeWalk.current ??= { key: reviewDocumentKey, page: activePageId, viewport: getViewport() };
+      const bounds = routeBounds(canvasNodes, visibleEdges, followStep ? [followStep] : player.route, projection?.directions);
+      if (bounds) {
+        const controls = canvas.querySelector('.react-flow__controls')?.getBoundingClientRect();
+        void setViewport(visibleSubjectViewport(bounds, pane, controls ? [controls] : [], followStep ? 0.42 : 0.18, WALK_MIN_ZOOM),
+          { duration: followStep && !player.reduced ? 280 : 0 });
+      }
+      return;
+    }
+    const restore = beforeWalk.current;
+    beforeWalk.current = null;
+    if (restore && !frame && !refit && restore.key === reviewDocumentKey && restore.page === activePageId) {
+      void setViewport(restore.viewport);
+      return;
+    }
     if (!frame || frame.pageId !== activePageId) {
       if (refit && canvasNodes.length) {
         const bounds = boundsOfNodes(canvasNodes.map(node => {
@@ -2180,12 +2232,14 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
       return { ...node, width, height };
     }));
     void setViewport(visibleSubjectViewport(bounds, pane, overlays, frame.padding), { duration: 400 });
-  }, [selection, activePageId, setViewport, getViewport, getNodesBounds, canvasWidth, canvasHeight, diagram.detail]);
+  }, [selection, activePageId, setViewport, getViewport, getNodesBounds, canvasWidth, canvasHeight, diagram.detail,
+    walking, player.endpoints, followStep, player.reduced, focusedPath]);
 
   const focusOnCanvas = useCallback(
     (id: string, pageId: string, relatedIds: readonly string[] = []) => {
       const page = allPages.find(candidate => candidate.id === pageId);
       if (!page) return;
+      player.stop();
       const edge = page.edges.find(candidate => candidate.id === id);
       const highlight = highlightForFocus(id, edge);
       for (const related of relatedIds) highlight.add(related);
@@ -2239,6 +2293,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     subjectFrame.current = null;
   };
   const changeDetail = (next: Detail, reset = false) => {
+    if (reset) player.stop();
     if (reset || !selection.edges.length) clearDiagramFocus();
     refitDetail.current = true;
     diagram.change(next);
@@ -2748,9 +2803,23 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setCompactPanel('canvas');
     requestAnimationFrame(() => document.getElementById(`${showRules ? rulesId : resultsId}-toggle`)?.focus());
   };
-  const showWorkflows = workflows.visible && reviewPanel === 'workflows';
+  const playWorkflow = (index: number, step: number) => {
+    const path = workflows.paths[index];
+    const page = path.steps[step].pageId;
+    if (page !== activePageId) switchPage(page, false);
+    diagram.inspect(undefined);
+    clearDiagramFocus();
+    player.start(page, path.steps.map(flow => flow.id), index, step);
+  };
+  const closeWalkthrough = () => {
+    const fromWorkflow = player.active?.path !== undefined;
+    player.stop();
+    if (!fromWorkflow) setCompactPanel('inspector');
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(fromWorkflow ? '.workflow-navigator .walk-start' : '.inspector .walk-start')?.focus({ preventScroll: true }));
+  };
   const navigating = !reviewing && (showOutline || showWorkflows);
   const showNavigator = (panel: 'outline' | 'workflows' | null) => {
+    hideCopilot();
     setCompactPanel('canvas');
     setReviewPanel(panel);
     if (panel) focusNavigator(panel);
@@ -2759,9 +2828,44 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
     setReviewPanel(null);
     (showOutline ? outlineTrigger : workflowTrigger).current?.focus();
   };
+  const applyCopilot = async (proposal: Proposal, signal: AbortSignal) => {
+    const before = layoutStateRef.current.workspaceJson;
+    const active = allPages.find(page => page.id === activePageId)!;
+    const draft = 'draft' in proposal;
+    if (draft && allPages.length >= 32) throw new Error('The model already has 32 pages.');
+    const next = draft ? draftPage(proposal.draft.name, await engine.applyManifest(JSON.stringify(proposal.draft)))
+      : editGraph(active, proposal.changes);
+    signal.throwIfAborted();
+    const updated = draft ? [...allPages, next] : allPages.map(page => page.id === active.id ? next : page);
+    const candidate = modelFromPages(updated, currentModel.analysis, threatTriage, metadata, notes, workflowGuide);
+    const json = JSON.stringify(candidate);
+    if (json === currentJson) throw new Error('The proposed values already match the diagram.');
+    const checked = await engine.preflight(new TextEncoder().encode(json), 'tmforge-json');
+    signal.throwIfAborted();
+    if (!checked.success) throw new Error(checked.diagnostics[0]?.message ?? 'Studio could not validate the changes.');
+    if (documentKey.current !== reviewDocumentKey || before !== layoutStateRef.current.workspaceJson || reviewActiveRef.current || threatDraft.current) {
+      throw new Error('The workspace changed. Review the current diagram before trying again.');
+    }
+    takeSnapshot();
+    if (draft) {
+      setPages(updated);
+      setActivePageId(next.id);
+      setSelection({ nodes: [], edges: [] });
+      setReviewPanel(null);
+      setCompactPanel('canvas');
+      window.setTimeout(() => fitView(PAGE_FIT), 0);
+    }
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    hideCopilot();
+    copilotButton.current?.focus();
+    toast(draft ? 'Draft page added.' : 'Changes applied.', 'success');
+  };
   const searchActions = [
+    ...(askCopilot ? [{ name: 'Ask Copilot', run: () => openCopilot() }] : []),
     { name: 'Choose a stencil', run: openStencils },
     { name: 'Open file', run: openFile },
+    ...(engineOnline && !loadingExample ? [{ name: 'Explore webshop', run: exploreWebshop }] : []),
     { name: 'Model notes', run: () => openRail(true) },
     ...(hasOutline ? [
       { name: 'Show outline', run: () => showNavigator('outline') },
@@ -2776,15 +2880,15 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
   ];
   const reconnectId = selectedEdges.length === 1 ? selectedEdges[0].id : undefined;
   const reconnectZoom = useStore(state => reconnectId ? state.transform[2] : 1);
-  const canvasEdges = useMemo(() => visibleEdges.map(edge => labelPreview.apply(edge, 'preview')).map(edge => edge.selected && !projection ? {
+  const canvasEdges = useMemo(() => visibleEdges.map(edge => labelPreview.apply(edge, 'preview')).map(edge => edge.selected && !projection && !walking ? {
     ...edge,
     reconnectable: edge.id === reconnectId,
     markerEnd: typeof edge.markerEnd === 'string' ? edge.markerEnd : { type: MarkerType.ArrowClosed, ...edge.markerEnd, color: 'context-stroke' },
-  } : edge), [visibleEdges, projection, reconnectId, labelPreview.enabled, labelPreview.offsets]);
+  } : edge), [visibleEdges, projection, walking, reconnectId, labelPreview.enabled, labelPreview.offsets]);
 
   return (
     <DfdActionsContext.Provider value={actions}>
-    <div className="app" inert={editorBlocked} data-review={reviewing ? reviewView : undefined}>
+    <div className="app" inert={editorBlocked} data-review={reviewing ? reviewView : undefined} data-copilot={chatOpen || undefined}>
       <Toolbar
         engineLabel={engine.label}
         engineOnline={engineOnline}
@@ -2817,8 +2921,8 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         analyzing={pendingAnalysis !== undefined}
         onTidy={mode => { if (projection) changeDetail(atLevel('Components')); void tidyActivePage(mode); }}
         previewLabels={labelPreview.enabled}
-        onTogglePreview={projection ? undefined : () => labelPreview.setEnabled(!labelPreview.enabled)}
-        onKeepLabels={!projection && labelPreview.enabled && labelPreview.offsets.size ? () => {
+        onTogglePreview={projection || walking ? undefined : () => labelPreview.setEnabled(!labelPreview.enabled)}
+        onKeepLabels={!projection && !walking && labelPreview.enabled && labelPreview.offsets.size ? () => {
           const placed = edges.map(edge => labelPreview.apply(edge, 'tidy'));
           if (placed.some((edge, index) => edge !== edges[index])) {
             takeSnapshot();
@@ -2895,9 +2999,11 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         </div>
       </>}
       <CanvasSearch items={searchItems} onJump={jumpToSearchItem} actions={searchActions} shortcut={!host && !editorBlocked} />
+      {askCopilot && <button ref={copilotButton} type="button" className="btn copilot-trigger" aria-label="Copilot" title="GitHub Copilot"
+        aria-expanded={chatOpen} onClick={() => chatOpen ? hideCopilot() : openCopilot()}><StudioIcon name="bolt" /><span>Copilot</span></button>}
       {!railVisible && !reviewing && <button type="button" ref={railTrigger} className="rail-button rail-reveal" aria-label="Show inspector" title="Show inspector" onClick={() => openRail()}><RailIcon /></button>}
       </div>
-      <div className="body" data-panel={navigating ? 'navigator' : compactPanel} onDragStart={event => {
+      <div className="body" data-panel={navigating ? 'navigator' : compactPanel} data-walking={walking || undefined} onDragStart={event => {
         if (projection && event.dataTransfer.types.includes('application/tmforge-stencil')) changeDetail(atLevel('Components'), true);
       }} onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented && (event.target as Element).closest('.page-navigator')) {
@@ -2928,6 +3034,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             </button>
           </div>}
           {hasAnalysisResults && <ThreatsPanel pages={pages} rules={rules} authoredTitleIds={new Set(threatTriage.filter(item => item.title).map(item => item.id))}
+            onExplain={askCopilot && (finding => openCopilot({ ids: [], finding, stale: analysisStale }))}
             linkedRuleId={resultsExpanded ? linkedRuleId : undefined} onViewRule={rulePacks.length ? (id, key) => followAnalysisLink('results', id, key) : undefined}
             onPendingDraft={registerThreatDraft} threats={threats} findings={findings} onSelect={jumpToElements}
             offPageLabel={offPageLabel} onEditThreat={editThreat} onAddThreat={addThreat} onDeleteThreat={deleteThreat}
@@ -2957,6 +3064,9 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           </div>
           <WorkflowNavigator open={showWorkflows} review={workflows}
             selectedFlowId={selection.edges[0] ?? null} pageId={activePageId} onJump={jumpToSearchItem}
+            onPlay={playWorkflow} playback={player.active?.path !== undefined ? {
+              path: player.active.path, step: player.step, complete: player.complete, seek: index => player.seek(index, false),
+            } : undefined}
             onCopy={downloadWorkflowCopy} />
           {showOutline && <ModelOutline
             outline={outline}
@@ -2975,13 +3085,27 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
         <div className="canvas">
           {diagram.enabled && <DiagramDetail view={diagram} outline={outline} edges={edges} onChange={changeDetail} onSelect={selectDetail} />}
           <div ref={canvasPane} className="canvas-flow" data-summary={projection ? 'true' : undefined}
+            onContextMenu={askCopilot && (event => {
+              const id = (event.target as Element).closest<HTMLElement>('.edge-label-wrap')?.dataset.flowId;
+              if (id && !event.defaultPrevented && !(event.target instanceof HTMLInputElement)) {
+                showCopilotMenu(event, projection?.members.get(id)?.map(item => item.id) ?? [id]);
+              }
+            })}
+            onPointerDownCapture={event => {
+              if (walking && (event.target as Element).closest('.react-flow__node, .react-flow__edge, .edge-label')) player.stop();
+            }}
             onDrop={projection ? undefined : onDrop} onDragOver={projection ? undefined : onDragOver}>
+          <TraceContext.Provider value={trace}>
           <DetailContext.Provider value={diagram.enabled ? { cards: projection?.cards, crossings: projection?.crossings, inspect: diagram.inspect, select: selectDetail } : null}>
-          <DfdReadOnlyContext.Provider value={Boolean(projection)}>
+          <DfdReadOnlyContext.Provider value={Boolean(projection || walking)}>
           <FlowLanesContext.Provider value={projection ? noLanes : canvasLanes}>
           <ReactFlow<DfdNode, DfdEdge>
             nodes={canvasNodes}
             edges={canvasEdges}
+            onNodeContextMenu={askCopilot && ((event, node) => showCopilotMenu(event,
+              projection?.cards.get(node.id)?.members.map(item => item.id) ?? [node.id]))}
+            onEdgeContextMenu={askCopilot && ((event, edge) => showCopilotMenu(event,
+              projection?.members.get(edge.id)?.map(item => item.id) ?? [edge.id]))}
             onNodesChange={projection ? ignoreProjectionChange : onNodesChange}
             onEdgesChange={projection ? ignoreProjectionChange : onEdgesChange}
             onConnect={projection ? ignoreProjectionChange : onConnect}
@@ -3006,18 +3130,18 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             reconnectRadius={12 / reconnectZoom}
             elevateEdgesOnSelect
             connectionMode={ConnectionMode.Loose}
-            deleteKeyCode={editorBlocked || projection ? null : DELETE_KEYS}
+            deleteKeyCode={editorBlocked || projection || walking ? null : DELETE_KEYS}
             elevateNodesOnSelect={false}
             snapToGrid
             snapGrid={[GRID_SIZE, GRID_SIZE]}
-            minZoom={0.2}
+            minZoom={walking ? WALK_MIN_ZOOM : 0.2}
             maxZoom={2.5}
             colorMode={theme}
             fitView
             fitViewOptions={PAGE_FIT}
           >
             <Background variant={BackgroundVariant.Dots} gap={GRID_SIZE} size={1} color="var(--dots)" bgColor="var(--bg)" />
-            {nodes.length > 0 && showMinimap && !reviewing && <MiniMap
+            {nodes.length > 0 && showMinimap && !reviewing && !walking && <MiniMap
               pannable
               zoomable
               nodeStrokeWidth={2}
@@ -3026,12 +3150,13 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
               maskColor="var(--shadow)"
               bgColor="var(--surface)"
             />}
-            {hasOutline && <Controls fitViewOptions={PAGE_FIT} showInteractive={!projection}>{!reviewing && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
+            {hasOutline && <Controls fitViewOptions={PAGE_FIT} showInteractive={!projection && !walking}>{!reviewing && !walking && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
               onClick={() => setShowMinimap(value => !value)}><MapIcon /></ControlButton>}</Controls>}
           </ReactFlow>
           </FlowLanesContext.Provider>
           </DfdReadOnlyContext.Provider>
           </DetailContext.Provider>
+          </TraceContext.Provider>
           <input
             ref={fileRef}
             type="file"
@@ -3063,6 +3188,7 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
             </div>
           )}
           </div>
+          {walkFlow && <WalkthroughBar player={player} flow={walkFlow} onClose={closeWalkthrough} />}
           <div className="canvas-footer"><PageTabs
             pages={pages}
             activePageId={activePageId}
@@ -3075,6 +3201,17 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           />
           </div>
         </div>
+        {askCopilot && chat?.document === reviewDocumentKey && <CopilotPanel open={chatOpen} ask={askCopilot}
+          pickEvidence={host?.pickEvidence}
+          model={currentModel} pageId={activePageId} revision={currentJson} schema={propertySchema}
+          explicitTarget={chat.selection === railKey ? chat.target : undefined}
+          target={chat.selection === railKey && chat.target ? chat.target : { ids: [...selection.nodes, ...selection.edges] }}
+          editing={engineOnline && !hasThreatDraft && !walking && !reviewing && !tidying}
+          onApply={applyCopilot} onClose={() => { hideCopilot(); copilotButton.current?.focus(); }} />}
+        {askCopilot && copilotMenu && <button type="button" autoFocus className="btn copilot-menu"
+          style={{ left: copilotMenu.left, top: copilotMenu.top }} onBlur={() => setCopilotMenu(undefined)}
+          onKeyDown={event => { if (event.key === 'Escape') { setCopilotMenu(undefined); copilotButton.current?.focus(); } }}
+          onClick={() => openCopilot({ ids: copilotMenu.ids })}>Ask Copilot</button>}
         {railVisible && <Inspector
           railControls={<div className="rail-actions">
             {notesView && (selectedNodes.length > 0 || selectedEdges.length > 0) && <button type="button" className="threat-action" onClick={() => openRail()}>Selection</button>}
@@ -3099,6 +3236,11 @@ export function Editor({ host }: { host?: EditorHost } = {}) {
           onPlacedNameFocus={() => setPlacedNameId(undefined)}
           onRenameNode={renameNode}
           onRenameEdge={renameEdge}
+          onPlayFlow={!reviewing && !walking ? id => {
+            diagram.inspect(undefined);
+            setCompactPanel('canvas');
+            player.start(activePageId, [id]);
+          } : undefined}
           onResetLabelAnchor={id => setEdgeLabelAnchor(id, undefined)}
           onSetBend={setEdgeBend}
           onAddWaypoint={addEdgeWaypoint}

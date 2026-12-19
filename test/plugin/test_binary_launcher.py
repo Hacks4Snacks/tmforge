@@ -1825,6 +1825,52 @@ class WrapperIntegrationTests(unittest.TestCase):
                     shlex.split(command[command.index("--tmforge") + 1]), wrapper
                 )
 
+    def test_rebuild_tells_the_suppression_step_when_names_label_the_model(self):
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
+        rebuild = load_script("plugin_rebuild_label_style_test", script)
+        cli = ["dotnet", "/absolute/tools path/tmforge.dll"]
+        for ledger, expected in (({}, False), ({"labelStyle": "name"}, True)):
+            with (
+                self.subTest(ledger=ledger),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                package = Path(directory).resolve()
+                (package / "analysis.json").write_text(
+                    json.dumps(ledger), encoding="utf-8"
+                )
+                (package / "model.tm.json").write_text("{}", encoding="utf-8")
+                calls: list[list[str]] = []
+
+                def run(command, cwd=None, descriptor=None):
+                    calls.append(command)
+                    if command[:3] == [*cli, "apply"]:
+                        (cwd / "model.tm7").write_bytes(b"candidate model")
+                    return 0, "{}"
+
+                arguments = [
+                    str(script),
+                    str(package),
+                    "--tmforge",
+                    shlex.join(cli),
+                    "--justifications",
+                    str(package / "justifications.json"),
+                    "--json",
+                ]
+                with (
+                    patch.object(sys, "argv", arguments),
+                    patch.object(rebuild, "run", side_effect=run),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(rebuild.main(), 0)
+                suppressions = next(
+                    command
+                    for command in calls
+                    if command[1].endswith("generate_suppressions.py")
+                )
+                self.assertEqual(
+                    suppressions[-2:] == ["--label-style", "name"], expected
+                )
+
     def test_generated_manifests_are_checked_before_apply(self):
         script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
         rebuild = load_script("plugin_generated_manifest_test", script)

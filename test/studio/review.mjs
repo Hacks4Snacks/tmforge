@@ -14,6 +14,13 @@ export async function checkReview(page, origin = 'http://localhost:5199/') {
   await example.getByText('2 warnings').waitFor();
   assert.equal(await example.locator('.webshop-path li').count(), 3);
   assert.doesNotMatch(await example.innerText(), /unknown field/i);
+  await button('Play checkout').click();
+  await example.locator('.walk-packet').waitFor();
+  await button('Pause walkthrough').click();
+  await button('Next walkthrough step').click();
+  assert.match(await example.locator('.walk-caption').innerText(), /Place order/);
+  await button('Close walkthrough').click();
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Play checkout');
   await example.getByRole('button', { name: 'View finding' }).click();
   assert.match(await example.locator('.review-properties').innerText(), /reclassified|accepted/i);
   await example.getByRole('button', { name: 'View decision' }).click();
@@ -25,6 +32,14 @@ export async function checkReview(page, origin = 'http://localhost:5199/') {
   assert.equal(await page.locator('.react-flow__node').count(), 0);
   await page.locator('input[type=file][accept*=".tm7"]').setInputFiles(sample);
   await page.waitForFunction(() => document.querySelectorAll('.edge-label').length === 4 && document.querySelector('.edge-leader'));
+  const demoSearch = page.getByRole('combobox', { name: 'Search model and actions' });
+  await demoSearch.fill('explore webshop');
+  await demoSearch.press('Enter');
+  await example.getByRole('button', { name: 'Play checkout' }).click();
+  await example.locator('.walk-packet').waitFor();
+  await button('Close review').click();
+  await example.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.canvas .edge-label').count(), 4);
   const labels = page.locator('button.edge-label');
   for (const label of await labels.all()) await label.click({ trial: true });
   const diagram = page.locator('.canvas-flow');
@@ -318,6 +333,91 @@ export async function checkDiagramDetail(page, origin = 'http://localhost:5199/'
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
 }
 
+export async function checkWalkthrough(page, origin = 'http://localhost:5199/') {
+  const button = name => page.getByRole('button', { name, exact: true });
+  const model = { schema: 'tmforge-json', version: '0.1', elements: [
+    { id: 'outer', kind: 'boundary', name: 'Platform', x: 290, y: 20, width: 620, height: 310 },
+    { id: 'zone', kind: 'boundary', name: 'Compute', x: 320, y: 75, width: 560, height: 220 },
+    { id: 'client', kind: 'external', name: 'Client', x: 20, y: 125, width: 140, height: 80 },
+    { id: 'api', kind: 'process', name: 'Gateway', x: 350, y: 120, width: 140, height: 120, properties: { ServiceGroup: 'Orders' } },
+    { id: 'worker', kind: 'process', name: 'Worker', x: 700, y: 120, width: 140, height: 120, properties: { ServiceGroup: 'Orders' } },
+  ], flows: [
+    { id: 'send', source: 'client', target: 'api', name: 'Submit', properties: { ReviewContext: 'The gateway receives the order.' } },
+    { id: 'invoke', source: 'api', target: 'worker', name: 'Dispatch', sourceHandle: 'r', targetHandle: 'l', waypoints: [{ x: 590, y: 230 }] },
+    { id: 'return', source: 'worker', target: 'api', name: 'Acknowledge', sourceHandle: 'l', targetHandle: 'r' },
+  ] };
+  const ledger = { schemaVersion: 1, evidence: [{ id: 'E001', type: 'source' }], elements: model.elements,
+    flows: model.flows.map(({ id, source, target, name }) => ({ id, name, sourceId: source, targetId: target })),
+    workflowPaths: [{ name: 'Process order', flowIds: ['send', 'invoke', 'return'], evidenceIds: ['E001'] }] };
+  await page.goto(origin);
+  await page.locator('input[type=file][accept*=".tm7"]').setInputFiles({ name: 'playback.tmforge.json',
+    mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(model)) });
+  await page.locator('.detail-card').filter({ hasText: 'Orders' }).waitFor();
+  await page.getByLabel('Open workflow ledger').setInputFiles({ name: 'analysis.json',
+    mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(ledger)) });
+  await button('Workflows').click();
+  await button('Play workflow').click();
+  const transport = page.getByRole('region', { name: 'Flow walkthrough' });
+  const marker = page.locator('.walk-packet');
+  await marker.waitFor();
+  const first = await marker.getAttribute('transform');
+  await page.waitForFunction(before => document.querySelector('.walk-packet')?.getAttribute('transform') !== before, first);
+  await button('Pause walkthrough').click();
+  assert.match(await transport.innerText(), /The gateway receives the order/);
+  assert.match(await transport.innerText(), /Crosses Platform, Compute/);
+  const held = await marker.getAttribute('transform');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await marker.getAttribute('transform'), held);
+  const slider = page.getByRole('slider', { name: 'Walkthrough step' });
+  await slider.press('End');
+  const reverse = page.locator('.walk-trace[data-step-flow="return"][data-direction="reverse"]');
+  await reverse.waitFor();
+  assert.match(await transport.innerText(), /Worker → Gateway/);
+  assert.equal(await page.locator('.edge-label-wrap[data-walk="active"]').innerText(), 'Acknowledge');
+  assert(await reverse.evaluate(group => {
+    const route = group.querySelector('path');
+    const end = route.getPointAtLength(route.getTotalLength());
+    const point = group.querySelector('circle').transform.baseVal.consolidate().matrix;
+    return Math.hypot(point.e - end.x, point.f - end.y) < 1;
+  }));
+  assert(await transport.evaluate(element => element.scrollWidth <= element.clientWidth));
+  await page.getByLabel('Playback speed').selectOption('2');
+  await button('Resume walkthrough').click();
+  await button('Replay walkthrough').waitFor();
+  await button('Replay walkthrough').click();
+  assert.match(await transport.innerText(), /Step 1 of 3/);
+  await button('Close walkthrough').click();
+  await page.locator('.detail-card').filter({ hasText: 'Orders' }).waitFor();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await button('Play workflow').click();
+  for (const id of ['send', 'invoke']) {
+    const stroke = page.locator(`.walk-trace[data-step-flow="${id}"] .walk-trail`);
+    await stroke.waitFor({ state: 'attached' });
+    assert(await stroke.evaluate(path => path.getTotalLength() > 0 && getComputedStyle(path).stroke !== 'none'));
+    assert.equal(await marker.count(), 0);
+  }
+  await button('Close walkthrough').click();
+  assert(await button('Undo').isDisabled());
+  assert(await page.locator('.save-status.clean').isVisible());
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await button('Workflows').click();
+  const detail = page.getByRole('group', { name: 'Diagram detail' });
+  if (await detail.locator('select').isVisible()) await detail.locator('select').selectOption('Components');
+  else await detail.getByRole('button', { name: 'Components' }).click();
+  const authored = page.locator('.react-flow__edge[data-id="invoke"] .react-flow__edge-path');
+  const original = await authored.getAttribute('d');
+  assert.match(original, /590,230/);
+  await button('Dispatch').click();
+  if (await button('Inspector').isVisible()) await button('Inspector').click();
+  await button('Play flow').click();
+  await marker.waitFor();
+  assert.equal(await page.locator('.walk-trail').getAttribute('d'), original);
+  assert.match(await transport.innerText(), /Step 1 of 1/);
+  await button('Close walkthrough').click();
+  assert.equal(await authored.getAttribute('d'), original);
+  assert(await button('Undo').isDisabled());
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { chromium } = createRequire(import.meta.url)('playwright-core');
   const browser = await chromium.launch({ channel: 'chrome' });
@@ -328,6 +428,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         page.setDefaultTimeout(15000);
         await checkReview(page, process.argv[2]);
         await checkDiagramDetail(page, process.argv[2]);
+        await checkWalkthrough(page, process.argv[2]);
         console.log(`${colorScheme} ${width}x${height}: passed`);
         await page.close();
       }

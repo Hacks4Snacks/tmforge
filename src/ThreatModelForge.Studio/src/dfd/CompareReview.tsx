@@ -3,7 +3,9 @@ import { toModel, type DocumentDiagnostic, type IEngineClient, type ModelCompare
 import { pagesFromModel } from './mapping';
 import { tidyLabels } from './autosize';
 import { PreflightDialog } from './PreflightDialog';
-import { ReviewDiagram } from './ReviewDiagram';
+import { CheckoutWalkthrough, ReviewDiagram } from './ReviewDiagram';
+import { StudioIcon } from './icons';
+import { useWalkthrough } from './Walkthrough';
 import { normalizeKind, type TmForgeModel } from './types';
 import type { WebshopReview } from './webshop';
 
@@ -168,6 +170,14 @@ export function CompareReview({ engine, current, currentName, accept, theme, onC
 
   const baselinePages = useMemo(() => diagramPages(baseline, result), [baseline, result]);
   const proposedPages = useMemo(() => diagramPages(proposed, result), [proposed, result]);
+  const checkout = example && baselinePages[0];
+  const [checkoutKey] = useState(() => Symbol());
+  const checkoutTrigger = useRef<HTMLButtonElement>(null);
+  const player = useWalkthrough(checkoutKey, 'checkout', checkout?.id ?? '', checkout?.edges ?? [], example, !!checkout, false);
+  const stopCheckout = () => {
+    player.stop();
+    requestAnimationFrame(() => checkoutTrigger.current?.focus({ preventScroll: true }));
+  };
   const filtered = (result?.changes ?? []).filter((change) => (section === 'all' || change.section === section)
     && (!search || [change.id, change.title, change.kind, change.ruleId, change.threatId, change.elementKind, change.baselinePageName, change.proposedPageName,
       ...change.baselineElementIds, ...change.proposedElementIds,
@@ -205,7 +215,7 @@ export function CompareReview({ engine, current, currentName, accept, theme, onC
         event.stopPropagation();
         if (event.key === 'Escape') {
           event.preventDefault();
-          onClose();
+          if (player.active) stopCheckout(); else onClose();
         }
         if ((event.metaKey || event.ctrlKey) && ['s', 'd', 'z', 'y'].includes(event.key.toLowerCase())) {
           event.preventDefault();
@@ -230,8 +240,12 @@ export function CompareReview({ engine, current, currentName, accept, theme, onC
       </header>
       {example ? <div className="webshop-path">
         <strong>Checkout audit</strong>
-        <ol>{example.steps.map(step => <li key={step.id} title={step.endpoints}>{step.name}</li>)}</ol>
-        <span>{example.warnings} warnings</span><span>1 accepted risk</span>
+        <ol>{example.steps.map((step, index) => <li key={step.id} title={step.endpoints}
+          aria-current={player.active && player.step === index ? 'step' : undefined}>{step.name}</li>)}</ol>
+        {!player.active && <><span>{example.warnings} warnings</span><span>1 accepted risk</span>
+          {checkout && <button type="button" className="btn btn-primary walk-start" ref={checkoutTrigger}
+            onClick={() => player.start(checkout.id, example.steps.map(step => step.id))}><StudioIcon name="play" />Play checkout</button>}
+        </>}
       </div> : <div className="review-inputs">
         {(['baseline', 'proposed'] as const).map((side) => (
           <div className="review-input" key={side}>
@@ -267,7 +281,7 @@ export function CompareReview({ engine, current, currentName, accept, theme, onC
           {result?.diagnostics.map((item, index) => <p key={index}><code>{item.path}</code> {item.message}</p>)}
         </div>
       ) : null}
-      <div className="review-body">
+      {checkout && player.current ? <CheckoutWalkthrough player={player} page={checkout} theme={theme} onClose={stopCheckout} /> : <div className="review-body">
         <aside className="review-changes" aria-label="Review changes">
           <div className="review-filters">
             <div className="review-tabs" role="tablist" aria-label="Change category">
@@ -325,7 +339,7 @@ export function CompareReview({ engine, current, currentName, accept, theme, onC
             {selected ? <ChangeDetails change={selected} related={related ? () => followChange(related) : undefined} /> : <p className="review-empty">{result?.success ? 'No selected change' : 'No comparison yet'}</p>}
           </section>
         </main>
-      </div>
+      </div>}
       {preflight && <PreflightDialog title={preflight.title} result={preflight.result} operation="import" onDecision={decide} />}
     </div>
   );

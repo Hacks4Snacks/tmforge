@@ -1,5 +1,5 @@
 import { MarkerType, Position } from '@xyflow/react';
-import { boundaryTitleRect, rectOf, routeEdges } from './autosize';
+import { boundaryTitleRect, rectOf, routeEdges, type Rect } from './autosize';
 import { styleBoundaries, zoneTree, type OutlineGroup, type OutlineObject, type Zone } from './outline';
 import type { DfdEdge, DfdNode } from './types';
 
@@ -86,11 +86,13 @@ function pack(blocks: Block[], portrait: boolean) {
 function bundleFlows(edges: DfdEdge[], aliases: Map<string, string>) {
   const links = new Map<string, DfdEdge>();
   const members = new Map<string, DfdEdge[]>();
+  const directions = new Map<string, { id: string; reverse: boolean }>();
   for (const edge of edges) {
     const source = aliases.get(edge.source) ?? edge.source, target = aliases.get(edge.target) ?? edge.target;
     if (source === target && aliases.has(edge.source)) continue;
     const pair = JSON.stringify([source, target].sort());
     const existing = links.get(pair);
+    directions.set(edge.id, { id: existing?.id ?? edge.id, reverse: existing !== undefined && source !== existing.source });
     if (existing) {
       const originals = members.get(existing.id)!;
       originals.push(edge);
@@ -104,7 +106,33 @@ function bundleFlows(edges: DfdEdge[], aliases: Map<string, string>) {
         selected: edge.selected, markerEnd: { type: MarkerType.ArrowClosed, color: 'context-stroke' }, data: {} });
     }
   }
-  return { edges: [...links.values()], members };
+  return { edges: [...links.values()], members, directions };
+}
+
+function clearCardRoute(edge: DfdEdge, cards: Map<string, Rect>): DfdEdge {
+  const source = cards.get(edge.source), target = cards.get(edge.target);
+  if (!source || !target || source === target) return edge;
+  const horizontal = edge.sourceHandle === 'r' || edge.sourceHandle === 'l';
+  const along = (box: Rect) => horizontal ? box.x + box.w / 2 : box.y + box.h / 2;
+  const near = (box: Rect) => horizontal ? box.y : box.x;
+  const far = (box: Rect) => near(box) + (horizontal ? box.h : box.w);
+  const start = Math.min(along(source), along(target)), end = Math.max(along(source), along(target));
+  const span = horizontal ? source.w / 2 : source.h / 2;
+  const crossing = [...cards.values()].filter(box => box !== source && box !== target
+    && along(box) + span > start && along(box) - span < end);
+  const low = Math.min(near(source), near(target)), high = Math.max(far(source), far(target));
+  if (!crossing.some(box => far(box) > low && near(box) < high)) return edge;
+  for (const lane of [low - 16, high + 16]) {
+    const side = horizontal ? lane < low ? 't' : 'b' : lane < low ? 'l' : 'r';
+    const blocked = crossing.some(box => {
+      if (near(box) - 6 < lane && far(box) + 6 > lane) return true;
+      return [source, target].some(endpoint => Math.abs(along(box) - along(endpoint)) < span + 6
+        && (lane < low ? far(box) > lane && near(box) < near(endpoint) : near(box) < lane && far(box) > far(endpoint)));
+    });
+    if (!blocked) return { ...edge, sourceHandle: side, targetHandle: side, data: { ...edge.data,
+      waypoints: [source, target].map(box => horizontal ? { x: along(box), y: lane } : { x: lane, y: along(box) }) } };
+  }
+  return edge;
 }
 
 export function projectDetail(nodes: DfdNode[], edges: DfdEdge[], groups: OutlineGroup[], detail: Detail,
@@ -183,5 +211,8 @@ export function projectDetail(nodes: DfdNode[], edges: DfdEdge[], groups: Outlin
   const packed = pack(zoneTree(groups).flatMap(contents), portrait);
   const visible = styleBoundaries(packed.nodes, groups);
   const links = bundleFlows(edges, aliases);
-  return { nodes: visible, edges: routeEdges(visible, links.edges), cards, members: links.members };
+  const rects = new Map(visible.filter(node => node.type !== 'boundary').map(node => [node.id, rectOf(node)]));
+  const routed = routeEdges(visible, links.edges).map(edge => reveal.has(edge.source) && reveal.has(edge.target)
+    ? clearCardRoute(edge, rects) : edge);
+  return { nodes: visible, edges: routed, cards, members: links.members, directions: links.directions };
 }

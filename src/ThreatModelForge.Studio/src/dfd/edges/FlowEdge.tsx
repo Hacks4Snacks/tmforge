@@ -3,6 +3,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Position, useReactFlow, useStore, type EdgeProps, type XYPosition } from '@xyflow/react';
 import { DfdActionsContext, DfdReadOnlyContext, useInlineLabelEdit } from '../editorContext';
 import { DetailContext } from '../DiagramDetail';
+import { FlowTrace, TraceContext } from '../Walkthrough';
 import { insertWaypoint, laneMidpoint, polylineMidpoint } from '../mapping';
 import type { DfdEdge } from '../types';
 
@@ -67,6 +68,9 @@ export function FlowEdge({
   const actions = useContext(DfdActionsContext);
   const readOnly = useContext(DfdReadOnlyContext);
   const detail = useContext(DetailContext);
+  const walkthrough = useContext(TraceContext);
+  const trace = walkthrough?.id === id ? walkthrough : null;
+  const phase = walkthrough?.phases.get(id);
   const crossings = detail?.crossings?.get(id);
   const crossingText = crossings?.length ? `Crosses ${crossings.join(', ')}` : undefined;
   const reviewPathId = useId();
@@ -131,22 +135,28 @@ export function FlowEdge({
 
   return (
     <>
-      <g ref={pathGroup} onDoubleClick={event => {
+      <g ref={pathGroup} data-walk={phase} onDoubleClick={event => {
         if (!selected || readOnly) return;
         event.preventDefault(); event.stopPropagation();
         const point = screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false });
         const existing = data?.waypoints ?? [];
         const next = insertWaypoint({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, existing, point);
         if (next !== existing) actions.setEdgeWaypoints(id, next);
-      }}><BaseEdge id={readOnly ? reviewPathId : id} path={edgePath} markerStart={markerStart} markerEnd={markerEnd} style={style} /></g>
+      }}>
+        <BaseEdge id={readOnly ? reviewPathId : id} path={edgePath} markerStart={trace && !trace.reverse ? undefined : markerStart}
+          markerEnd={trace?.reverse ? undefined : markerEnd} style={style} />
+        {trace && <FlowTrace path={edgePath} trace={trace} />}
+      </g>
       <EdgeLabelRenderer>
         <div
           ref={labelBox}
           className="edge-label-wrap nodrag nopan"
-          data-flow-id={id} data-label-x={labelX} data-label-y={labelY}
+          data-flow-id={id} data-label-x={labelX} data-label-y={labelY} data-walk={phase}
           style={{ transform: `translate(-50%, -50%) translate(${labelX + offsetX}px, ${labelY + offsetY}px)` }}
         >
-          {readOnly && detail ? (
+          {walkthrough ? (
+            <span className="edge-label">{trace?.name || text || 'data flow'}</span>
+          ) : readOnly && detail ? (
             <button type="button" className="edge-label" aria-haspopup="dialog" title={crossingText} aria-description={crossingText}
               data-crossings={crossings?.length || undefined} onClick={() => detail.inspect({ kind: 'flow', id })}>
               {text || 'data flow'}

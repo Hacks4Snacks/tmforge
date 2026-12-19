@@ -117,12 +117,14 @@ export function CanvasSearch({ items, onJump, actions = [], shortcut = false }: 
         aria-keyshortcuts={shortcut ? 'Control+k Meta+k' : undefined}
         title={shortcut ? 'Search model and actions (Ctrl/Cmd+K)' : undefined}
         value={query}
-        onFocus={() => setBrowsing(true)}
         onClick={() => setBrowsing(true)}
         onChange={(event) => { setActive(0); setQuery(event.target.value); }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Enter' && matches[selected]) {
+          if (!expanded && actions.length && event.key === 'ArrowDown') {
+            event.preventDefault();
+            setBrowsing(true);
+          } else if (event.key === 'Enter' && matches[selected]) {
             event.preventDefault();
             if (!event.repeat) jump(matches[selected]);
           } else if (matches.length && ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End'].includes(event.key)) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow } from '@xyflow/react';
 import { DfdReadOnlyContext } from './editorContext';
 import { ShapeNode } from './nodes/ShapeNode';
@@ -7,6 +7,7 @@ import { FlowEdge, FlowLanesContext } from './edges/FlowEdge';
 import type { ModelReviewChange } from './engineClient';
 import { flowLaneOffsets, type PageGraph } from './mapping';
 import { buildOutline, styleBoundaries } from './outline';
+import { TraceContext, WalkthroughBar, traceRoute, type useWalkthrough } from './Walkthrough';
 import type { DfdEdge, DfdNode } from './types';
 
 const nodeTypes = { process: ShapeNode, datastore: ShapeNode, external: ShapeNode, boundary: TrustBoundaryNode };
@@ -29,13 +30,16 @@ function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: 
     }
   }, [page, focusKey, ready, fitView]);
 
-  const highlighted = new Set(ids);
+  const walking = Boolean(useContext(TraceContext));
+  const highlighted = new Set(walking ? [] : ids);
+  const nodes = useMemo(() => styleBoundaries(page.nodes.map(node => ({ ...node, selected: highlighted.has(node.id),
+    className: highlighted.has(node.id) ? 'review-highlight' : '' })), buildOutline(page.nodes, []).groups), [page, walking, focusKey]);
   return (
     <DfdReadOnlyContext.Provider value={true}>
       <FlowLanesContext.Provider value={flowLaneOffsets(page.edges)}>
       <ReactFlow<DfdNode, DfdEdge>
         id={canvasId}
-        nodes={styleBoundaries(page.nodes.map((node) => ({ ...node, selected: highlighted.has(node.id), className: highlighted.has(node.id) ? 'review-highlight' : '' })), buildOutline(page.nodes, []).groups)}
+        nodes={nodes}
         edges={page.edges.map((edge) => ({ ...edge, selected: highlighted.has(edge.id), className: highlighted.has(edge.id) ? 'review-highlight' : '' }))}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
@@ -63,6 +67,22 @@ function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: 
       </FlowLanesContext.Provider>
     </DfdReadOnlyContext.Provider>
   );
+}
+
+export function CheckoutWalkthrough({ player, page, theme, onClose }: {
+  player: ReturnType<typeof useWalkthrough>; page: PageGraph; theme: 'light' | 'dark'; onClose: () => void;
+}) {
+  const outline = useMemo(() => buildOutline(page.nodes, page.edges), [page]);
+  const flow = outline.flows.find(item => item.id === player.current.id);
+  const ids = player.follow ? [player.current.source, player.current.target] : [...player.endpoints];
+  return <div className="canvas checkout-walkthrough" data-walking="true">
+    <div className="review-canvas canvas-flow">
+      <TraceContext.Provider value={traceRoute(player, flow)}>
+        <ReactFlowProvider><ReviewCanvas canvasId="tmforge-checkout" page={page} ids={ids} theme={theme} /></ReactFlowProvider>
+      </TraceContext.Provider>
+    </div>
+    {flow && <WalkthroughBar player={player} flow={flow} onClose={onClose} />}
+  </div>;
 }
 
 interface ReviewDiagramProps {

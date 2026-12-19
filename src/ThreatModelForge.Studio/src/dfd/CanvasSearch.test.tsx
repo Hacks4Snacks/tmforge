@@ -17,6 +17,19 @@ function setup(onJump: (item: SearchItem) => void = vi.fn()) {
 }
 
 describe('CanvasSearch', () => {
+  it('keeps the diagram unobstructed when an action returns focus to search', () => {
+    render(<CanvasSearch items={ITEMS} onJump={vi.fn()} actions={[{ name: 'Ask Copilot', run: vi.fn() }]} />);
+    const input = screen.getByRole('combobox');
+    fireEvent.focus(input);
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(screen.getByRole('option')).toHaveTextContent('Ask Copilot');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.blur(input);
+    fireEvent.focus(input);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
   it('offers actions from the keyboard, restores focus on Escape and keeps flow lookup separate', () => {
     const run = vi.fn();
     const jump = vi.fn();

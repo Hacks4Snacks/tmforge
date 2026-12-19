@@ -153,9 +153,10 @@ const REVIEW_HINTS: Record<string, ReviewHint> = {
   TM1030: ['Sensitive data sent externally', 'Review recipient and purpose'],
 };
 
-function RegisterEntry({ entry, statement, hint, subject, page, threat, current, onChoose, onViewRule, children }: {
+function RegisterEntry({ entry, statement, hint, subject, page, threat, current, onChoose, onViewRule, onExplain, children }: {
   entry: RegisterRecord; statement: string; subject: string; page: string; threat?: Threat;
   hint?: ReviewHint;
+  onExplain?: () => void;
   onViewRule?: ThreatsPanelProps['onViewRule'];
   current: boolean; onChoose: () => void; children?: React.ReactNode;
 }) {
@@ -193,6 +194,8 @@ function RegisterEntry({ entry, statement, hint, subject, page, threat, current,
             : <span key={reference}>{reference}</span>;
         })}</div>}
       </details>
+      {onExplain && <button type="button" className="threat-action" aria-label={`Explain ${entry.ruleId || subject} with Copilot`}
+        title="Explain with Copilot" onClick={onExplain}>Explain</button>}
       {entry.ruleId && onViewRule && <button type="button" className="threat-action register-rule-link"
         aria-label={`View rule ${entry.ruleId}`} title="View rule settings" onClick={() => onViewRule(entry.ruleId!, entryKey)}>
         <code>{entry.ruleId}</code>
@@ -436,6 +439,7 @@ function AddThreatForm({ scopeOptions, onAdd, onCancel, register }: { scopeOptio
 
 export interface ThreatsPanelProps {
   rules?: RuleInfo[];
+  onExplain?: (entry: Finding | Threat) => void;
   linkedRuleId?: string;
   onViewRule?: (id: string, entryKey: string) => void;
   authoredTitleIds?: ReadonlySet<string>;
@@ -468,6 +472,7 @@ export interface ThreatsPanelProps {
  */
 export function ThreatsPanel({
   rules = [],
+  onExplain,
   linkedRuleId,
   onViewRule,
   authoredTitleIds,
@@ -652,6 +657,7 @@ export function ThreatsPanel({
               <span className="threat-count">{items.length}</span>
             </div>
             {items.map(threat => <RegisterEntry key={threat.id} entry={threat} threat={threat} statement={threat.title} hint={hintFor(threat)} onViewRule={ruleLink(threat)}
+              onExplain={onExplain && (() => onExplain(threat))}
               {...scope(threat.elementIds, threat.interaction)} current={current === `threat:${threat.id}`} onChoose={() => choose(`threat:${threat.id}`, threat.elementIds)}>
               {editing?.id !== threat.id && <button type="button" className="threat-action" disabled={pending} onClick={() => startEdit(threat)}>Edit</button>}
               {threat.manual && <button type="button" className="threat-action" disabled={pending} onClick={() => { if (editing?.id === threat.id) finishEdit(); onDeleteThreat(threat); }}>Delete</button>}
@@ -666,6 +672,7 @@ export function ThreatsPanel({
             <span className="threat-count">{filteredFindings.length}</span>
           </div>
           {filteredFindings.map(finding => <RegisterEntry key={finding.id} entry={finding} statement={finding.message} hint={hintFor(finding)} onViewRule={ruleLink(finding)}
+            onExplain={onExplain && (() => onExplain(finding))}
             {...scope(finding.elementIds)} current={current === `finding:${finding.id}`} onChoose={() => choose(`finding:${finding.id}`, finding.elementIds)} />)}
         </div>
       ) : null}

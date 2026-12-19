@@ -20,12 +20,41 @@ Model matches appear before actions. Use the arrow keys and `Enter` to choose a 
 `Cmd+K` or `Ctrl+K` focuses search and `Escape` returns to the previous control. In VS Code, click
 the search field so the editor keeps its own keybindings.
 
-With an engine connected, **Explore webshop** opens a read-only example. Follow the checkout audit
-path and compare the sample acceptance with its reclassified finding. Close the review to return to
-your workspace. The example neither replaces your document nor adds an undo step.
+With an engine connected, choose **Explore webshop** on an empty canvas or find it in **Search Studio**
+with a model open. Choose **Play checkout** to watch the three-step checkout audit path. Close the
+walkthrough to compare the sample acceptance with its reclassified finding. The read-only example
+neither replaces your document nor adds an undo step.
 
 Toolbar labels vary by release. If you see **Compare**, **Merge**, or **Notes** as separate buttons,
 use those where this guide says **Review > Compare**, **Review > Merge**, or **Document > Model notes**.
+
+## GitHub Copilot
+
+In VS Code, open Studio in a trusted workspace with GitHub Copilot access. The extension uses
+VS Code's model permission prompt. Set `tmforge.copilot.enabled` to `false` to disable the panel
+and the extension's Copilot tools. The [local browser launcher](../src/ThreatModelForge.Studio/README.md#local-copilot)
+provides the same panel using the GitHub Copilot SDK. The public demo and normal browser build do
+not include a Copilot service.
+
+Choose **Copilot** beside search, right-click a component, boundary or flow and choose **Ask Copilot**,
+or choose **Explain** on a finding. Opening the panel does not submit a request.
+
+- **Ask** streams an explanation. For example, select a flow and ask which evidence would confirm its protection.
+- **Edit** previews names, review context and catalog properties for the selection or current page. It cannot delete objects or change threat decisions.
+- **Draft** proposes a separate page with boundaries, components and flows from your description or attached sources. It does not send the current diagram.
+
+Edit and Draft require a connected engine and are unavailable during review or playback. **Reject**
+discards a proposal. **Accept** validates it and records one undoable edit. Changed documents require
+a fresh proposal. **Undo** uses the normal document history; VS Code Auto Save still applies.
+
+Before sending, check **Context sent to Copilot**. The selection or current page includes IDs, names,
+kinds, recognized catalog values and flow endpoint names. A finding includes its statement, severity,
+rule and available mitigation. **No model data** omits these. **Attach** includes the full text of up
+to five files you choose, such as source code and design notes, each up to 48 KB. Remove sensitive
+material first. Studio does not search the repository or give the model tools. Ask can include up to
+three recent exchanges with matching context; uncheck the history option to omit them. Requests and
+replies are each limited to 64 KiB. Chat is kept in memory, not saved in the diagram. **Clear chat**
+discards the local conversation. Submitted content is subject to GitHub Copilot's data policies.
 
 ## The canvas
 
@@ -162,6 +191,27 @@ inspect the object or both ends of a flow. **Model order** follows the file; **N
 **Boundary-crossing only** filters the list without renumbering it. Use the previous/next controls or
 `Alt+Up` / `Alt+Down` to step through flows. Click blank canvas to clear highlights. Press `Escape`
 in the outline or workflow navigator to close it and return focus to its button.
+
+### Playing a walkthrough
+
+Open **Workflows**, choose a declared path and select **Play workflow**. For a diagram without a
+workflow, select a single arrow and choose **Play flow** in the inspector. Studio does not infer
+an execution order from the drawing.
+
+The marker follows the arrow from sender to receiver, including replies on a shared connector.
+The player shows the original flow name, endpoints, crossed boundaries and any **Review context**.
+Groups containing participants open for the duration of the walkthrough, so steps do not rearrange
+the diagram. **Focus path** hides unrelated objects and flows but retains enclosing boundaries.
+**Follow active step** frames just the current handoff.
+
+Pause and resume in place, choose a speed from 0.5x to 2x, or drag the step slider to pause at a
+specific step. With a player button focused, use `Left` or `Right` to step, `Home` or `End` to jump,
+and `Escape` to close. Playback stops at the final step. Choose **Replay walkthrough** or close the
+player to choose a linked continuation. Switching tabs pauses playback. With reduced motion enabled,
+steps advance with static highlights instead of a moving marker or animated camera.
+
+Playback is temporary. It does not edit the graph or add undo history. Changing the model, sheet
+or guide stops the current walkthrough.
 
 ### The inspector
 

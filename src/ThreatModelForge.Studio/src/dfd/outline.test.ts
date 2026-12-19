@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildOutline, buildReviewIndex, compactWorkflowGuide, compareNatural, NO_BOUNDARY_GROUP, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, zoneTree } from './outline';
 import { atLevel, projectDetail, setZoneLevel } from './detail';
+import { routeBounds, routeScene } from './Walkthrough';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
 function node(id: string, type: DfdKind, label: string, x: number, y: number, w: number, h: number, properties?: Record<string, string>): DfdNode {
@@ -57,12 +58,43 @@ describe('diagram detail', () => {
     const view = projectDetail(nodes, edges, groups, detail);
     expect([...view.cards.values()].map(summary => summary.members.map(member => member.id))).toEqual([['p1', 'p2']]);
     expect(view.members.get('send')?.map(flow => flow.id)).toEqual(['send', 'reply']);
+    expect(view.directions.get('send')).toEqual({ id: 'send', reverse: false });
+    expect(view.directions.get('reply')).toEqual({ id: 'send', reverse: true });
+    expect(view.directions.has('invoke')).toBe(false);
     expect(view.edges.find(flow => flow.id === 'send')?.markerStart).toBeDefined();
     expect(view.edges.map(flow => flow.id)).toEqual(['send', 'save']);
     const step = projectDetail(nodes, edges, groups, detail, new Set(['p1']));
     expect(step.cards.size).toBe(0);
     expect(step.edges.map(flow => flow.id)).toContain('invoke');
     expect(JSON.stringify({ nodes, edges })).toEqual(before);
+  });
+
+  it('frames authored bends and route corners outside the endpoints without including unrelated shapes', () => {
+    const handoff = { ...edges[0], data: { waypoints: [{ x: -120, y: 250 }] } };
+    const reply = { ...edges[1], data: { bendOffset: { x: 50, y: -200 } } };
+    expect(routeBounds(nodes, [handoff, reply], [handoff, reply])).toEqual({ x: -120, y: -160, width: 460, height: 560 });
+    expect(routeBounds(nodes, [handoff, reply], [handoff])).toEqual({ x: -120, y: 40, width: 260, height: 360 });
+  });
+
+  it('focuses on declared edges, including only their participants and enclosing trust zones', () => {
+    const graph = buildOutline(nodes, edges);
+    const scene = routeScene(nodes, edges, graph, new Set(['p1', 'p2']), [edges[2], edges[2]]);
+    expect(scene.nodes.map(item => item.id).sort()).toEqual(['p1', 'p2', 'parent', 'tb2']);
+    expect(scene.edges).toEqual([edges[2]]);
+    expect(zoneTree(scene.outline.groups)[0].count).toBe(2);
+    expect(graph.groups).toHaveLength(4);
+  });
+
+  it.each([false, true])('routes a revealed handoff outside an intervening card (portrait: %s)', portrait => {
+    const components = ['sender', 'unrelated', 'receiver'].map((id, index) => node(id, 'process', id, 250 * index, 0, 130, 100));
+    const link = edge('skip', 'sender', 'receiver', 'Direct call');
+    const view = projectDetail(components, [link], buildOutline(components, [link]).groups, atLevel('Services'),
+      new Set(['sender', 'receiver']), portrait);
+    const middle = view.nodes.find(item => item.id === 'unrelated')!;
+    const points = view.edges[0].data?.waypoints;
+    expect(points).toHaveLength(2);
+    for (const point of points!) expect(portrait ? point.x : point.y).toBeLessThan(portrait ? middle.position.x : middle.position.y);
+    expect(link.data?.waypoints).toBeUndefined();
   });
 
   it('keeps child zones separate until a parent is explicitly reduced to one card', () => {

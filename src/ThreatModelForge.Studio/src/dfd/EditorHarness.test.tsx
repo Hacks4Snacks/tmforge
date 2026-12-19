@@ -5,7 +5,7 @@ import { ReactFlowProvider, useReactFlow, type ReactFlowInstance } from '@xyflow
 import { STORAGE_KEY } from './Editor';
 import type { IEngineClient, LayoutElement, ModelCompareResult, StencilInfo } from './engineClient';
 import type { TmForgeModel } from './types';
-import type { EditorHost } from './editorContext';
+import type { AskCopilot, EditorHost } from './editorContext';
 import { ReviewDiagram, reviewPageId } from './ReviewDiagram';
 import { modelFromPages, pagesFromModel } from './mapping';
 import { createShareUrl, MAX_SHARE_MODEL_BYTES, readShareFragment } from './shareLink';
@@ -115,13 +115,13 @@ function FlowHandle(): null {
 }
 
 /** Mounts the editor over a seeded workspace and waits for the canvas to populate. */
-async function mountEditor(model: ReturnType<typeof seedModel> | TmForgeModel): Promise<void> {
+async function mountEditor(model: ReturnType<typeof seedModel> | TmForgeModel, assistant?: AskCopilot): Promise<void> {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ model }));
   vi.resetModules();
   const { Editor } = await import('./Editor');
   render(
     <ReactFlowProvider>
-      <Editor />
+      <Editor assistant={assistant} />
       <FlowHandle />
     </ReactFlowProvider>,
   );
@@ -259,6 +259,43 @@ describe('Contextual review controls', () => {
     expect(canvasNodeIds().sort()).toEqual(['a', 'b', 'c', 'platform', 'zone']);
     expect(undoButton()).toBeDisabled();
     await expectPersisted({ elements: ['a', 'b', 'c', 'zone', 'platform'], flows: ['ab', 'bc'] });
+  });
+
+  it('plays a declared path with a stable expanded group, seeks and restores the original summary', async () => {
+    const grouped = chain();
+    for (const element of grouped.elements.slice(0, 2)) element.properties = { ServiceGroup: 'Intake' };
+    await mountEditor(grouped);
+    const card = () => screen.queryByRole('button', { name: /Intake.*2 components/ });
+    expect(card()).toBeInTheDocument();
+    attach(JSON.stringify(ledger));
+    fireEvent.click(await screen.findByRole('button', { name: 'Workflows' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play workflow' }));
+    const bar = within(screen.getByRole('region', { name: 'Flow walkthrough' }));
+    expect(bar.getByRole('status')).toHaveTextContent('Alpha → Bravo');
+    expect(card()).toBeNull();
+    expect(nodeEl('a').querySelector('.detail-card')).toHaveAttribute('data-walk-node', 'source');
+    fireEvent.click(bar.getByRole('button', { name: 'Pause walkthrough' }));
+    fireEvent.click(bar.getByRole('button', { name: 'Next walkthrough step' }));
+    expect(nodeEl('b').querySelector('.detail-card')).toHaveAttribute('data-walk-node', 'source');
+    expect(nodeEl('c').querySelector('.detail-card')).toHaveAttribute('data-walk-node', 'target');
+    expect(card()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Step 2: b to c, Bravo → Charlie' })).toHaveAttribute('aria-current', 'step');
+    fireEvent.click(bar.getByRole('button', { name: 'Close walkthrough' }));
+    expect(card()).toBeInTheDocument();
+    expect(undoButton()).toBeDisabled();
+    await expectPersisted({ elements: ['a', 'b', 'c'], flows: ['ab', 'bc'] });
+  });
+
+  it('previews only the selected flow without inventing a workflow', async () => {
+    await mountEditor(chain());
+    fireEvent.click(screen.getByTitle(/List this page's flows/));
+    fireEvent.click(screen.getByText('a to b'));
+    fireEvent.click(screen.getByRole('button', { name: 'Play flow' }));
+    expect(screen.getByRole('region', { name: 'Flow walkthrough' })).toHaveTextContent('Step 1 of 1');
+    expect(screen.queryByRole('button', { name: 'Workflows' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close walkthrough' }));
+    expect(within(inspector()).getByLabelText('Label')).toHaveValue('a to b');
+    expect(undoButton()).toBeDisabled();
   });
 
   it('hides Outline on an empty sheet and restores it collapsed for a boundary-only sheet', async () => {
@@ -512,6 +549,102 @@ describe('Direct stencil placement', () => {
     fireEvent.drop(document.querySelector('.canvas-flow')!, { clientX: 120, clientY: 100, dataTransfer: { getData: () => 'datastore' } });
     expect(canvasNodeIds()).toHaveLength(1);
     expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Embedded Copilot', () => {
+  const button = (name: string) => screen.getByRole('button', { name });
+  const send = (question: string) => {
+    fireEvent.change(screen.getByLabelText('Message Copilot'), { target: { value: question } });
+    fireEvent.click(button('Send to Copilot'));
+  };
+  const proposal = JSON.stringify({ summary: 'Rename service', changes: [{ id: 'b', field: 'name', value: 'Orders' }] });
+  const prepare = async (ask: AskCopilot) => {
+    const { offlineEngine } = await import('./engineClient');
+    const preflight = vi.fn(async () => ({ success: true, diagnostics: [] }));
+    const applyManifest = vi.fn(async () => chain());
+    engineState.current = Object.assign(Object.create(offlineEngine) as IEngineClient, { label: 'Assistant test engine', preflight, applyManifest });
+    await mountEditor(chain(), ask);
+    await waitFor(() => expect(document.querySelector('.engine-pill')).toHaveTextContent('Assistant test engine'));
+    fireEvent.contextMenu(nodeEl('b'));
+    fireEvent.click(button('Ask Copilot'));
+    return { preflight, applyManifest };
+  };
+
+  it('offers no chat without a provider', async () => {
+    await mountEditor(chain());
+    expect(screen.queryByRole('button', { name: 'Copilot' })).toBeNull();
+  });
+
+  it('only sends the context menu target on submit, streams safely and stops a reply', async () => {
+    const ask = vi.fn<AskCopilot>(async (_, write, signal) => {
+      write('<em>Answer</em>');
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      write('late');
+    });
+    await prepare(ask);
+    expect(ask).not.toHaveBeenCalled();
+    send('Explain');
+    expect(ask.mock.calls[0][0]).toContain('Bravo');
+    expect(ask.mock.calls[0][0]).not.toMatch(/Alpha|Charlie/);
+    expect(screen.getByText('<em>Answer</em>')).toBeInTheDocument();
+    fireEvent.click(button('Stop response'));
+    await waitFor(() => expect(screen.getByLabelText('Message Copilot')).toHaveValue('Explain'));
+    expect(screen.queryByText(/late$/)).toBeNull();
+    expect(undoButton()).toBeDisabled();
+  });
+
+  it('previews exact changes, rejects without mutation, then validates and applies one undo step', async () => {
+    const { preflight } = await prepare(async (_, write) => write(proposal));
+    fireEvent.click(button('Edit'));
+    send('Rename');
+    await screen.findByText('Rename service');
+    const preview = screen.getByRole('region', { name: 'Proposed changes' });
+    expect(preview).toHaveTextContent('Bravo');
+    expect(preview).toHaveTextContent('Orders');
+    fireEvent.click(button('Reject'));
+    expect(preflight).not.toHaveBeenCalled();
+    expect(undoButton()).toBeDisabled();
+    send('Rename');
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(nodeEl('b')).toHaveTextContent('Orders'));
+    expect(preflight).toHaveBeenCalledOnce();
+    fireEvent.click(undoButton());
+    expect(nodeEl('b')).toHaveTextContent('Bravo');
+    expect(undoButton()).toBeDisabled();
+  });
+
+  it('blocks stale proposals and preserves the newer edit', async () => {
+    const { preflight } = await prepare(async (_, write) => write(proposal));
+    fireEvent.click(button('Edit'));
+    send('Rename');
+    await screen.findByText('Rename service');
+    fireEvent.click(button('Add page'));
+    expect(button('Accept')).toBeDisabled();
+    expect(preflight).not.toHaveBeenCalled();
+    expect(canvasNodeIds()).toHaveLength(0);
+  });
+
+  it('uses only explicit draft context and creates a separate undoable page', async () => {
+    const ask = vi.fn<AskCopilot>(async (_, write) => write(JSON.stringify({ summary: 'Draft page', draft: {
+      name: 'Dispatch', elements: [{ kind: 'process', name: 'Processor', alias: 'processor' }], flows: [],
+    } })));
+    const { applyManifest } = await prepare(ask);
+    fireEvent.click(button('Draft'));
+    fireEvent.change(screen.getByLabelText('Select source files'), { target: { files: [{ name: 'design.md', size: 8, text: async () => 'Worker queue' }] } });
+    await screen.findByRole('button', { name: 'Remove design.md' });
+    send('Draft this');
+    await screen.findByText('New page: Dispatch');
+    expect(ask.mock.calls[0][0]).toContain('Worker queue');
+    expect(ask.mock.calls[0][0]).not.toContain('Bravo');
+    expect(applyManifest).not.toHaveBeenCalled();
+    fireEvent.click(button('Accept'));
+    await screen.findByRole('tab', { name: /Dispatch/, selected: true });
+    expect(applyManifest).toHaveBeenCalledOnce();
+    expect(canvasNodeIds()).not.toContain('a');
+    fireEvent.click(undoButton());
+    expect(canvasNodeIds()).toEqual(['a', 'b', 'c']);
+    expect(screen.queryByRole('tab', { name: /Dispatch/ })).toBeNull();
   });
 });
 
@@ -887,6 +1020,36 @@ describe('Hosted Studio documents', () => {
       undo: vi.fn(), redo: vi.fn(), chooseTheme: vi.fn(),
     };
   }
+
+  it('routes only accepted Copilot edits to the host, and removes the assistant when disabled', async () => {
+    const { Editor } = await import('./Editor');
+    const host = await makeHost();
+    host.askCopilot = vi.fn<AskCopilot>(async (_, write) => write(JSON.stringify({ summary: 'Rename Alpha',
+      changes: [{ id: 'a', field: 'name', value: 'Client' }] })));
+    host.pickEvidence = vi.fn(async () => [{ name: 'service.md', text: 'Context from a chosen file' }]);
+    host.engine.preflight = vi.fn(async () => ({ success: true, diagnostics: [] }));
+    const view = render(<ReactFlowProvider><Editor host={host} /></ReactFlowProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Copilot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Attach' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove service.md' }));
+    expect(host.askCopilot).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Shared model context'), { target: { value: 'page' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Message Copilot'), { target: { value: 'Rename Alpha' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Copilot' }));
+    const accept = await screen.findByRole('button', { name: 'Accept' });
+    expect(vi.mocked(host.askCopilot).mock.calls[0][0]).not.toContain('Context from a chosen file');
+    expect(host.onChange).not.toHaveBeenCalled();
+    fireEvent.click(accept);
+    await waitFor(() => expect(host.onChange).toHaveBeenCalledOnce());
+    const [before, after] = vi.mocked(host.onChange).mock.calls[0];
+    expect(after.elements[0]).toEqual({ ...before.elements[0], name: 'Client' });
+    expect(host.save).not.toHaveBeenCalled();
+    fireEvent.click(undoButton());
+    expect(host.undo).toHaveBeenCalledOnce();
+    view.rerender(<ReactFlowProvider><Editor host={{ ...host, askCopilot: undefined }} /></ReactFlowProvider>);
+    expect(screen.queryByRole('button', { name: 'Copilot' })).toBeNull();
+  });
 
   it('publishes the visible threat draft before requesting host Save', async () => {
     const { Editor } = await import('./Editor');

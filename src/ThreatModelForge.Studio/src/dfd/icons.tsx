@@ -115,6 +115,12 @@ const ICONS: Record<string, ReactNode> = {
   journal: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M8 3v18m3-13h5m-5 4h5m-5 4h3" /></>,
   branch: <><path d="M7 6.5v11m2-5c5 0 8-2 8-6" /><circle cx="7" cy="4.5" r="2" /><circle cx="7" cy="19.5" r="2" /><circle cx="17" cy="4.5" r="2" /></>,
   inspect: <><path d="M11 20H5V3h12v5M8 7h5" /><circle cx="15" cy="14" r="4" /><path d="m18 17 3 3" /></>,
+  play: <path fill="currentColor" d="M6 4v16l13-8Z" />,
+  pause: <path strokeWidth={4} d="M8 5v14M16 5v14" />,
+  previous: <path d="M5 5v14M19 5 9 12l10 7Z" />,
+  next: <path d="M19 5v14M5 5l10 7-10 7Z" />,
+  replay: <path d="M4 4v6h6M4 10a8 8 0 1 1 1 7" />,
+  follow: <><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" /><circle cx="12" cy="12" r="3" /></>,
 
   // --- identity / secrets ---
   idbadge: (
@@ -339,7 +345,7 @@ export function RailIcon({ pin = false }: { pin?: boolean }) {
   </>}</LineIcon>;
 }
 
-export function StudioIcon({ name }: { name: 'inspect' | 'network' | 'journal' | 'branch' | 'bolt' }) {
+export function StudioIcon({ name }: { name: 'inspect' | 'network' | 'journal' | 'branch' | 'bolt' | 'play' | 'pause' | 'previous' | 'next' | 'replay' | 'follow' }) {
   return <LineIcon size={16}>{ICONS[name]}</LineIcon>;
 }
 

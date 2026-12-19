@@ -62,7 +62,7 @@
         "tmforge.copilot.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Enable the bundled threat-modeling skill and Copilot tools. Model content returned by tools becomes part of the Copilot conversation."
+          "description": "Enable Studio's Copilot panel, bundled threat-modeling skill and Copilot tools. Submitted context, attachments and tool results are shared with Copilot."
         }
       }
     },

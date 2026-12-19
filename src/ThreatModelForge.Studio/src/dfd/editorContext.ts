@@ -1,10 +1,15 @@
 import { createContext, useContext, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import type { IEngineClient } from './engineClient';
+import type { Evidence } from './assistant';
 import type { TmForgeModel } from './types';
 
 export const DfdReadOnlyContext = createContext(false);
 
+export type AskCopilot = (prompt: string, onText: (text: string) => void, signal: AbortSignal) => Promise<void>;
+
 export interface EditorHost {
+  askCopilot?: AskCopilot;
+  pickEvidence?(): Promise<Evidence[]>;
   model: TmForgeModel;
   engine: IEngineClient;
   fileName: string;

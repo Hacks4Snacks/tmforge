@@ -46,6 +46,8 @@ function Studio() {
   }, [document?.version, document?.model, document?.error]);
   const host: EditorHost | undefined = document?.model ? {
     model: document.model, engine, fileName: document.fileName, dirty: document.dirty, theme: document.theme,
+    askCopilot: document.copilotEnabled ? bridge.askCopilot : undefined,
+    pickEvidence: () => bridge.request('copilotSources'),
     onChange: (previous, next) => { setError(''); setDocument(current => current ? { ...current, dirty: true } : current); bridge.edit(previous, next); },
     save: () => bridge.command('save'),
     undo: () => command('undo'), redo: () => command('redo'), chooseTheme: () => command('theme'),
