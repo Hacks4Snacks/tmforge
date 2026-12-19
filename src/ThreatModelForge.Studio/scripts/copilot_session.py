@@ -1,16 +1,101 @@
-"""One isolated GitHub Copilot SDK turn. Input is a prompt on stdin, output is NDJSON."""
+"""One isolated GitHub Copilot turn, readiness check, or device sign-in. Output is NDJSON."""
 
 import asyncio
 import json
 import os
+import re
 import shutil
 import signal
 import sys
 import tempfile
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from copilot import CopilotClient
 
 
-def emit(**fields):
+def emit(**fields: str | bool | None) -> None:
     print(json.dumps(fields), flush=True)
+
+
+async def sign_in() -> bool:
+    gh = shutil.which("gh")
+    if not gh:
+        emit(status="missingGh")
+        return False
+    process = await asyncio.create_subprocess_exec(
+        gh,
+        "auth",
+        "login",
+        "--hostname",
+        "github.com",
+        "--web",
+        "--skip-ssh-key",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        env=dict(
+            os.environ,
+            GH_PROMPT_DISABLED="1",
+            NO_COLOR="1",
+            GH_BROWSER=os.devnull,
+            BROWSER=os.devnull,
+            GH_NO_UPDATE_NOTIFIER="1",
+        ),
+    )
+    issued = False
+    failure = "loginFailed"
+    try:
+        async with asyncio.timeout(20) as deadline:
+            assert process.stdin is not None and process.stdout is not None
+            process.stdin.write(b"\n")
+            process.stdin.close()
+            while line := await process.stdout.readline():
+                match = re.search(rb"\bcode:\s*([A-Z0-9]{4}-[A-Z0-9]{4})\s*$", line)
+                if match and not issued:
+                    issued = True
+                    deadline.reschedule(asyncio.get_running_loop().time() + 900)
+                    emit(userCode=match[1].decode("ascii"))
+                elif b"expired" in line.lower():
+                    failure = "expired"
+                elif b"denied" in line.lower():
+                    failure = "denied"
+            if await process.wait() == 0 and issued:
+                return True
+    except TimeoutError:
+        failure = "expired" if issued else "loginFailed"
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    emit(status=failure)
+    return False
+
+
+async def check_access(client: "CopilotClient", *, list_models: bool) -> bool:
+    auth = await client.get_auth_status()
+    if not auth.isAuthenticated:
+        emit(status="signedOut" if shutil.which("gh") else "missingGh")
+        return False
+    if not list_models:
+        return True
+    login = (
+        auth.login if re.fullmatch(r"[A-Za-z0-9_-]{1,100}", auth.login or "") else None
+    )
+    try:
+        models = await client.list_models()
+    except PermissionError:
+        emit(status="noAccess", login=login)
+        return False
+    except Exception:
+        emit(status="modelsUnavailable", login=login)
+        return False
+    available = any(
+        model.id and (model.policy is None or model.policy.state == "enabled")
+        for model in models
+    )
+    emit(status="ready" if available else "noAccess", login=login)
+    return available
 
 
 async def respond(session, prompt):
@@ -39,15 +124,13 @@ async def respond(session, prompt):
         await session.disconnect()
 
 
-async def run(prompt):
+async def run(prompt: str | None, *, check: bool = False) -> None:
     from copilot import CopilotClient, RuntimeConnection
     from copilot.generated.rpc import PermissionDecisionReject
 
-    executable = os.environ.get("TMFORGE_COPILOT_RUNTIME") or shutil.which("copilot")
+    executable = shutil.which(os.environ.get("TMFORGE_COPILOT_RUNTIME") or "copilot")
     if not executable:
-        emit(
-            error="Install GitHub Copilot CLI or set TMFORGE_COPILOT_RUNTIME to its executable."
-        )
+        emit(status="missingRuntime")
         return
 
     def reject(request, invocation):
@@ -60,13 +143,13 @@ async def run(prompt):
             base_directory=folder,
             connection=RuntimeConnection.for_stdio(path=executable),
         )
-        if prompt is None:
+        if check:
             return
         async with client:
-            if not (await client.get_auth_status()).isAuthenticated:
-                emit(
-                    error="Sign in with GitHub CLI (gh auth login) using an account with Copilot access."
-                )
+            if (
+                not await check_access(client, list_models=prompt is None)
+                or prompt is None
+            ):
                 return
             session = await client.create_session(
                 on_permission_request=reject,
@@ -92,7 +175,13 @@ async def main():
             signal.SIGTERM, asyncio.current_task().cancel
         )
     if sys.argv[1:] == ["--check"]:
-        await run(None)
+        await run(None, check=True)
+        return
+    if sys.argv[1:] in (["--status"], ["--login"]):
+        if sys.argv[1:] == ["--login"] and not await sign_in():
+            return
+        async with asyncio.timeout(30):
+            await run(None)
         return
     body = sys.stdin.buffer.read(65537)
     if not body.strip() or len(body) > 65536:
@@ -108,11 +197,9 @@ if __name__ == "__main__":
     except asyncio.CancelledError:
         pass
     except ImportError:
-        emit(
-            error="Install the Studio Copilot SDK requirements in the selected Python environment."
-        )
+        emit(status="missingSdk")
     except TimeoutError:
-        emit(error="Copilot timed out. Try a smaller request.")
+        emit(error="Copilot timed out. Try again.")
     except Exception:
         emit(
             error="Copilot request failed. Check the SDK, CLI version, GitHub sign-in and Copilot access."

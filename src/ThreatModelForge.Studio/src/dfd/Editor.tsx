@@ -31,6 +31,7 @@ import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
 import { Palette } from './Palette';
 import { Toolbar } from './Toolbar';
 import { Inspector } from './Inspector';
+import { ComponentExplorer, type ExploreOptions } from './ComponentExplorer';
 import { MapIcon, RailIcon, StencilIcon, StudioIcon } from './icons';
 import { AnalysisSettings } from './AnalysisSettings';
 import { FALLBACK_PACKS, FALLBACK_STENCILS } from './stencils';
@@ -41,8 +42,8 @@ import { ModelOutline, WorkflowLedgerPicker, WorkflowNavigator, useWorkflowRevie
 import { TraceContext, WalkthroughBar, routeBounds, routeScene, traceRoute, useWalkthrough } from './Walkthrough';
 import { DetailContext, DiagramDetail, DiagramNode, useDiagramDetail } from './DiagramDetail';
 import { atLevel, type Detail } from './detail';
-import { buildOutline, buildReviewIndex, compactWorkflowGuide, resolveEmbeddedPaths, styleBoundaries, zoneTree, type OutlineOrder, type Zone } from './outline';
-import { DEFAULT_NODE_SIZE, analysisModelJson, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, toModel, type PageGraph } from './mapping';
+import { buildOutline, buildReviewIndex, compactWorkflowGuide, componentConnections, resolveEmbeddedPaths, styleBoundaries, zoneTree, type OutlineOrder, type Zone } from './outline';
+import { DEFAULT_NODE_SIZE, analysisModelJson, analysisScope, flowLaneOffsets, implicitPage, modelFromPages, pagesFromModel, scopeKey, threatTargets, toModel, type PageGraph } from './mapping';
 import { applyLayoutGeometry, nextRouteWaypoints, rectOf, tidyGraph, tidyLabels } from './autosize';
 import { cloneGraph, selectedSubgraph, type Clipboard } from './clipboard';
 import { useUndoRedo } from './useUndoRedo';
@@ -103,7 +104,7 @@ export const RECENTS_MAX = 6;
 /** Canvas grid pitch (px). Shared by the dotted background and snap-to-grid so they line up. */
 const GRID_SIZE = 16;
 const PAGE_FIT = { padding: 0.25, maxZoom: 1.15 };
-const WALK_MIN_ZOOM = 0.05;
+const REVIEW_MIN_ZOOM = 0.05;
 const DELETE_KEYS = ['Backspace', 'Delete'];
 /** Offset (px) applied to pasted/duplicated elements so a copy is visibly distinct from its source. */
 const PASTE_OFFSET = { x: GRID_SIZE * 2, y: GRID_SIZE * 2 };
@@ -518,31 +519,8 @@ export async function threatIdsForDeletedObjects(
   pageId?: string,
 ): Promise<Set<string>> {
   if (threats.length === 0) return new Set();
-  const scopeKey = (id: string) => {
-    const unwrapped = (id.startsWith('{') && id.endsWith('}')) || (id.startsWith('(') && id.endsWith(')')) ? id.slice(1, -1) : id;
-    return /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(unwrapped)
-      ? unwrapped.replaceAll('-', '').toLowerCase() : id;
-  };
-  const scopes = new Set(objectIds.map(scopeKey));
-  const inputs = objectIds.map(id => ({ id, namespace: 'tmforge-alias:' }));
-  if (pageId) {
-    scopes.add(scopeKey(pageId));
-    inputs.push({ id: pageId, namespace: 'tmforge-page:' });
-  }
-  await Promise.all(inputs.map(async ({ id, namespace }) => {
-    if (/^[0-9a-f]{32}$/.test(scopeKey(id))) return;
-    const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(namespace + id)));
-    bytes[7] = (bytes[7] & 0x0f) | 0x50;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const guidByteOrder = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15];
-    scopes.add(guidByteOrder.map(index => bytes[index].toString(16).padStart(2, '0')).join(''));
-  }));
-  return new Set(threats.filter(threat => {
-    if (threat.elementIds?.some(id => scopes.has(scopeKey(id)))) return true;
-    const separator = threat.id.indexOf(':');
-    return !threat.manual && !threat.id.toLowerCase().startsWith('manual:') && separator > 0
-      && scopes.has(scopeKey(threat.id.slice(0, separator)));
-  }).map(threat => threat.id));
+  const scopes = await analysisScope(objectIds, pageId);
+  return new Set(threats.filter(threat => threatTargets(threat).some(id => scopes.has(scopeKey(id)))).map(threat => threat.id));
 }
 
 export function Editor({ host, assistant }: { host?: EditorHost; assistant?: AskCopilot } = {}) {
@@ -688,6 +666,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     else selectAnalysisPanel(panel);
   };
   const [compactPanel, setCompactPanel] = useState<'canvas' | 'stencils' | 'inspector'>('canvas');
+  const [explore, setExplore] = useState<ExploreOptions>();
   const [reviewPanel, setReviewPanel] = useState<'outline' | 'workflows' | null>(null);
   const outlineTrigger = useRef<HTMLButtonElement>(null);
   const [stencilsCollapsed, setStencilsCollapsed] = useState(() => {
@@ -736,6 +715,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const stencilSearch = useRef<HTMLInputElement>(null);
   const openStencils = () => {
     hideCopilot();
+    setExplore(undefined);
     if (projection) changeDetail(atLevel('Components'));
     if (analysisPanel) selectAnalysisPanel(null);
     setReviewPanel(null);
@@ -745,6 +725,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   useLayoutEffect(() => { if (compactPanel === 'stencils') stencilSearch.current?.focus(); }, [compactPanel]);
   const closeCompactPanel = () => {
     hideCopilot();
+    setExplore(undefined);
     setReviewPanel(null);
     setCompactPanel('canvas');
     canvasTab.current?.focus();
@@ -803,6 +784,11 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const [outlineOrder, setOutlineOrder] = useState<OutlineOrder>(loadOutlineOrder);
   const [outlineCrossingOnly, setOutlineCrossingOnly] = useState(false);
   const outline = useMemo(() => buildOutline(nodes, edges, outlineOrder), [nodes, edges, outlineOrder]);
+  const component = railVisible && !notesView && selection.nodes.length === 1 && !selection.edges.length && selection.nodes[0] !== placedNameId
+    ? nodes.find(node => node.id === selection.nodes[0] && node.type !== 'boundary') : undefined;
+  if (explore && !component) setExplore(undefined);
+  const connections = useMemo(() => component && explore
+    ? componentConnections(outline.groups, edges, component.id, explore.direction, explore.depth) : undefined, [component, explore, outline, edges]);
   const canvasWidth = useStore(state => state.width);
   const canvasHeight = useStore(state => state.height);
   const portrait = canvasWidth > 0 && canvasWidth < 620 && canvasHeight > canvasWidth;
@@ -851,8 +837,10 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const focusedPath = player.active?.path !== undefined && player.focus;
   const scene = useMemo(() => focusedPath ? routeScene(nodes, edges, outline, player.endpoints, player.route) : { nodes, edges, outline },
     [focusedPath, nodes, edges, outline, player.endpoints, player.route]);
-  const diagram = useDiagramDetail(reviewDocumentKey, activePageId, scene.outline, scene.nodes, scene.edges, portrait, walking ? player.endpoints : undefined);
+  const reach = walking ? undefined : connections;
+  const diagram = useDiagramDetail(reviewDocumentKey, activePageId, scene.outline, scene.nodes, scene.edges, portrait, walking ? player.endpoints : undefined, reach);
   const { projection } = diagram;
+  const readOnly = Boolean(projection || walking || reach);
   const walkFlow = walking ? outline.flows.find(flow => flow.id === player.current.id) : undefined;
   const trace = traceRoute(player, walkFlow, projection?.directions);
   const canvasNodes = useMemo(() => projection?.nodes ?? styleBoundaries(scene.nodes, scene.outline.groups), [projection, scene]);
@@ -1569,15 +1557,15 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
         clipboardActionsRef.current.copy();
       } else if (event.key === 'v' || event.key === 'V') {
         event.preventDefault();
-        clipboardActionsRef.current.paste();
+        if (!explore) clipboardActionsRef.current.paste();
       } else if (event.key === 'd' || event.key === 'D') {
         event.preventDefault();
-        clipboardActionsRef.current.duplicate();
+        if (!explore) clipboardActionsRef.current.duplicate();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, saveDocument]);
+  }, [undo, redo, saveDocument, explore]);
 
   const onConnect = useCallback(
     (connection: Connection) => {
@@ -2172,10 +2160,10 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const previousPane = useRef<DOMRect | null>(null);
   const previousPortrait = useRef(portrait);
   const refitDetail = useRef(false);
-  const beforeWalk = useRef<{ key: symbol; page: string; viewport: ReturnType<typeof getViewport> } | null>(null);
+  const beforePreview = useRef<{ key: symbol; page: string; detail: Detail; viewport: ReturnType<typeof getViewport> } | null>(null);
   const followStep = player.follow ? player.current : undefined;
   useLayoutEffect(() => {
-    const frame = subjectFrame.current;
+    const frame = reach ? { pageId: activePageId, ids: [...reach.distance.keys()], padding: 0.2 } : subjectFrame.current;
     subjectFrame.current = null;
     const changedOrientation = previousPortrait.current !== portrait;
     previousPortrait.current = portrait;
@@ -2185,20 +2173,21 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     if (!pane.width || !pane.height) return;
     const previous = previousPane.current;
     previousPane.current = pane;
-    const refit = refitDetail.current || (changedOrientation && Boolean(projection));
+    const refit = refitDetail.current || (changedOrientation && Boolean(projection))
+      || Boolean(beforePreview.current && beforePreview.current.detail !== diagram.detail);
     refitDetail.current = false;
+    if (walking || reach) beforePreview.current ??= { key: reviewDocumentKey, page: activePageId, detail: diagram.detail, viewport: getViewport() };
     if (walking && !frame) {
-      beforeWalk.current ??= { key: reviewDocumentKey, page: activePageId, viewport: getViewport() };
       const bounds = routeBounds(canvasNodes, visibleEdges, followStep ? [followStep] : player.route, projection?.directions);
       if (bounds) {
         const controls = canvas.querySelector('.react-flow__controls')?.getBoundingClientRect();
-        void setViewport(visibleSubjectViewport(bounds, pane, controls ? [controls] : [], followStep ? 0.42 : 0.18, WALK_MIN_ZOOM),
+        void setViewport(visibleSubjectViewport(bounds, pane, controls ? [controls] : [], followStep ? 0.42 : 0.18, REVIEW_MIN_ZOOM),
           { duration: followStep && !player.reduced ? 280 : 0 });
       }
       return;
     }
-    const restore = beforeWalk.current;
-    beforeWalk.current = null;
+    const restore = beforePreview.current;
+    if (!reach) beforePreview.current = null;
     if (restore && !frame && !refit && restore.key === reviewDocumentKey && restore.page === activePageId) {
       void setViewport(restore.viewport);
       return;
@@ -2225,15 +2214,16 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     }
     const overlays = [...canvas.querySelectorAll('.react-flow__controls, .react-flow__minimap')]
       .map(element => element.getBoundingClientRect()).filter(rect => rect.width && rect.height);
-    const framed = canvasNodes.filter(node => frame.ids.includes(node.id));
+    const ids = new Set(frame.ids);
+    const framed = canvasNodes.filter(node => ids.has(node.id));
     if (!framed.length) return;
     const bounds = boundsOfNodes(framed.map(node => {
       const { w: width, h: height } = rectOf(node);
       return { ...node, width, height };
     }));
-    void setViewport(visibleSubjectViewport(bounds, pane, overlays, frame.padding), { duration: 400 });
+    void setViewport(visibleSubjectViewport(bounds, pane, overlays, frame.padding, reach ? REVIEW_MIN_ZOOM : 0.2), { duration: reach ? 0 : 400 });
   }, [selection, activePageId, setViewport, getViewport, getNodesBounds, canvasWidth, canvasHeight, diagram.detail,
-    walking, player.endpoints, followStep, player.reduced, focusedPath]);
+    walking, player.endpoints, followStep, player.reduced, focusedPath, explore]);
 
   const focusOnCanvas = useCallback(
     (id: string, pageId: string, relatedIds: readonly string[] = []) => {
@@ -2294,7 +2284,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   };
   const changeDetail = (next: Detail, reset = false) => {
     if (reset) player.stop();
-    if (reset || !selection.edges.length) clearDiagramFocus();
+    if (reset || (!selection.edges.length && !reach)) clearDiagramFocus();
     refitDetail.current = true;
     diagram.change(next);
   };
@@ -2803,6 +2793,12 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     setCompactPanel('canvas');
     requestAnimationFrame(() => document.getElementById(`${showRules ? rulesId : resultsId}-toggle`)?.focus());
   };
+  const playFlow = (id: string) => {
+    diagram.inspect(undefined);
+    subjectFrame.current = null;
+    setCompactPanel('canvas');
+    player.start(activePageId, [id]);
+  };
   const playWorkflow = (index: number, step: number) => {
     const path = workflows.paths[index];
     const page = path.steps[step].pageId;
@@ -2820,6 +2816,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   const navigating = !reviewing && (showOutline || showWorkflows);
   const showNavigator = (panel: 'outline' | 'workflows' | null) => {
     hideCopilot();
+    if (canvasTab.current?.getClientRects().length) setExplore(undefined);
     setCompactPanel('canvas');
     setReviewPanel(panel);
     if (panel) focusNavigator(panel);
@@ -3084,7 +3081,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
         </aside>
         <div className="canvas">
           {diagram.enabled && <DiagramDetail view={diagram} outline={outline} edges={edges} onChange={changeDetail} onSelect={selectDetail} />}
-          <div ref={canvasPane} className="canvas-flow" data-summary={projection ? 'true' : undefined}
+          <div ref={canvasPane} className="canvas-flow" data-summary={projection ? 'true' : undefined} data-exploring={reach ? 'true' : undefined}
             onContextMenu={askCopilot && (event => {
               const id = (event.target as Element).closest<HTMLElement>('.edge-label-wrap')?.dataset.flowId;
               if (id && !event.defaultPrevented && !(event.target instanceof HTMLInputElement)) {
@@ -3094,10 +3091,11 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             onPointerDownCapture={event => {
               if (walking && (event.target as Element).closest('.react-flow__node, .react-flow__edge, .edge-label')) player.stop();
             }}
-            onDrop={projection ? undefined : onDrop} onDragOver={projection ? undefined : onDragOver}>
+            onDrop={readOnly ? undefined : onDrop} onDragOver={readOnly ? undefined : onDragOver}>
           <TraceContext.Provider value={trace}>
-          <DetailContext.Provider value={diagram.enabled ? { cards: projection?.cards, crossings: projection?.crossings, inspect: diagram.inspect, select: selectDetail } : null}>
-          <DfdReadOnlyContext.Provider value={Boolean(projection || walking)}>
+          <DetailContext.Provider value={diagram.enabled || reach ? { cards: projection?.cards, crossings: projection?.crossings,
+            distance: reach?.distance, traversed: diagram.traversed, inspect: diagram.inspect, select: selectDetail } : null}>
+          <DfdReadOnlyContext.Provider value={readOnly}>
           <FlowLanesContext.Provider value={projection ? noLanes : canvasLanes}>
           <ReactFlow<DfdNode, DfdEdge>
             nodes={canvasNodes}
@@ -3118,8 +3116,8 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             onSelectionChange={projection ? ignoreProjectionChange : onSelectionChange}
             onPaneClick={projection ? () => { refitDetail.current = Boolean(selection.nodes.length || selection.edges.length); clearDiagramFocus(); } : clearFlags}
             onEdgeClick={projection ? (_, edge) => diagram.inspect({ kind: 'flow', id: edge.id }) : undefined}
-            nodesDraggable={!projection}
-            nodesConnectable={!projection}
+            nodesDraggable={!readOnly}
+            nodesConnectable={!readOnly}
             nodesFocusable={!projection}
             edgesFocusable={!projection}
             elementsSelectable={!projection}
@@ -3130,11 +3128,11 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             reconnectRadius={12 / reconnectZoom}
             elevateEdgesOnSelect
             connectionMode={ConnectionMode.Loose}
-            deleteKeyCode={editorBlocked || projection || walking ? null : DELETE_KEYS}
+            deleteKeyCode={editorBlocked || readOnly ? null : DELETE_KEYS}
             elevateNodesOnSelect={false}
             snapToGrid
             snapGrid={[GRID_SIZE, GRID_SIZE]}
-            minZoom={walking ? WALK_MIN_ZOOM : 0.2}
+            minZoom={walking || reach ? REVIEW_MIN_ZOOM : 0.2}
             maxZoom={2.5}
             colorMode={theme}
             fitView
@@ -3150,7 +3148,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
               maskColor="var(--shadow)"
               bgColor="var(--surface)"
             />}
-            {hasOutline && <Controls fitViewOptions={PAGE_FIT} showInteractive={!projection && !walking}>{!reviewing && !walking && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
+            {hasOutline && <Controls fitViewOptions={PAGE_FIT} showInteractive={!readOnly}>{!reviewing && !walking && <ControlButton aria-label="Minimap" title={showMinimap ? 'Hide minimap' : 'Show minimap'} aria-pressed={showMinimap}
               onClick={() => setShowMinimap(value => !value)}><MapIcon /></ControlButton>}</Controls>}
           </ReactFlow>
           </FlowLanesContext.Provider>
@@ -3213,6 +3211,21 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
           onKeyDown={event => { if (event.key === 'Escape') { setCopilotMenu(undefined); copilotButton.current?.focus(); } }}
           onClick={() => openCopilot({ ids: copilotMenu.ids })}>Ask Copilot</button>}
         {railVisible && <Inspector
+          onExplore={component ? open => setExplore(open ? explore ?? { direction: 'out', depth: 1 } : undefined) : undefined}
+          explorer={component && explore && connections && <ComponentExplorer key={component.id} node={component} pageId={activePageId} outline={outline}
+            options={explore} connections={connections} workflows={workflows} onChange={setExplore} onSelect={selectDetail}
+            review={{ triage: threatTriage, threats, findings, pending: pendingAnalysis !== undefined, analyze: () => void runAnalyze(),
+              status: analysisStale ? 'stale' : analysisBasis ? 'current' : engineOnline ? 'not-run' : 'unavailable' }}
+            onPlayFlow={id => {
+              if (reviewing) selectAnalysisPanel(null);
+              selectDetail(id);
+              playFlow(id);
+            }}
+            onPlayWorkflow={(path, step) => {
+              if (reviewing) selectAnalysisPanel(null);
+              showNavigator('workflows');
+              playWorkflow(path, step);
+            }} />}
           railControls={<div className="rail-actions">
             {notesView && (selectedNodes.length > 0 || selectedEdges.length > 0) && <button type="button" className="threat-action" onClick={() => openRail()}>Selection</button>}
             <button type="button" className="rail-button" aria-label="Pin inspector" title={railPinned ? 'Unpin inspector' : 'Pin inspector'} aria-pressed={railPinned} onClick={() => {
@@ -3236,11 +3249,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
           onPlacedNameFocus={() => setPlacedNameId(undefined)}
           onRenameNode={renameNode}
           onRenameEdge={renameEdge}
-          onPlayFlow={!reviewing && !walking ? id => {
-            diagram.inspect(undefined);
-            setCompactPanel('canvas');
-            player.start(activePageId, [id]);
-          } : undefined}
+          onPlayFlow={!reviewing && !walking ? playFlow : undefined}
           onResetLabelAnchor={id => setEdgeLabelAnchor(id, undefined)}
           onSetBend={setEdgeBend}
           onAddWaypoint={addEdgeWaypoint}

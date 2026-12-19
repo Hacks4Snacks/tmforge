@@ -4,7 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { build, preview } from 'vite';
 
 const worker = fileURLToPath(new URL('./copilot_session.py', import.meta.url));
-const start = () => spawn(process.env.TMFORGE_COPILOT_PYTHON || 'python3', ['-I', '-B', '-u', worker], {
+const operations = new Map([
+  ['/copilot/chat', { args: [], timeout: 120000 }],
+  ['/copilot/status', { args: ['--status'], timeout: 35000 }],
+  ['/copilot/login', { args: ['--login'], timeout: 16 * 60000 }],
+]);
+const start = args => spawn(process.env.TMFORGE_COPILOT_PYTHON || 'python3', ['-I', '-B', '-u', worker, ...args], {
   stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
 });
 
@@ -14,7 +19,8 @@ export function copilotMiddleware(authority, launch = start) {
     const refuse = status => response.writeHead(status).end();
     if (request.headers.host !== authority) return refuse(403);
     response.setHeader('X-Frame-Options', 'DENY');
-    if (request.url !== '/copilot/chat') return next();
+    const operation = operations.get(request.url);
+    if (!operation) return next();
     if (request.method !== 'POST' || request.headers.origin !== `http://${authority}`
       || request.headers['x-tmforge-studio'] !== 'copilot'
       || request.headers['content-type']?.split(';')[0] !== 'text/plain') return refuse(403);
@@ -32,16 +38,17 @@ export function copilotMiddleware(authority, launch = start) {
       const data = [];
       let bytes = 0;
       for await (const chunk of request) {
+        if (operation.args.length) return refuse(400);
         bytes += chunk.length;
         if (bytes > 65536) return refuse(413);
         data.push(chunk);
       }
       const prompt = Buffer.concat(data);
-      if (!prompt.toString('utf8').trim()) return refuse(400);
+      if (!operation.args.length && !prompt.toString('utf8').trim()) return refuse(400);
       if (response.destroyed) return;
-      child = launch();
+      child = launch(operation.args);
       response.once('close', stop);
-      deadline = setTimeout(stop, 120000);
+      deadline = setTimeout(stop, operation.timeout);
       const closed = once(child, 'close');
       child.stdin.on('error', stop);
       child.stdin.end(prompt);
@@ -50,9 +57,10 @@ export function copilotMiddleware(authority, launch = start) {
       const [code] = await closed;
       if (code !== 0) throw new Error('Copilot worker stopped');
       response.end();
-    } catch {
+    } catch (failure) {
       if (!response.destroyed && !response.writableEnded) {
         if (!response.headersSent) return refuse(503);
+        if (failure.code === 'ENOENT') return response.end('{"status":"missingPython"}\n');
         response.end(JSON.stringify({ error: 'Copilot worker unavailable. Check Python and the local Copilot runtime.' }) + '\n');
       }
     } finally {

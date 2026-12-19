@@ -261,6 +261,112 @@ describe('Contextual review controls', () => {
     await expectPersisted({ elements: ['a', 'b', 'c', 'zone', 'platform'], flows: ['ab', 'bc'] });
   });
 
+  it('explores an individual component, navigates its connections and plays a specific declared step without editing', async () => {
+    const model = chain();
+    model.elements[0].properties = { ReviewContext: 'Receives requests' };
+    model.elements.push({ id: 'zone', kind: 'boundary', name: 'Intake', x: -30, y: -30, width: 190, height: 140 },
+      { id: 'parent', kind: 'boundary', name: 'Platform', x: -60, y: -90, width: 450, height: 250 });
+    await mountEditor(model);
+    attach(JSON.stringify(ledger));
+    await screen.findByRole('button', { name: 'Workflows' });
+    selectNodes('a');
+    fireEvent.click(await screen.findByRole('button', { name: 'Explore' }));
+    const panel = within(screen.getByRole('complementary', { name: 'Component Explorer' }));
+    expect(panel.queryByRole('textbox')).toBeNull();
+    expect(panel.queryByRole('button', { name: 'Delete element' })).toBeNull();
+    expect(panel.getByText('Receives requests')).toBeInTheDocument();
+    expect(panel.getByRole('group', { name: 'Trust boundaries' })).toHaveTextContent('PlatformIntake');
+    expect(panel.getByText('Crosses Intake')).toBeInTheDocument();
+    expect(panel.queryByText('Charlie')).toBeNull();
+    expect(nodeEl('b').querySelector('.explorer-hop')).toHaveTextContent('1');
+    expect(nodeEl('c').querySelector('.explorer-hop')).toBeNull();
+    fireEvent.click(panel.getByRole('button', { name: '2 hops' }));
+    expect(nodeEl('c').querySelector('.explorer-hop')).toHaveTextContent('2');
+    expect(panel.getByText('Charlie')).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'd', metaKey: true });
+    expect(canvasNodeIds()).toHaveLength(5);
+    expect(panel.getByText('0 in · 1 out')).toBeInTheDocument();
+    expect(panel.queryByText('Step 2')).toBeNull();
+    fireEvent.click(panel.getByText('Bravo'));
+    expect(panel.getByRole('heading', { name: 'Bravo' })).toBeInTheDocument();
+    expect(panel.getByText('1 in · 1 out')).toBeInTheDocument();
+    fireEvent.click(panel.getByRole('button', { name: 'Reached from' }));
+    expect(panel.getByText('Alpha')).toBeInTheDocument();
+    fireEvent.click(panel.getByRole('button', { name: 'Play Delivery from step 2' }));
+    expect(screen.getByRole('region', { name: 'Flow walkthrough' })).toHaveTextContent('Step 2 of 2');
+    expect(screen.getByRole('button', { name: 'Step 2: b to c, Bravo → Charlie' })).toHaveAttribute('aria-current', 'step');
+    expect(undoButton()).toBeDisabled();
+  });
+
+  it('keeps ledger evidence local to the component, its flows and matching paths and hides it on drift', async () => {
+    await mountEditor(chain());
+    attach(JSON.stringify({ ...ledger, evidence: [
+      { id: 'E001', type: 'source', reference: 'entry.ts', locator: '20', claim: 'Delivery verified' },
+      { id: 'E002', type: 'test', claim: 'Intake verified' }, { id: 'E003', type: 'documentation', claim: 'Other component' },
+    ], elements: ledger.elements.map(item => ({ ...item, evidenceIds: item.id === 'a' ? ['E002'] : ['E003'] })),
+    flows: ledger.flows.map(item => ({ ...item, evidenceIds: item.id === 'ab' ? ['E002'] : ['E003'] })) }));
+    await screen.findByRole('button', { name: 'Workflows' });
+    selectNodes('a');
+    fireEvent.click(await screen.findByRole('button', { name: 'Explore' }));
+    expect(inspector()).toHaveTextContent('Delivery verified');
+    expect(inspector()).toHaveTextContent('entry.ts / 20');
+    expect(within(inspector()).getAllByText('Intake verified')).toHaveLength(1);
+    expect(inspector()).not.toHaveTextContent('Other component');
+    fireEvent.click(screen.getByRole('button', { name: 'Properties' }));
+    fireEvent.click(screen.getByTitle(/List this page.s flows/));
+    fireEvent.click(screen.getByText('a to b'));
+    fireEvent.change(within(inspector()).getByLabelText('Label'), { target: { value: 'Changed' } });
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Model outline' })).getByText('Alpha'));
+    fireEvent.click(screen.getByRole('button', { name: 'Explore' }));
+    expect(inspector()).toHaveTextContent('Needs refresh');
+    expect(inspector()).not.toHaveTextContent('Delivery verified');
+    expect(inspector()).not.toHaveTextContent('Intake verified');
+    expect(window.localStorage.getItem(STORAGE_KEY)).not.toContain('entry.ts');
+  });
+
+  it('shows saved decisions for the selected component and direct flows even before evaluation', async () => {
+    const model = chain() as TmForgeModel;
+    model.elements[0].id = model.flows[0].source = 'audit';
+    model.threats = [
+      { id: '6b3c361cb7be5f01be4b0cd6e29c6686:TM1021', state: 'Accepted', justification: 'Scoped decision' },
+      { id: 'manual:flow', manual: true, title: 'Delivery risk', category: 'InformationDisclosure', state: 'Mitigated',
+        elementIds: ['ab'], mitigation: 'Encrypted handoff', source: { format: 'threat-dragon' } },
+      { id: 'manual:unrelated', manual: true, title: 'Unrelated decision', state: 'Open', elementIds: ['bc'] },
+      { id: 'manual:global', manual: true, title: 'Entire model', state: 'Open' },
+    ];
+    await mountEditor(model);
+    selectNodes('audit');
+    fireEvent.click(await screen.findByRole('button', { name: 'Explore' }));
+    await waitFor(() => expect(inspector()).toHaveTextContent('Scoped decision'));
+    expect(inspector()).toHaveTextContent('Saved threats 2');
+    expect(inspector()).toHaveTextContent('Information disclosure');
+    expect(inspector()).toHaveTextContent('Encrypted handoff');
+    expect(inspector()).toHaveTextContent('threat-dragon');
+    expect(inspector()).not.toHaveTextContent('Unrelated decision');
+    expect(inspector()).not.toHaveTextContent('Entire model');
+    expect(inspector()).not.toHaveTextContent('No other findings');
+    expect(undoButton()).toBeDisabled();
+  });
+
+  it('reveals connected service members temporarily and restores editing on exit', async () => {
+    const grouped = chain();
+    for (const element of grouped.elements.slice(1)) element.properties = { ServiceGroup: 'Workers' };
+    await mountEditor(grouped);
+    fireEvent.click(screen.getByRole('button', { name: /Alpha.*Process/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Explore' }));
+    expect(nodeEl('b').querySelector('.explorer-hop')).toHaveTextContent('1');
+    expect(nodeEl('c').querySelector('.explorer-hop')).toBeNull();
+    const levels = within(screen.getByRole('group', { name: 'Diagram detail' }));
+    fireEvent.click(levels.getByRole('button', { name: 'Components' }));
+    expect(nodeEl('b').querySelector('.explorer-hop')).toHaveTextContent('1');
+    fireEvent.click(levels.getByRole('button', { name: 'Services' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Properties' }));
+    expect(screen.getByRole('button', { name: /Workers.*2 components/ })).toBeInTheDocument();
+    expect(within(inspector()).getByLabelText('Name')).toHaveValue('Alpha');
+    expect(document.querySelector('[data-exploring]')).toBeNull();
+    expect(undoButton()).toBeDisabled();
+  });
+
   it('plays a declared path with a stable expanded group, seeks and restores the original summary', async () => {
     const grouped = chain();
     for (const element of grouped.elements.slice(0, 2)) element.properties = { ServiceGroup: 'Intake' };
@@ -574,6 +680,77 @@ describe('Embedded Copilot', () => {
   it('offers no chat without a provider', async () => {
     await mountEditor(chain());
     expect(screen.queryByRole('button', { name: 'Copilot' })).toBeNull();
+  });
+
+  it('checks access only on open, cancels device sign-in and ignores late authorization', async () => {
+    const access = vi.fn<NonNullable<AskCopilot['access']>>(async (action, onCode, signal) => {
+      if (action === 'status') return { status: 'signedOut' };
+      onCode('ABCD-1234');
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      return { status: 'ready', login: 'late' };
+    });
+    const ask = Object.assign(vi.fn<AskCopilot>(), { access });
+    await mountEditor(chain(), ask);
+    expect(access).not.toHaveBeenCalled();
+    fireEvent.click(button('Copilot'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }));
+    expect(screen.getByLabelText('One-time code')).toHaveValue('ABCD-1234');
+    expect(screen.getByRole('link', { name: 'Open GitHub' })).toHaveAttribute('href', 'https://github.com/login/device');
+    fireEvent.click(button('Cancel sign-in'));
+    expect(access.mock.calls[1][2].aborted).toBe(true);
+    await act(async () => {});
+    expect(screen.queryByLabelText('Message Copilot')).toBeNull();
+    fireEvent.click(button('Sign in with GitHub'));
+    fireEvent.click(button('Close Copilot'));
+    expect(access.mock.calls[2][2].aborted).toBe(true);
+    expect(screen.queryByLabelText('One-time code')).toBeNull();
+    fireEvent.click(button('Copilot'));
+    await screen.findByRole('button', { name: 'Sign in with GitHub' });
+    expect(access.mock.calls.map(([action]) => action)).toEqual(['status', 'login', 'login', 'status']);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('restores the unsent question and evidence after sign-in without replaying the request', async () => {
+    const access = vi.fn<NonNullable<AskCopilot['access']>>().mockResolvedValue({ status: 'ready', login: 'studio-test' });
+    const ask = Object.assign(vi.fn<AskCopilot>(async (_, write) => write('Answer')), { access });
+    await prepare(ask);
+    const { CopilotAccessError } = await import('./editorContext');
+    ask.mockRejectedValueOnce(new CopilotAccessError({ status: 'signedOut' }));
+    await screen.findByText('Connected as @studio-test');
+    fireEvent.change(screen.getByLabelText('Select source files'), { target: { files: [
+      { name: 'notes.txt', size: 7, text: async () => 'details' },
+    ] } });
+    await screen.findByRole('button', { name: 'Remove notes.txt' });
+    send('Explain the selection');
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }));
+    expect(await screen.findByLabelText('Message Copilot')).toHaveValue('Explain the selection');
+    expect(button('Remove notes.txt')).toBeInTheDocument();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(access.mock.calls.map(([action]) => action)).toEqual(['status', 'login']);
+    fireEvent.click(button('Send to Copilot'));
+    await screen.findByText('Answer');
+    expect(ask.mock.calls[1][0]).toBe(ask.mock.calls[0][0]);
+  });
+
+  it('recovers from missing prerequisites, denied access and an expired device code', async () => {
+    const access = vi.fn<NonNullable<AskCopilot['access']>>()
+      .mockResolvedValueOnce({ status: 'missingGh' }).mockResolvedValueOnce({ status: 'noAccess', login: 'test-user' })
+      .mockResolvedValueOnce({ status: 'signedOut' }).mockResolvedValueOnce({ status: 'expired' })
+      .mockResolvedValueOnce({ status: 'denied' }).mockResolvedValueOnce({ status: 'ready' });
+    const ask = Object.assign(vi.fn<AskCopilot>(), { access });
+    await prepare(ask);
+    await screen.findByRole('link', { name: 'Get GitHub CLI' });
+    fireEvent.click(button('Check again'));
+    await screen.findByText('Signed in as @test-user');
+    expect(screen.queryByLabelText('Message Copilot')).toBeNull();
+    fireEvent.click(button('Check again'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }));
+    await screen.findByText(/code expired/);
+    fireEvent.click(button('Sign in with GitHub'));
+    await screen.findByText(/authorization was denied/);
+    fireEvent.click(button('Sign in with GitHub'));
+    await waitFor(() => expect(screen.getByLabelText('Message Copilot')).toHaveFocus());
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it('only sends the context menu target on submit, streams safely and stops a reply', async () => {
@@ -1284,6 +1461,34 @@ describe('Analysis result freshness', () => {
     expect(pack).not.toBeChecked();
     expect(rule).toBeDisabled();
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it('scopes Explorer analysis to the component and incident flows, withholding stale results after edits', async () => {
+    const run = await setup();
+    run.mockResolvedValue({ ...result(), threats: [{ id: 'a:R1', ruleId: 'R1', elementIds: ['a', 'ab'], severity: 'error', state: 'Open',
+      interaction: 'Alpha', category: 'Spoofing', title: 'Caller identity', mitigation: 'Verify sender', references: ['CWE-287'] }],
+      findings: [
+        { id: 'flow', severity: 'info', message: 'Direct transfer', elementIds: ['ab'] },
+        { id: 'other', severity: 'warning', message: 'Another transfer', elementIds: ['bc'] },
+        { id: 'duplicate', severity: 'error', ruleId: 'R1', message: 'Repeated detection', elementIds: ['a'] },
+      ] });
+    selectNodes('a');
+    fireEvent.click(await screen.findByRole('button', { name: 'Explore' }));
+    fireEvent.click(within(inspector()).getByRole('button', { name: 'Analyze model' }));
+    await waitFor(() => expect(inspector()).toHaveTextContent('Direct transfer'));
+    expect(inspector()).toHaveTextContent('Caller identity');
+    expect(inspector()).toHaveTextContent('Verify sender');
+    expect(within(inspector()).getByRole('link', { name: 'CWE-287' })).toHaveAttribute('href', 'https://cwe.mitre.org/data/definitions/287.html');
+    fireEvent.click(screen.getByRole('button', { name: 'All hops' }));
+    expect(inspector()).not.toHaveTextContent('Another transfer');
+    expect(inspector()).not.toHaveTextContent('Repeated detection');
+    fireEvent.click(screen.getByRole('button', { name: 'Properties' }));
+    fireEvent.change(within(inspector()).getByLabelText('Name'), { target: { value: 'Changed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Explore' }));
+    expect(inspector()).toHaveTextContent('Results out of date');
+    expect(inspector()).not.toHaveTextContent('Direct transfer');
+    expect(inspector()).not.toHaveTextContent('Caller identity');
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it('only shows zero findings after a current evaluation of an enabled rule', async () => {

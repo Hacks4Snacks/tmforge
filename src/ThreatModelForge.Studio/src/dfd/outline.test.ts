@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildOutline, buildReviewIndex, compactWorkflowGuide, compareNatural, NO_BOUNDARY_GROUP, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, zoneTree } from './outline';
+import { buildOutline, buildReviewIndex, compactWorkflowGuide, compareNatural, componentConnections, NO_BOUNDARY_GROUP, readWorkflowLedger, resolveEmbeddedPaths, resolveReviewPaths, zoneTree } from './outline';
 import { atLevel, projectDetail, setZoneLevel } from './detail';
 import { routeBounds, routeScene } from './Walkthrough';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
@@ -41,6 +41,23 @@ describe('diagram detail', () => {
   const edges = [edge('send', 'x1', 'p1', 'Send'), edge('reply', 'p2', 'x1', 'Reply'),
     edge('invoke', 'p1', 'p2', 'Invoke'), edge('save', 'p2', 'ds1', 'Save')];
   const { groups } = buildOutline(nodes, edges);
+
+  it('explores shortest directed hops without conflating neighbors and individual incident flows', () => {
+    const links = [...edges, edge('retry', 'p1', 'p2', 'Retry'), edge('missing', 'p1', 'unknown', 'Missing')];
+    const direct = componentConnections(groups, links, 'p1', 'out', 1);
+    expect([...direct.distance]).toEqual([['p1', 0], ['p2', 1]]);
+    expect([...direct.traversed]).toEqual(['invoke', 'retry']);
+    expect(direct.incoming).toEqual([edges[0]]);
+    expect(direct.outgoing).toEqual([edges[2], links[4]]);
+    const upstream = componentConnections(groups, links, 'p1', 'in', Infinity);
+    expect([...upstream.distance]).toEqual([['p1', 0], ['x1', 1], ['p2', 2]]);
+    const both = componentConnections(groups, links, 'p1', 'both', 2);
+    expect([...both.distance]).toEqual([['p1', 0], ['x1', 1], ['p2', 1], ['ds1', 2]]);
+    expect(both.incoming).toEqual(direct.incoming);
+    expect(both.outgoing).toEqual(direct.outgoing);
+    expect(both.components.get('ds1')?.group.id).toBe('');
+    expect(both.components.get('x1')?.group.parentId).toBe('parent');
+  });
 
   it('uses stable distinct colors independent of the outline order and honors palette overrides', () => {
     const sorted = buildOutline([...nodes].reverse(), [], 'name').groups;

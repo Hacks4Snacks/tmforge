@@ -34,7 +34,45 @@ test('only a same-origin Studio send starts a bounded Copilot turn', async conte
   assert.equal(launches, 1);
 });
 
-test('disconnecting the browser stops the active worker and releases the slot', async context => {
+test('status and sign-in require same-origin empty POSTs and use fixed worker arguments', async context => {
+  const server = createServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  context.after(() => server.close());
+  const authority = `127.0.0.1:${server.address().port}`;
+  const origin = `http://${authority}`;
+  const launches = [];
+  server.on('request', copilotMiddleware(authority, args => {
+    launches.push(args);
+    return spawn(process.execPath, ['-e', 'console.log(JSON.stringify({status:"signedOut"}))']);
+  }));
+  for (const operation of ['status', 'login']) {
+    const url = `${origin}/copilot/${operation}`;
+    const headers = { origin, 'x-tmforge-studio': 'copilot', 'content-type': 'text/plain' };
+    assert.equal((await fetch(url)).status, 403);
+    assert.equal((await fetch(url, { method: 'POST', headers: { ...headers, origin: 'https://other.invalid' } })).status, 403);
+    assert.equal((await fetch(url, { method: 'POST', headers, body: 'unexpected diagram' })).status, 400);
+    const response = await fetch(url, { method: 'POST', headers });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), { status: 'signedOut' });
+  }
+  assert.deepEqual(launches, [['--status'], ['--login']]);
+});
+
+test('missing Python is reported without disclosing the executable path', async context => {
+  const server = createServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  context.after(() => server.close());
+  const authority = `127.0.0.1:${server.address().port}`;
+  const origin = `http://${authority}`;
+  server.on('request', copilotMiddleware(authority, () => spawn(`${process.execPath}.tmforge-missing-python`)));
+  const response = await fetch(`${origin}/copilot/status`, { method: 'POST',
+    headers: { origin, 'x-tmforge-studio': 'copilot', 'content-type': 'text/plain' } });
+  assert.deepEqual(await response.json(), { status: 'missingPython' });
+});
+
+for (const operation of ['chat', 'login']) test(`disconnecting during ${operation} stops the active worker`, async context => {
   const server = createServer();
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -43,12 +81,12 @@ test('disconnecting the browser stops the active worker and releases the slot', 
   const origin = `http://${authority}`;
   let child;
   server.on('request', copilotMiddleware(authority, () => {
-    child = spawn(process.execPath, ['-e', 'process.stdin.once("data", () => process.stdout.write("first")); process.stdin.resume(); setInterval(() => {}, 10000)']);
+    child = spawn(process.execPath, ['-e', 'process.stdout.write("first"); process.stdin.resume(); setInterval(() => {}, 10000)']);
     return child;
   }));
   context.after(() => child?.kill());
   const controller = new AbortController();
-  const send = () => fetch(`${origin}/copilot/chat`, { method: 'POST', body: 'synthetic', signal: controller.signal,
+  const send = () => fetch(`${origin}/copilot/${operation}`, { method: 'POST', body: operation === 'chat' ? 'synthetic' : undefined, signal: controller.signal,
     headers: { origin, 'x-tmforge-studio': 'copilot', 'content-type': 'text/plain' } });
   const response = await send();
   assert.equal((await response.body.getReader().read()).done, false);
@@ -58,7 +96,7 @@ test('disconnecting the browser stops the active worker and releases the slot', 
   await closed;
 });
 
-if (process.env.TMFORGE_COPILOT_BROWSER) test('review and undo synthetic Copilot proposals in Studio', async context => {
+if (process.env.TMFORGE_COPILOT_BROWSER) test('sign in, review and undo synthetic Copilot proposals in Studio', async context => {
   const { chromium } = createRequire(import.meta.url)('playwright-core');
   const browser = await chromium.launch({ channel: 'chrome' });
   context.after(() => browser.close());
@@ -68,8 +106,30 @@ if (process.env.TMFORGE_COPILOT_BROWSER) test('review and undo synthetic Copilot
     const input = page.getByLabel('Message Copilot');
     const requests = [];
     let answer = 'Synthetic answer';
+    let checks = 0;
+    let signedIn = false;
     page.setDefaultTimeout(6000);
-    await page.route('**/copilot/chat', route => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copied = text; } } });
+      const send = window.fetch;
+      window.fetch = (url, options) => {
+        if (url !== '/copilot/login') return send(url, options);
+        const body = new ReadableStream({ start(controller) {
+          const write = frame => controller.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n'));
+          write({ userCode: 'ABCD-1234', url: 'https://other.invalid' });
+          window.approve = () => { write({ status: 'ready', login: 'studio-test' }); controller.close(); };
+        } });
+        return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } }));
+      };
+    });
+    await page.route('**/copilot/**', route => {
+      if (route.request().url().endsWith('/copilot/status')) {
+        checks++;
+        assert.equal(route.request().postData(), null);
+        const status = signedIn ? { status: 'ready', login: 'studio-test' } : { status: 'signedOut' };
+        return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify(status) + '\n' });
+      }
+      assert(route.request().url().endsWith('/copilot/chat'));
       requests.push(JSON.parse(route.request().postData().split('\n').at(-1)));
       return route.fulfill({ contentType: 'application/x-ndjson', body: `${JSON.stringify({ text: answer })}\n{"done":true}\n` });
     });
@@ -83,8 +143,27 @@ if (process.env.TMFORGE_COPILOT_BROWSER) test('review and undo synthetic Copilot
       mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(model)) });
     const orders = page.locator('.react-flow__node').filter({ hasText: 'Orders' });
     await orders.click({ button: 'right' });
+    assert.equal(checks, 0);
     await button('Ask Copilot').click();
+    await button('Sign in with GitHub').waitFor();
+    assert.equal(checks, 1);
+    assert.equal(await input.count(), 0);
+    if (process.env.TMFORGE_SHOTS) await page.screenshot({ path: `${process.env.TMFORGE_SHOTS}/sign-in-${width}.png` });
+    await button('Sign in with GitHub').click();
+    const code = page.getByLabel('One-time code');
+    assert.equal(await code.inputValue(), 'ABCD-1234');
+    assert(await code.evaluate(element => element.scrollWidth <= element.clientWidth));
+    assert.equal(await page.getByRole('link', { name: 'Open GitHub' }).getAttribute('href'), 'https://github.com/login/device');
+    await button('Copy code').click();
+    await button('Copied').waitFor();
+    assert.equal(await page.evaluate(() => window.copied), 'ABCD-1234');
+    assert(await page.locator('.copilot-access').evaluate(element => element.scrollWidth <= element.clientWidth));
+    if (process.env.TMFORGE_SHOTS) await page.screenshot({ path: `${process.env.TMFORGE_SHOTS}/code-${width}.png` });
+    signedIn = true;
+    await page.evaluate(() => window.approve());
+    await page.getByText('Connected as @studio-test').waitFor();
     await input.waitFor();
+    assert(await input.evaluate(element => element === document.activeElement));
     assert.equal(requests.length, 0);
     await input.fill('Explain this selection');
     await button('Send to Copilot').click();

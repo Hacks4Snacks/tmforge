@@ -1,8 +1,8 @@
-import type { AskCopilot } from './dfd/editorContext';
+import { CopilotAccessError, copilotAccessStates, type AskCopilot, type CopilotAccess } from './dfd/editorContext';
 import { MAX_CHAT_BYTES } from './dfd/assistant';
 
-export const browserCopilot: AskCopilot = async (prompt, onText, signal) => {
-  const response = await fetch('/copilot/chat', {
+async function request(action: 'chat' | 'status' | 'login', onData: (value: string) => void, signal: AbortSignal, prompt?: string) {
+  const response = await fetch(`/copilot/${action}`, {
     method: 'POST', credentials: 'omit', redirect: 'error', signal,
     headers: { 'Content-Type': 'text/plain;charset=UTF-8', 'X-TMForge-Studio': 'copilot' }, body: prompt,
   });
@@ -13,6 +13,8 @@ export const browserCopilot: AskCopilot = async (prompt, onText, signal) => {
   const reader = response.body.pipeThrough(new TextDecoderStream('utf-8', { fatal: true })).getReader();
   let buffer = '';
   let complete = false;
+  let access: CopilotAccess | undefined;
+  let issued = false;
   let length = 0;
   try {
     while (true) {
@@ -28,16 +30,38 @@ export const browserCopilot: AskCopilot = async (prompt, onText, signal) => {
         if (complete) throw new Error('Unexpected data after Copilot reply.');
         const frame = JSON.parse(line);
         if (typeof frame.error === 'string') throw new Error(frame.error);
-        if (frame.done === true) complete = true;
-        else if (typeof frame.text === 'string') {
+        const status = copilotAccessStates.find(state => state === frame.status);
+        if (status) {
+          const login = typeof frame.login === 'string' && /^[a-z0-9_-]{1,100}$/i.test(frame.login) ? frame.login : undefined;
+          access = { status, login };
+          complete = true;
+        } else if (action === 'login' && !issued && typeof frame.userCode === 'string' && /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(frame.userCode)) {
+          issued = true;
+          onData(frame.userCode);
+        } else if (action === 'chat' && frame.done === true) complete = true;
+        else if (action === 'chat' && typeof frame.text === 'string') {
           length += frame.text.length;
           if (length > MAX_CHAT_BYTES) throw new Error('Copilot reply is too large.');
-          onText(frame.text);
+          onData(frame.text);
         } else throw new Error('Invalid Copilot stream.');
       }
     }
     if (!complete || buffer.trim()) throw new Error('Copilot reply was interrupted. Nothing was applied.');
+    return access;
   } finally {
     await reader.cancel();
   }
+}
+
+const chat: AskCopilot = async (prompt, onText, signal) => {
+  const access = await request('chat', onText, signal, prompt);
+  if (access) throw new CopilotAccessError(access);
 };
+
+const access: NonNullable<AskCopilot['access']> = async (action, onCode, signal) => {
+  const result = await request(action, onCode, signal);
+  if (!result) throw new Error('Missing Copilot status.');
+  return result;
+};
+
+export const browserCopilot = Object.assign(chat, { access });

@@ -1,5 +1,5 @@
 import { MarkerType } from '@xyflow/react';
-import type { DfdEdge, DfdKind, DfdNode, TmForgeElement, TmForgeFlow, TmForgeModel, TmForgeAnalysis } from './types';
+import type { DfdEdge, DfdKind, DfdNode, ThreatTriage, TmForgeElement, TmForgeFlow, TmForgeModel, TmForgeAnalysis } from './types';
 
 function num(value: unknown, fallback: number): number {
   const n = typeof value === 'string' ? parseFloat(value) : typeof value === 'number' ? value : NaN;
@@ -135,6 +135,37 @@ export function toModel(nodes: DfdNode[], edges: DfdEdge[]): TmForgeModel {
       return flow;
     }),
   };
+}
+
+export function scopeKey(id: string) {
+  const unwrapped = (id.startsWith('{') && id.endsWith('}')) || (id.startsWith('(') && id.endsWith(')')) ? id.slice(1, -1) : id;
+  return /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.test(unwrapped)
+    ? unwrapped.replaceAll('-', '').toLowerCase() : id;
+}
+
+export async function analysisScope(objectIds: readonly string[], pageId?: string) {
+  const scopes = new Map(objectIds.map(id => [scopeKey(id), id]));
+  const inputs = objectIds.map(id => ({ id, namespace: 'tmforge-alias:' }));
+  if (pageId) {
+    scopes.set(scopeKey(pageId), pageId);
+    inputs.push({ id: pageId, namespace: 'tmforge-page:' });
+  }
+  await Promise.all(inputs.map(async ({ id, namespace }) => {
+    if (/^[0-9a-f]{32}$/.test(scopeKey(id))) return;
+    const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(namespace + id)));
+    bytes[7] = (bytes[7] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const guidByteOrder = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15];
+    scopes.set(guidByteOrder.map(index => bytes[index].toString(16).padStart(2, '0')).join(''), id);
+  }));
+  return scopes;
+}
+
+export function threatTargets(threat: Pick<ThreatTriage, 'id' | 'manual' | 'elementIds'>) {
+  const ids = threat.elementIds ?? [];
+  const separator = threat.id.indexOf(':');
+  return !threat.manual && !threat.id.toLowerCase().startsWith('manual:') && separator > 0
+    ? [...ids, threat.id.slice(0, separator)] : ids;
 }
 
 export function analysisModelJson(model: TmForgeModel, documentJson: string): string {

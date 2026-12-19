@@ -71,6 +71,7 @@ export function FlowEdge({
   const walkthrough = useContext(TraceContext);
   const trace = walkthrough?.id === id ? walkthrough : null;
   const phase = walkthrough?.phases.get(id);
+  const reached = detail?.traversed?.has(id) || undefined;
   const crossings = detail?.crossings?.get(id);
   const crossingText = crossings?.length ? `Crosses ${crossings.join(', ')}` : undefined;
   const reviewPathId = useId();
@@ -135,7 +136,7 @@ export function FlowEdge({
 
   return (
     <>
-      <g ref={pathGroup} data-walk={phase} onDoubleClick={event => {
+      <g ref={pathGroup} data-walk={phase} data-reached={reached} onDoubleClick={event => {
         if (!selected || readOnly) return;
         event.preventDefault(); event.stopPropagation();
         const point = screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false });
@@ -151,14 +152,14 @@ export function FlowEdge({
         <div
           ref={labelBox}
           className="edge-label-wrap nodrag nopan"
-          data-flow-id={id} data-label-x={labelX} data-label-y={labelY} data-walk={phase}
+          data-flow-id={id} data-label-x={labelX} data-label-y={labelY} data-walk={phase} data-reached={reached}
           style={{ transform: `translate(-50%, -50%) translate(${labelX + offsetX}px, ${labelY + offsetY}px)` }}
         >
           {walkthrough ? (
             <span className="edge-label">{trace?.name || text || 'data flow'}</span>
           ) : readOnly && detail ? (
-            <button type="button" className="edge-label" aria-haspopup="dialog" title={crossingText} aria-description={crossingText}
-              data-crossings={crossings?.length || undefined} onClick={() => detail.inspect({ kind: 'flow', id })}>
+            <button type="button" className="edge-label" aria-haspopup={detail.cards ? 'dialog' : undefined} title={crossingText} aria-description={crossingText}
+              data-crossings={crossings?.length || undefined} onClick={() => detail.cards ? detail.inspect({ kind: 'flow', id }) : detail.select(id)}>
               {text || 'data flow'}
             </button>
           ) : readOnly ? (

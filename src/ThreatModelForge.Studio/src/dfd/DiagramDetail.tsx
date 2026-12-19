@@ -1,23 +1,25 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { NodeProps } from '@xyflow/react';
+import { useStore, type NodeProps } from '@xyflow/react';
 import { atLevel, LEVELS, projectDetail, setZoneLevel, zoneMembers, type Detail, type Level, type Summary, type ZoneLevel } from './detail';
 import { StencilIcon, StudioIcon } from './icons';
 import { ShapeNode, ShapePorts } from './nodes/ShapeNode';
 import { useWalkRole } from './Walkthrough';
-import { zoneTree, type ModelOutline, type Zone } from './outline';
+import { zoneTree, type componentConnections, type ModelOutline, type Zone } from './outline';
 import type { DfdEdge, DfdKind, DfdNode } from './types';
 
 type Target = { kind: 'zone' | 'card' | 'flow'; id: string };
 interface DetailActions {
   cards?: Map<string, Summary>;
   crossings?: Map<string, string[]>;
+  distance?: ReadonlyMap<string, number>;
+  traversed?: ReadonlySet<string>;
   inspect: (target: Target) => void;
   select: (id: string) => void;
 }
 export const DetailContext = createContext<DetailActions | null>(null);
 
 export function useDiagramDetail(documentKey: symbol, pageId: string, outline: ModelOutline, nodes: DfdNode[], edges: DfdEdge[], portrait: boolean,
-  walkthrough?: ReadonlySet<string>) {
+  walkthrough?: ReadonlySet<string>, connections?: ReturnType<typeof componentConnections>) {
   const grouped = outline.groups.some(group => group.objects.some(object => object.service));
   const enabled = grouped || outline.groups.some(group => group.id);
   const start: Level = grouped ? 'Services' : 'Components';
@@ -30,8 +32,8 @@ export function useDiagramDetail(documentKey: symbol, pageId: string, outline: M
   const detail = view.detail;
   const projection = useMemo(() => {
     if (!enabled || (detail.level === 'Components' && !detail.zones.size)) return null;
-    const reveal = new Set(walkthrough);
-    if (!walkthrough) {
+    const reveal = new Set(walkthrough ?? connections?.distance.keys());
+    if (!walkthrough && !connections) {
       for (const node of nodes) if (node.selected) reveal.add(node.id);
       for (const edge of edges) if (edge.selected) { reveal.add(edge.source); reveal.add(edge.target); }
     }
@@ -42,15 +44,26 @@ export function useDiagramDetail(documentKey: symbol, pageId: string, outline: M
       crossings.set(id, [...new Set(bundle.flatMap(flow => names.get(flow.id) ?? []))]);
     }
     return { ...graph, crossings };
-  }, [enabled, nodes, edges, outline, detail, portrait, walkthrough]);
+  }, [enabled, nodes, edges, outline, detail, portrait, walkthrough, connections]);
+  const traversed = useMemo(() => connections && projection
+    ? new Set([...connections.traversed].map(id => projection.directions.get(id)?.id ?? id))
+    : connections?.traversed, [connections, projection]);
   const change = (next: Detail) => { inspect(undefined); setView({ documentKey, pageId, detail: next }); };
-  return { detail, start, enabled, projection, target, inspect, change };
+  return { detail, start, enabled, projection, target, inspect, change, traversed };
+}
+
+function HopBadge({ hops }: { hops: number }) {
+  const scale = useStore(state => 1 / state.transform[2]);
+  return <span className="explorer-hop" style={{ transform: `translate(50%, -50%) scale(${scale})` }}
+    aria-label={`${hops} ${hops === 1 ? 'hop' : 'hops'} away`}>{hops}</span>;
 }
 
 export function DiagramNode(props: NodeProps<DfdNode>) {
   const actions = useContext(DetailContext);
   const role = useWalkRole(props.id);
-  if (!actions?.cards) return <ShapeNode {...props} />;
+  const hops = actions?.distance?.get(props.id);
+  const badge = hops ? <HopBadge hops={hops} /> : null;
+  if (!actions?.cards) return <><ShapeNode {...props} />{badge}</>;
   const { id, data, type, selected } = props;
   const card = actions.cards.get(id);
   const color = card?.zone.color;
@@ -65,6 +78,7 @@ export function DiagramNode(props: NodeProps<DfdNode>) {
       {card ? <StudioIcon name={card.service ? 'network' : 'branch'} /> : <StencilIcon base={type as DfdKind} id={data.stencilType} />}
       <strong>{data.label}</strong><small>{caption}</small>
     </button>
+    {badge}
   </>;
 }
 

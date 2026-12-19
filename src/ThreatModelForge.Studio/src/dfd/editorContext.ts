@@ -5,7 +5,26 @@ import type { TmForgeModel } from './types';
 
 export const DfdReadOnlyContext = createContext(false);
 
-export type AskCopilot = (prompt: string, onText: (text: string) => void, signal: AbortSignal) => Promise<void>;
+export const copilotAccessStates = ['ready', 'signedOut', 'noAccess', 'modelsUnavailable', 'missingGh',
+  'missingRuntime', 'missingSdk', 'missingPython', 'denied', 'expired', 'loginFailed'] as const;
+
+export interface CopilotAccess {
+  status: typeof copilotAccessStates[number];
+  login?: string;
+}
+
+export class CopilotAccessError extends Error {
+  readonly access: CopilotAccess;
+  constructor(access: CopilotAccess) {
+    super('Copilot access changed.');
+    this.access = access;
+  }
+}
+
+export interface AskCopilot {
+  (prompt: string, onText: (text: string) => void, signal: AbortSignal): Promise<void>;
+  access?(action: 'status' | 'login', onCode: (code: string) => void, signal: AbortSignal): Promise<CopilotAccess>;
+}
 
 export interface EditorHost {
   askCopilot?: AskCopilot;

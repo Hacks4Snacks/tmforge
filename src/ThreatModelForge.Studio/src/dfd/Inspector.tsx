@@ -75,6 +75,8 @@ function useTextHistory(begin: () => void) {
 
 interface InspectorProps {
   railControls?: React.ReactNode;
+  explorer?: React.ReactElement;
+  onExplore?: (open: boolean) => void;
   boundaries?: DfdNode[];
   /** Every selected element: none, one, or many. */
   nodes: DfdNode[];
@@ -294,19 +296,29 @@ function PropertyFields(props: {
 function Panel(props: {
   title: string;
   railControls?: React.ReactNode;
+  explorer?: React.ReactElement;
+  onExplore?: (open: boolean) => void;
   subtitle?: string;
   deleteLabel: string;
   onDelete: () => void;
   children?: React.ReactNode;
 }) {
+  const rail = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (rail.current) rail.current.scrollTop = 0;
+  }, [props.explorer?.key]);
   return (
-    <aside className="inspector">
-      <div className="inspector-heading"><h2 className="inspector-title">{props.title}</h2>{props.railControls}</div>
-      {props.subtitle && <p className="inspector-type">{props.subtitle}</p>}
-      {props.children}
-      <button className="btn btn-danger" onClick={props.onDelete}>
-        {props.deleteLabel}
-      </button>
+    <aside ref={rail} className="inspector" aria-label={props.explorer ? 'Component Explorer' : undefined}>
+      <div className="inspector-heading"><h2 className="inspector-title">{props.explorer ? 'Component Explorer' : props.title}</h2>{props.railControls}</div>
+      {props.onExplore && <div className="inspector-views detail-levels" role="group" aria-label="Component view">
+        <button type="button" aria-pressed={!props.explorer} onClick={() => props.onExplore?.(false)}><StudioIcon name="inspect" />Properties</button>
+        <button type="button" aria-pressed={Boolean(props.explorer)} title="Component Explorer" onClick={() => props.onExplore?.(true)}><StudioIcon name="network" />Explore</button>
+      </div>}
+      {props.explorer ?? <>
+        {props.subtitle && <p className="inspector-type">{props.subtitle}</p>}
+        {props.children}
+        <button className="btn btn-danger" onClick={props.onDelete}>{props.deleteLabel}</button>
+      </>}
     </aside>
   );
 }
@@ -498,6 +510,8 @@ export function Inspector(props: InspectorProps) {
   return (
     <Panel
       railControls={props.railControls}
+      explorer={props.explorer}
+      onExplore={props.onExplore}
       title={
         single
           ? stencil?.label ?? KIND_LABEL[baseKind] ?? 'Element'

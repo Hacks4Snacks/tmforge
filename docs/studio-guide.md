@@ -37,7 +37,18 @@ provides the same panel using the GitHub Copilot SDK. The public demo and normal
 not include a Copilot service.
 
 Choose **Copilot** beside search, right-click a component, boundary or flow and choose **Ask Copilot**,
-or choose **Explain** on a finding. Opening the panel does not submit a request.
+or choose **Explain** on a finding. In the local browser launcher, opening the panel checks the
+GitHub account and available Copilot models. This can contact GitHub, but does not send a prompt,
+diagram, chat history or attachments. Check the connected account before sending.
+
+If signed out, choose **Sign in with GitHub**, then **Copy code** and **Open GitHub**. Enter the
+one-time code only at [github.com/login/device](https://github.com/login/device). Approving signs
+in GitHub CLI on this computer. Studio checks access again and opens chat automatically. **Cancel
+sign-in** or closing the panel stops a pending sign-in without signing out an existing account.
+
+For an expired code, sign in again for a new one. Use **Check again** after installing a missing
+prerequisite or changing account access. If your session expires while sending, the draft and
+attachments stay in the panel. Review them and choose **Send** again after reconnecting.
 
 - **Ask** streams an explanation. For example, select a flow and ask which evidence would confirm its protection.
 - **Edit** previews names, review context and catalog properties for the selection or current page. It cannot delete objects or change threat decisions.
@@ -191,6 +202,29 @@ inspect the object or both ends of a flow. **Model order** follows the file; **N
 **Boundary-crossing only** filters the list without renumbering it. Use the previous/next controls or
 `Alt+Up` / `Alt+Down` to step through flows. Click blank canvas to clear highlights. Press `Escape`
 in the outline or workflow navigator to close it and return focus to its button.
+
+### Component Explorer
+
+Select one process, data store, or external entity, then choose **Explore** in the inspector. On a
+narrow screen, open **Inspector** first. The component's review context and trust boundaries appear
+above its connections. Select a boundary to inspect it or a connected component to explore from there.
+
+**Reaches** follows outgoing arrows, **Reached from** follows incoming arrows, and **Both** follows
+either direction. Choose one, two, three, or **All** hops. Each component appears once, at its shortest
+distance on this sheet. Numbered badges show that distance on the diagram. Reachability describes
+modeled data transfers, not permissions. Services and zones temporarily open to reveal the selection.
+
+**Flows** lists individual incoming and outgoing arrows, including parallel connections and the
+boundaries each crosses. Select a row to inspect the flow or its play button to preview it.
+**Workflows** lists only declared paths that use those arrows. Play a path from the start or choose
+a numbered step, including repeated visits. Neither list changes when you change the hop limit.
+
+Saved threat decisions are available before analysis. **Analyze model** runs the existing checks and
+shows related threats, mitigations, and other findings for the component and its direct flows. When
+results are out of date, re-run analysis to refresh them. **Evidence** lists available citations from
+a matching attached ledger; they are not saved with the diagram.
+
+Choose **Properties** to resume editing. Exploring does not modify the model or add undo steps.
 
 ### Playing a walkthrough
 

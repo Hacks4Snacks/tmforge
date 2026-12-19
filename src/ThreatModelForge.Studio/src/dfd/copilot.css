@@ -27,7 +27,35 @@
 .copilot-panel header, .copilot-scope, .copilot-decisions { display: flex; align-items: center; gap: 8px; }
 .copilot-panel header { padding: 10px 12px; }
 .copilot-panel header svg { color: var(--accent); }
-.copilot-panel h2 { font-size: 14px; margin: 0 auto 0 0; font-weight: 600; }
+.copilot-title { flex: 1; min-width: 0; }
+.copilot-panel h2 { font-size: 14px; margin: 0; font-weight: 600; }
+.copilot-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--saved-ink); }
+.copilot-access {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  max-width: 380px;
+  min-height: 0;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 24px 18px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+.copilot-access h3 { font-size: 16px; font-weight: 600; margin: 0; }
+.copilot-access p { margin: 0; color: var(--muted); }
+.copilot-access p[role='alert'] { color: var(--error-ink); }
+.copilot-access .btn { min-height: 36px; text-align: center; text-decoration: none; }
+.copilot-access .threat-action { display: inline-flex; align-items: center; justify-self: center; gap: 6px; padding: 6px; font-size: 12px; }
+.copilot-code { display: grid; grid-template-columns: minmax(0, 1fr) 94px; gap: 8px; }
+.copilot-code input { min-width: 0; border: 1px solid var(--control-border); border-radius: 6px; color: var(--ink); background: var(--surface-2); font: 600 18px ui-monospace, monospace; text-align: center; }
+.copilot-waiting { display: flex; align-items: center; gap: 8px; }
+.copilot-waiting::before { content: ''; flex: none; width: 12px; height: 12px; border: 2px solid var(--control-border); border-top-color: var(--accent); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) {
+  .copilot-waiting::before { animation: copilot-wait 1s linear infinite; }
+}
+@keyframes copilot-wait { to { transform: rotate(1turn); } }
 .copilot-modes { display: flex; margin: 0 12px 8px; padding: 3px; border-radius: 6px; background: var(--surface-3); }
 .copilot-modes button { flex: 1; padding: 5px 0; font: inherit; font-weight: 600; color: var(--muted); background: none; border: 1px solid transparent; border-radius: 4px; }
 .copilot-modes button[aria-pressed='true'] { background: var(--surface); color: var(--accent-strong); border-color: var(--control-border); }
@@ -68,6 +96,7 @@
 }
 @media (max-height: 480px) {
   .copilot-panel header, .copilot-composer { padding: 4px 8px; }
+  .copilot-access { padding: 8px 12px; gap: 6px; }
   .copilot-modes { margin: 0 8px; }
   .copilot-composer { gap: 3px; }
   .copilot-input { padding: 4px; }

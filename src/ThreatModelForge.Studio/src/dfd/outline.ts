@@ -76,6 +76,37 @@ export interface ModelOutline {
   flows: OutlineFlow[];
 }
 
+export type ReachDirection = 'out' | 'in' | 'both';
+
+export function componentConnections(groups: OutlineGroup[], edges: DfdEdge[], root: string, direction: ReachDirection, depth: number) {
+  const components = new Map(groups.flatMap(group => group.objects.map(item => [item.id, { item, group }] as const)));
+  const adjacent = new Map<string, DfdEdge[]>();
+  const incoming: DfdEdge[] = [], outgoing: DfdEdge[] = [];
+  function link(id: string, edge: DfdEdge) {
+    const list = adjacent.get(id) ?? [];
+    list.push(edge);
+    adjacent.set(id, list);
+  }
+  for (const edge of edges) {
+    if (!components.has(edge.source) || !components.has(edge.target)) continue;
+    if (edge.source === root) outgoing.push(edge);
+    if (edge.target === root) incoming.push(edge);
+    if (direction !== 'in') link(edge.source, edge);
+    if (direction !== 'out') link(edge.target, edge);
+  }
+  const distance = new Map([[root, 0]]);
+  const traversed = new Set<string>();
+  for (const [id, hops] of distance) {
+    if (hops === depth) break;
+    for (const edge of adjacent.get(id) ?? []) {
+      const peer = edge.source === id ? edge.target : edge.source;
+      traversed.add(edge.id);
+      if (!distance.has(peer)) distance.set(peer, hops + 1);
+    }
+  }
+  return { components, distance, traversed, incoming, outgoing };
+}
+
 /** The label shown for a flow with no name, matching the canvas search index. */
 const UNNAMED_FLOW = 'data flow';
 /** The label shown for an object with no name. */
@@ -195,9 +226,15 @@ export function buildReviewIndex(pages: PageGraph[]) {
 
 type WorkflowLink = { kind: 'continues-on' | 'related-view'; path: string };
 interface LedgerFlow { id: string; name: string; display: string; source: string; target: string; sheet?: string }
+export interface LedgerCitation { id: string; type: string; reference?: string; locator?: string; claim?: string }
 export interface WorkflowLedger {
   flows: LedgerFlow[];
   paths: { name: string; ids: string[]; links: WorkflowLink[] }[];
+  citations: {
+    elements: Map<string, LedgerCitation[]>;
+    flows: Map<string, LedgerCitation[]>;
+    paths: LedgerCitation[][];
+  };
 }
 export interface ReviewPath { name: string; steps: ReviewFlow[]; links: WorkflowLink[] }
 
@@ -223,12 +260,25 @@ export function readWorkflowLedger(value: unknown): WorkflowLedger {
   const elements = new Map(elementRows.map(element => [requiredText(element.id, 'element ID'),
     pages.size ? requiredText(element.pageId, 'element page') : undefined]));
   if (pages.size !== pageRows.length || elements.size !== elementRows.length) throw new Error('Duplicate sheet or element ID in workflow ledger.');
-  const evidence = new Map(rows(document.evidence ?? [], 'evidence').map(entry => [requiredText(entry.id, 'evidence ID'), requiredText(entry.type, 'evidence type')]));
+  const evidence = new Map<string, LedgerCitation>();
+  for (const entry of rows(document.evidence ?? [], 'evidence')) {
+    const id = requiredText(entry.id, 'evidence ID');
+    if (evidence.has(id)) throw new Error(`Duplicate evidence ID in workflow ledger: ${id}.`);
+    evidence.set(id, { id, type: requiredText(entry.type, 'evidence type'),
+      reference: typeof entry.reference === 'string' ? entry.reference : undefined,
+      locator: typeof entry.locator === 'string' ? entry.locator : undefined,
+      claim: typeof entry.claim === 'string' ? entry.claim : undefined });
+  }
+  function citations(entry: Record<string, unknown>) {
+    const refs = [entry.evidenceIds, entry.placementEvidenceIds].flatMap(ids => Array.isArray(ids) ? ids : []);
+    return [...new Set(refs)].flatMap(id => evidence.get(id) ?? []);
+  }
   function checkEvidence(refs: unknown, owner: string) {
     if (!Array.isArray(refs) || !refs.length || refs.some(ref => typeof ref !== 'string' || !evidence.has(ref))
-      || new Set(refs).size !== refs.length || refs.every(ref => evidence.get(ref) === 'assumption')) throw new Error(`Missing or unsupported workflow evidence for ${owner}.`);
+      || new Set(refs).size !== refs.length || refs.every(ref => evidence.get(ref)?.type === 'assumption')) throw new Error(`Missing or unsupported workflow evidence for ${owner}.`);
   }
-  const flows = rows(document.flows, 'flows').map(flow => {
+  const flowRows = rows(document.flows, 'flows'), pathRows = rows(document.workflowPaths ?? [], 'workflowPaths');
+  const flows = flowRows.map(flow => {
     const id = requiredText(flow.id, 'flow ID'), source = requiredText(flow.sourceId, 'source'), target = requiredText(flow.targetId, 'target');
     const page = elements.get(source);
     if (!elements.has(source) || !elements.has(target) || page !== elements.get(target) || (page && !pages.has(page))) {
@@ -237,7 +287,11 @@ export function readWorkflowLedger(value: unknown): WorkflowLedger {
     const display = requiredText(flow.displayId ?? id, 'display ID');
     return { id, source, target, name: requiredText(flow.name, 'flow name'), display, sheet: page && pages.get(page) };
   });
-  return { flows, paths: readPaths(document.workflowPaths ?? [], checkEvidence) };
+  return { flows, paths: readPaths(pathRows, checkEvidence), citations: {
+    elements: new Map(elementRows.map(element => [requiredText(element.id, 'element ID'), citations(element)])),
+    flows: new Map(flows.map((flow, index) => [flow.id, citations(flowRows[index])])),
+    paths: pathRows.map(citations),
+  } };
 }
 
 function readPaths(value: unknown, checkEvidence?: (refs: unknown, name: string) => void): WorkflowLedger['paths'] {

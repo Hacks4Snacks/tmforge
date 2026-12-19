@@ -328,6 +328,33 @@ export async function checkDiagramDetail(page, origin = 'http://localhost:5199/'
     const left = Math.min(...cards.map(card => card.left)), right = Math.max(...cards.map(card => card.right));
     return Math.abs((pane.left + pane.right) - (left + right)) < 4;
   });
+  const ledger = { schemaVersion: 1, evidence: [{ id: 'E001', type: 'source', reference: 'orders.ts' }], elements: model.elements,
+    flows: model.flows.map(({ id, source, target, name }) => ({ id, name, sourceId: source, targetId: target })),
+    workflowPaths: [{ name: 'Order retry', flowIds: ['enter', 'call', 'internal', 'reply', 'call'], evidenceIds: ['E001'] }] };
+  await page.getByLabel('Open workflow ledger').setInputFiles({ name: 'analysis.json',
+    mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(ledger)) });
+  await button('Workflows').waitFor();
+  await page.locator('.detail-card').filter({ hasText: 'Gateway' }).click();
+  if (await button('Inspector').isVisible()) await button('Inspector').click();
+  await button('Explore').click();
+  const explorer = page.getByRole('complementary', { name: 'Component Explorer' });
+  await page.locator('.canvas [data-id="orders"] .explorer-hop').waitFor();
+  assert.equal(await page.locator('.canvas .explorer-hop').count(), 1);
+  assert.equal(await page.locator('.canvas .edge-label-wrap[data-reached]').count(), 1);
+  await button('Both').click();
+  await button('2 hops').click();
+  await page.waitForFunction(() => document.querySelectorAll('.canvas .edge-label-wrap[data-reached]').length === 5);
+  assert.equal(await page.locator('.canvas [data-id="store"] .explorer-hop').innerText(), '2');
+  assert.match(await explorer.innerText(), /2 in · 1 out/);
+  assert.equal(await explorer.getByRole('button', { name: /^Play Order retry from step/ }).count(), 4);
+  assert(await explorer.evaluate(element => element.scrollWidth <= element.clientWidth), 'Component Explorer overflows horizontally');
+  await button('Play Order retry from step 5').click();
+  const player = page.getByRole('region', { name: 'Flow walkthrough' });
+  assert.match(await player.innerText(), /Step 5 of 5/);
+  assert.match(await player.innerText(), /Gateway → Orders/);
+  await button('Close walkthrough').click();
+  await page.locator('.detail-card').filter({ hasText: 'Fulfillment' }).waitFor();
+  assert.equal(await page.locator('.explorer-hop').count(), 0);
   assert(await button('Undo').isDisabled());
   assert(await page.locator('.save-status.clean').isVisible());
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));

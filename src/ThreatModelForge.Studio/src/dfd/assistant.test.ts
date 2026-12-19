@@ -43,6 +43,34 @@ describe('Browser Copilot transport', () => {
       await expect(browserCopilot('test', vi.fn(), new AbortController().signal)).rejects.toThrow();
     }
   });
+
+  it('checks access and streams the public code without a prompt or browser credentials', async () => {
+    const { signal } = new AbortController();
+    const onCode = vi.fn();
+    const options = expect.objectContaining({ method: 'POST', body: undefined, signal, credentials: 'omit', redirect: 'error' });
+    const check = stream('{"status":"signedOut"}\n');
+    await expect(browserCopilot.access('status', onCode, signal)).resolves.toMatchObject({ status: 'signedOut' });
+    expect(check).toHaveBeenCalledWith('/copilot/status', options);
+    expect(onCode).not.toHaveBeenCalled();
+    const login = stream('{"userCode":"ABCD-', '1234","url":"https://other.invalid"}\n', '{"status":"ready","login":"studio-test"}\n');
+    await expect(browserCopilot.access('login', onCode, signal)).resolves.toEqual({ status: 'ready', login: 'studio-test' });
+    expect(login).toHaveBeenCalledWith('/copilot/login', options);
+    expect(onCode.mock.calls).toEqual([['ABCD-1234']]);
+  });
+
+  it('rejects malformed codes and incomplete or cross-operation sign-in frames', async () => {
+    const { signal } = new AbortController();
+    for (const frame of [{ userCode: 'bad' }, { status: 'unknown' }, { done: true }, { text: 'not a login' }]) {
+      stream(JSON.stringify(frame) + '\n');
+      const onCode = vi.fn();
+      await expect(browserCopilot.access('login', onCode, signal)).rejects.toThrow();
+      expect(onCode).not.toHaveBeenCalled();
+    }
+    stream('{"userCode":"ABCD-1234"}\n');
+    await expect(browserCopilot.access('login', vi.fn(), signal)).rejects.toThrow(/interrupted/);
+    stream('{"status":"signedOut"}\n');
+    await expect(browserCopilot('message', vi.fn(), signal)).rejects.toMatchObject({ access: { status: 'signedOut' } });
+  });
 });
 
 describe('Studio assistant', () => {

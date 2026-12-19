@@ -31,8 +31,8 @@ For the extension build, see [contributor instructions](../README.md#vs-code-ext
 
 The optional browser launcher uses a separate local origin and a per-request GitHub Copilot SDK
 worker. Start the API on port 5205 as above (or stage the browser WASM engine), install the Studio
-npm dependencies, and use Python 3.11+, GitHub CLI and a compatible GitHub Copilot CLI on `PATH`.
-Sign in using `gh auth login` with a Copilot-enabled account. From this directory on macOS/Linux:
+npm dependencies, and use Python 3.11+, [GitHub CLI](https://cli.github.com/) and a compatible
+[GitHub Copilot CLI](https://github.com/github/copilot-cli) on `PATH`. From this directory on macOS/Linux:
 
 ```bash
 python3 -m venv obj/copilot-env
@@ -41,22 +41,28 @@ TMFORGE_COPILOT_PYTHON="$PWD/obj/copilot-env/bin/python" npm run copilot
 ```
 
 Open `http://127.0.0.1:5211/`. This origin has separate browser recovery storage. Open your model
-there and choose **Copilot**. See the [Studio guide](../../docs/studio-guide.md#github-copilot) for
-context selection, attachments, and change review. `TMFORGE_STUDIO_PORT` changes the local port;
-`TMFORGE_COPILOT_RUNTIME` selects a specific installed Copilot executable. The launcher does not
-install a runtime, prompt for credentials in the browser, or enable the assistant on other builds.
+there and choose **Copilot**. Studio checks the SDK account and available models. If needed, choose
+**Sign in with GitHub**, copy the code and approve it at `https://github.com/login/device` with a
+Copilot-enabled account. The local worker runs `gh auth login --web` only on request. GitHub CLI
+manages the shared sign-in and credential storage; Studio never receives an access token in the UI.
+Use **Check again** after signing in elsewhere or fixing setup. Restart the launcher if its `PATH`
+or Python environment changed. See the [Studio guide](../../docs/studio-guide.md#github-copilot).
+
+`TMFORGE_STUDIO_PORT` changes the local port; `TMFORGE_COPILOT_RUNTIME` selects an installed
+Copilot executable. The launcher does not install software or enable the assistant on other builds.
 
 Use only on a trusted single-user machine. Do not forward or expose this port. The launcher serves
-the compiled UI on loopback, proxies `/v1/` to the local engine, and accepts one same-origin chat
-request at a time. Origin checks are not authentication for local processes. Each Send starts an
-isolated SDK session with tools and project instructions disabled. Stop or tab closure interrupts
-the worker. Prompts go over stdin, not command-line arguments. Normal Studio and VS Code require
-neither this worker nor Python.
+the compiled UI on loopback, proxies `/v1/` to the local engine, and accepts one same-origin Copilot
+operation at a time. Origin checks are not authentication for local processes. Status and login
+requests have empty bodies. Each Send starts an isolated SDK session with tools and project
+instructions disabled. Cancelling or closing the panel interrupts the worker. Prompts go over stdin,
+not command-line arguments. Normal Studio and VS Code require neither this worker nor Python.
 
-Run `node --test test/studio/copilot.test.mjs` from the repository root to test the endpoint.
+From the repository root, run `node --test test/studio/copilot.test.mjs` for the middleware and
+`python3 -B test/studio/test_copilot_session.py` for the worker (Python 3.11+, no SDK required).
 With the launcher, Chrome and Playwright Core available, set
-`TMFORGE_COPILOT_BROWSER=http://127.0.0.1:5211/` for the UI cases. They intercept chat requests
-and use synthetic replies; no Copilot account or model calls are needed for these checks.
+`TMFORGE_COPILOT_BROWSER=http://127.0.0.1:5211/` for the UI cases. They simulate account status,
+device approval and chat replies; no GitHub login or model calls are needed for these checks.
 
 ### Browser review regression
 

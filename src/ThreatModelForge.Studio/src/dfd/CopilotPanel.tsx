@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { assistantContext, buildPrompt, MAX_CHAT_BYTES, parseReply, type AssistantMode, type AssistantScope, type AssistantTarget, type Evidence, type Exchange, type Proposal } from './assistant';
-import type { AskCopilot } from './editorContext';
+import { CopilotAccessError, type AskCopilot, type CopilotAccess } from './editorContext';
 import type { PropertyDescriptorInfo } from './engineClient';
 import { StudioIcon } from './icons';
 import type { TmForgeModel } from './types';
@@ -24,6 +24,97 @@ interface PanelProps {
 interface Turn extends Exchange {
   scope: string;
   context?: string;
+}
+
+const setupGuide = 'https://github.com/Hacks4Snacks/tmforge/blob/main/src/ThreatModelForge.Studio/README.md#local-copilot';
+const setup = {
+  missingGh: ['GitHub CLI is required for sign-in.', 'Get GitHub CLI', 'https://cli.github.com/'],
+  missingRuntime: ['GitHub Copilot CLI was not found.', 'Get Copilot CLI', 'https://github.com/github/copilot-cli'],
+  missingSdk: ['The selected Python environment needs the GitHub Copilot SDK.', 'Studio setup guide', setupGuide],
+  missingPython: ['Studio could not start Python 3.11 or later.', 'Studio setup guide', setupGuide],
+} as const;
+
+function DeviceCode({ code }: { code: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [label, setLabel] = useState('Copy code');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setLabel('Copied');
+    } catch {
+      input.current?.select();
+      setLabel('Selected');
+    }
+  }
+  return <>
+    <h3>Enter this code on GitHub</h3>
+    <div className="copilot-code">
+      <input ref={input} aria-label="One-time code" readOnly value={code} onFocus={event => event.currentTarget.select()} />
+      <button autoFocus type="button" className="btn" aria-live="polite" onClick={() => void copy()}>{label}</button>
+    </div>
+    <a className="btn btn-primary" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">Open GitHub</a>
+    <p className="copilot-waiting" role="status">Waiting for approval on GitHub...</p>
+  </>;
+}
+
+type SignInState = CopilotAccess | { status: 'checking' } | { status: 'authorizing'; code?: string } | { status: 'failed'; message: string };
+
+function SignIn({ request, initial, onReady }: {
+  request: NonNullable<AskCopilot['access']>;
+  initial?: CopilotAccess;
+  onReady: (access: CopilotAccess) => void;
+}) {
+  const [state, setState] = useState<SignInState>(initial ?? { status: 'checking' });
+  const action = state.status === 'checking' ? 'status' : state.status === 'authorizing' ? 'login' : undefined;
+  useEffect(() => {
+    if (!action) {
+      const recheck = () => { if (document.visibilityState === 'visible') setState({ status: 'checking' }); };
+      document.addEventListener('visibilitychange', recheck);
+      return () => document.removeEventListener('visibilitychange', recheck);
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    const receive = (code: string) => { if (!signal.aborted) setState({ status: 'authorizing', code }); };
+    void request(action, receive, signal).then(result => {
+      if (signal.aborted) return;
+      if (result.status === 'ready') onReady(result);
+      else setState(result);
+    }, failure => {
+      if (!signal.aborted) setState({ status: 'failed', message: failure instanceof Error ? failure.message : 'Could not connect to Copilot.' });
+    });
+    return () => controller.abort();
+  }, [action, request, onReady]);
+
+  if (state.status === 'checking') return <div className="copilot-access"><p role="status" className="copilot-waiting">Connecting to Copilot...</p></div>;
+  if (state.status === 'authorizing') return <div className="copilot-access">
+    {state.code ? <DeviceCode code={state.code} /> : <p className="copilot-waiting" role="status">Starting GitHub sign-in...</p>}
+    <button type="button" className="threat-action" onClick={() => setState({ status: 'signedOut' })}>Cancel sign-in</button>
+  </div>;
+
+  const prerequisite = state.status in setup ? setup[state.status as keyof typeof setup] : undefined;
+  return <div className="copilot-access">
+    {prerequisite ? <>
+      <h3>Set up Copilot</h3>
+      <p>{prerequisite[0]}</p>
+      <a className="btn btn-primary" href={prerequisite[2]} target="_blank" rel="noopener noreferrer">{prerequisite[1]}</a>
+    </> : state.status === 'noAccess' || state.status === 'modelsUnavailable' ? <>
+      <h3>Signed in{state.login && ` as @${state.login}`}</h3>
+      {state.status === 'noAccess' ? <>
+        <p>No Copilot models are enabled for this account. Check your Copilot plan or organization policy.</p>
+        <a className="btn" href="https://github.com/settings/copilot" target="_blank" rel="noopener noreferrer">Copilot settings</a>
+      </> : <p role="alert">Could not check available Copilot models. Check your connection and try again.</p>}
+    </> : state.status === 'failed' ? <>
+      <h3>Copilot unavailable</h3><p role="alert">{state.message}</p>
+    </> : <>
+      <h3>Sign in to Copilot</h3>
+      <p>Use an account with Copilot access. This also signs in GitHub CLI on this computer.</p>
+      {state.status === 'expired' && <p role="alert">The code expired. Sign in again for a new code.</p>}
+      {state.status === 'denied' && <p role="alert">GitHub authorization was denied.</p>}
+      {state.status === 'loginFailed' && <p role="alert">GitHub sign-in did not finish. Check your connection and try again.</p>}
+      <button autoFocus type="button" className="btn btn-primary" onClick={() => setState({ status: 'authorizing' })}>Sign in with GitHub</button>
+    </>}
+    <button type="button" className="threat-action" onClick={() => setState({ status: 'checking' })}><StudioIcon name="replay" />Check again</button>
+  </div>;
 }
 
 function Preview({ proposal, model, pageId }: { proposal: Proposal; model: TmForgeModel; pageId: string }) {
@@ -50,6 +141,8 @@ function Preview({ proposal, model, pageId }: { proposal: Proposal; model: TmFor
 }
 
 export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, model, revision, pageId, schema, editing, onApply, onClose }: PanelProps) {
+  const [access, setAccess] = useState<CopilotAccess>();
+  const connected = !ask.access || access?.status === 'ready';
   const [mode, setMode] = useState<AssistantMode>('Ask');
   const [scope, setScope] = useState<AssistantScope>('selection');
   const [question, setQuestion] = useState('');
@@ -75,10 +168,10 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
   const history = turns.slice(-3).filter(turn => turn.context === contextKey).map(({ question, answer }) => ({ question, answer }));
   const includeHistory = effectiveMode === 'Ask' && history.length > 0;
   const stale = pending && (revision !== pending.revision || pageId !== pending.pageId);
-  const ready = question.trim() && !pending && !busy && (effectiveMode !== 'Edit' || context.objects.length > 0);
+  const ready = connected && question.trim() && !pending && !busy && (effectiveMode !== 'Edit' || context.objects.length > 0);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open) { setAccess(undefined); return; }
     return () => { request.current?.abort(); };
   }, [open]);
   useLayoutEffect(() => {
@@ -89,11 +182,11 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     input.current?.focus();
   }, [open, explicitTarget]);
   useLayoutEffect(() => {
-    if (open && !busy && !pending) input.current?.focus();
-  }, [open, busy, pending]);
+    if (open && connected && !busy && !pending) input.current?.focus();
+  }, [open, connected, busy, pending]);
   useEffect(() => {
     if (open && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [open, turns, pending, error]);
+  }, [open, connected, turns, pending, error]);
 
   async function attach(files: File[] = []) {
     const controller = new AbortController();
@@ -142,7 +235,9 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
     } catch (failure) {
       setTurns(turns);
       setQuestion(exchange.question);
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not reach Copilot.');
+      if (controller.signal.aborted) return;
+      if (ask.access && failure instanceof CopilotAccessError) setAccess(failure.access);
+      else setError(failure instanceof Error ? failure.message : 'Could not reach Copilot.');
     } finally {
       request.current = null;
       setBusy(undefined);
@@ -174,12 +269,16 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
   return <aside className="copilot-panel" aria-labelledby={titleId} hidden={!open} onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onClose(); }
   }}>
-    <header><StudioIcon name="bolt" /><h2 id={titleId}>GitHub Copilot</h2>
-      <button type="button" className="threat-action" disabled={Boolean(busy)} onClick={() => {
+    <header><StudioIcon name="bolt" /><div className="copilot-title"><h2 id={titleId}>GitHub Copilot</h2>
+      {access?.status === 'ready' && <small role="status" title={access.login}>Connected{access.login && ` as @${access.login}`}</small>}
+    </div>
+      {connected && <button type="button" className="threat-action" disabled={Boolean(busy)} onClick={() => {
         setTurns([]); setSources([]); setPending(undefined); setQuestion(''); setError(''); input.current?.focus();
-      }}>Clear chat</button>
+      }}>Clear chat</button>}
       <button type="button" className="rail-button" title="Close Copilot" aria-label="Close Copilot" onClick={onClose}>&times;</button>
     </header>
+    {open && ask.access && !connected && <SignIn request={ask.access} initial={access} onReady={setAccess} />}
+    {connected && <>
     {!pending && <div className="copilot-modes" role="group" aria-label="Copilot mode">
       {(['Ask', 'Edit', 'Draft'] as const).map(option => <button type="button" key={option} aria-pressed={option === effectiveMode}
         title={option === 'Ask' ? 'Ask about shared context' : option === 'Edit' ? 'Propose names and properties' : 'Propose a new diagram page'}
@@ -222,7 +321,7 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
       {includeHistory && <label><input type="checkbox" disabled={Boolean(busy)} checked={followUp} onChange={event => setFollowUp(event.target.checked)} /> Include {history.length} previous {history.length === 1 ? 'reply' : 'replies'}</label>}
       <details><summary>Context sent to Copilot</summary><pre>{JSON.stringify({ context, sources, history: includeHistory && followUp ? history : [] }, null, 2)}</pre></details>
       <div className="copilot-input">
-        <textarea rows={3} aria-label="Message Copilot" placeholder={effectiveMode === 'Ask' ? 'Ask Copilot' : effectiveMode === 'Draft' ? 'Describe the new diagram' : 'Describe the change'}
+        <textarea ref={input} rows={3} aria-label="Message Copilot" placeholder={effectiveMode === 'Ask' ? 'Ask Copilot' : effectiveMode === 'Draft' ? 'Describe the new diagram' : 'Describe the change'}
           disabled={Boolean(busy || pending)} value={question} onChange={event => setQuestion(event.target.value)} onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) void send(); }
           }} />
@@ -230,5 +329,6 @@ export function CopilotPanel({ open, ask, pickEvidence, target, explicitTarget, 
           : <button className="btn btn-primary btn-icon" type="submit" disabled={!ready} title="Send to Copilot" aria-label="Send to Copilot">&uarr;</button>}
       </div>
     </form>}
+    </>}
   </aside>;
 }

@@ -13,7 +13,7 @@ const STRIDE_ORDER: readonly string[] = [
 ];
 
 /** Human-readable STRIDE headings. */
-const STRIDE_LABEL: Record<string, string> = {
+export const STRIDE_LABEL: Record<string, string> = {
   Spoofing: 'Spoofing',
   Tampering: 'Tampering',
   Repudiation: 'Repudiation',
@@ -32,7 +32,7 @@ const STRIDE_ID: Record<string, string> = {
 };
 
 /** Builds a catalog deep-link for a CWE / CAPEC / ATT&CK reference id, or undefined when unrecognized. */
-function referenceUrl(id: string): string | undefined {
+export function referenceUrl(id: string): string | undefined {
   const cwe = /^CWE-(\d+)$/i.exec(id);
   if (cwe) {
     return `https://cwe.mitre.org/data/definitions/${cwe[1]}.html`;
@@ -93,7 +93,7 @@ const STATE_OPTIONS: readonly { value: ThreatLifecycleState; label: string }[] =
 const PRIORITY_OPTIONS: readonly string[] = ['Critical', 'High', 'Medium', 'Low'];
 
 /** The short badge shown for a non-open state (open threats show no badge). */
-const STATE_BADGE: Record<string, string> = {
+export const STATE_BADGE: Record<string, string> = {
   NeedsInvestigation: 'Investigating',
   Mitigated: 'Mitigated',
   Accepted: 'Accepted',
