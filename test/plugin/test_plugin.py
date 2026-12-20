@@ -1140,6 +1140,81 @@ class NestedBoundaryTests(unittest.TestCase):
         report = self.check()
         self.assertTrue(report["ok"], report["failures"])
 
+    def test_buried_label_warns_on_drafts_but_invalid_containment_still_fails(self):
+        self.geometry["connectors"].append(
+            {
+                "name": "Read",
+                "sourceX": 100,
+                "sourceY": 210,
+                "targetX": 380,
+                "targetY": 210,
+            }
+        )
+        self.assertFalse(self.check()["ok"])
+        self.ledger["scope"] = {"lifecycle": "draft"}
+        draft = self.check()
+        self.assertTrue(draft["ok"])
+        self.assertEqual(draft["obstructedLabels"], 1)
+        self.assertIn("completely hidden behind worker", "; ".join(draft["warnings"]))
+        self.geometry["elements"]["worker"]["left"] = 110
+        self.assertIn("outside its boundary", "; ".join(self.check()["failures"]))
+
+    def test_native_label_exit_must_have_a_consistent_collision_report(self):
+        invocation = ["selected", "launcher", "--"]
+        response = {
+            "schemaVersion": 1,
+            "command": "layout",
+            "data": {
+                "labelOverlaps": 1,
+                "overlaps": [{"flow": "Read"}],
+                "obstructedRoutes": 2,
+            },
+        }
+        with (
+            patch.object(check_layout, "read_geometry", return_value=self.geometry),
+            patch.object(
+                check_layout,
+                "artifact_stream",
+                return_value=io.BytesIO(json.dumps(self.ledger).encode()),
+            ),
+            patch.object(
+                check_layout.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 1, json.dumps(response), ""
+                ),
+            ) as run,
+        ):
+            report = check_layout.check(
+                Path("model.tm7"), Path("analysis.json"), tmforge=invocation
+            )
+        self.assertEqual(
+            run.call_args.args[0],
+            [*invocation, "layout", "model.tm7", "--check", "--json"],
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["labelOverlaps"], 1)
+        self.assertEqual(report["obstructedRoutes"], 2)
+        self.assertIn("label overlap", "; ".join(report["warnings"]))
+        for code, output in (
+            (1, ""),
+            (1, "{}"),
+            (1, json.dumps({**response, "data": {"labelOverlaps": 0, "overlaps": []}})),
+            (2, json.dumps(response)),
+        ):
+            with (
+                self.subTest(code=code, output=output),
+                patch.object(
+                    check_layout.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(
+                        [], code, output, "failed"
+                    ),
+                ),
+                self.assertRaises(ValueError),
+            ):
+                check_layout.native_layout_counts(Path("model.tm7"), invocation, 30)
+
     def test_unbounded_actor_cannot_be_drawn_inside_a_boundary(self) -> None:
         self.ledger["elements"].append({"id": "caller", "boundaryIds": []})
         caller = {"left": 20, "top": 20, "width": 30, "height": 30}
@@ -1568,6 +1643,57 @@ class PackageContractTests(unittest.TestCase):
             self.assertEqual(work.read_text(encoding="utf-8"), original)
             self.assertEqual(list(work.parent.iterdir()), [work])
 
+    def test_progress_distinguishes_recorded_and_supported_cells(self) -> None:
+        work = self.document
+        for cell in work["coverage"]:
+            del cell["threatIds"]
+        work["threats"][0]["targetIds"] = ["P1"]
+        work["threats"].append(
+            {
+                **work["threats"][0],
+                "id": "EXAMPLEREQUE-I-001",
+                "category": "I",
+                "targetIds": ["F1", "P1"],
+            }
+        )
+        work["coverage"][0]["unknownId"] = "U999"
+        del work["coverage"][5]["rationale"]
+        work["coverage"].append(work["coverage"][2])
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory).resolve() / "work.json"
+            source.write_text(json.dumps(work), encoding="utf-8")
+            result = self.run_ledger(source, "--progress")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            progress = json.loads(result.stdout)
+            self.assertEqual(progress["missingCoverage"], {})
+            self.assertEqual(progress["coverageCounts"]["recorded"], 12)
+            self.assertEqual(progress["missingFindings"], {"F1": "T"})
+            self.assertEqual(progress["conflictingCoverage"], {"F1": "RI", "P1": "I"})
+            self.assertEqual(progress["incompleteCoverage"], {"F1": "SE"})
+
+    def test_progress_reports_unfinished_and_invalid_guarantee_links(self) -> None:
+        validator = sys.modules[self.verifier.validate_document.__module__]
+        guarantee = self.document["guarantees"][0]
+        self.document["guarantees"].extend(
+            [
+                {**guarantee, "id": "G002", "threatIds": [], "rationale": "  "},
+                {**guarantee, "id": "G003", "threatIds": ["EXAMPLEREQUE-T-099"]},
+                {**guarantee, "id": "G004", "targetIds": ["A1"]},
+                {
+                    **guarantee,
+                    "id": "G005",
+                    "threatIds": [],
+                    "rationale": "Only applies to the excluded response path.",
+                },
+            ]
+        )
+        progress = validator.authoring_progress(self.document)
+        self.assertEqual(progress["unassessedGuarantees"], ["G002", "G003", "G004"])
+        issues = progress["guaranteeIssues"]
+        self.assertIn("rationale", issues["G002"][0])
+        self.assertIn("EXAMPLEREQUE-T-099", issues["G003"][0])
+        self.assertIn("no target in common", issues["G004"][0])
+
     def test_assemble_expands_work_to_the_same_canonical_ledger(self) -> None:
         work = copy.deepcopy(self.document)
         del work["summary"], work["flows"][0]["crossesTrustBoundary"]
@@ -1630,9 +1756,81 @@ class PackageContractTests(unittest.TestCase):
             },
             {"F1": [first["id"]], "P1": [first["id"], other["id"]]},
         )
+        inline = copy.deepcopy(work)
+        shared = inline["coverage"].pop()
+        inline["threats"][1]["coverage"] = [
+            {"rationale": shared["rationale"], "evidenceIds": shared["evidenceIds"]}
+        ]
+        self.assertEqual(validator.assemble_document(inline), ledger)
+        self.assertIn("coverage", inline["threats"][1])
+
         work["coverage"].append(ledger["coverage"][1])
         errors = validator.validate_document(validator.assemble_document(work))
         self.assertIn("duplicate coverage cell", "; ".join(errors))
+
+    def test_finding_can_record_different_rationales_for_its_targets(self) -> None:
+        work = copy.deepcopy(self.document)
+        cells = work["coverage"]
+        work["coverage"] = [c for c in cells if c["category"] != "T"]
+        work["threats"][0]["coverage"] = [
+            {
+                "targetIds": [c["targetId"]],
+                "rationale": c["rationale"],
+                "evidenceIds": c["evidenceIds"],
+            }
+            for c in cells
+            if c["category"] == "T"
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory).resolve() / "work.json"
+            output = source.with_name("analysis.json")
+            source.write_text(json.dumps(work), encoding="utf-8")
+            self.assertIn(
+                "unknown fields: ['coverage']", self.run_ledger(source).stderr
+            )
+            result = self.run_ledger(source, "--assemble", output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(output.read_bytes()), self.document)
+
+            # A second owner for the same cell must not override the first.
+            work["coverage"].append(cells[1])
+            source.write_text(json.dumps(work), encoding="utf-8")
+            progress = json.loads(self.run_ledger(source, "--progress").stdout)
+            self.assertEqual(progress["conflictingCoverage"], {"F1": "T"})
+            result = self.run_ledger(source, "--assemble", output)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("duplicate coverage cell", result.stderr)
+            self.assertEqual(json.loads(output.read_bytes()), self.document)
+
+    def test_inline_coverage_never_invents_evidence_or_expands_a_finding(self) -> None:
+        validator = sys.modules[self.verifier.validate_document.__module__]
+        work = self.document
+        work["coverage"] = [c for c in work["coverage"] if c["category"] != "T"]
+        finding = work["threats"][0]
+        self.assertIn(
+            "missing required coverage cells",
+            "; ".join(validator.validate_document(validator.assemble_document(work))),
+        )
+        finding["coverage"] = [{"rationale": "The handler consumes the input."}]
+        assembled = validator.assemble_document(work)
+        self.assertEqual(
+            validator.authoring_progress(assembled)["incompleteCoverage"],
+            {"F1": "T", "P1": "T"},
+        )
+        self.assertIn("evidenceIds", "; ".join(validator.validate_document(assembled)))
+        for change in (
+            {"targetIds": ["A1"]},
+            {"targetIds": []},
+            {"disposition": "not-applicable"},
+            {"category": "S"},
+            {"threatIds": []},
+        ):
+            with self.subTest(change=change):
+                finding["coverage"] = [change]
+                with self.assertRaisesRegex(
+                    ValueError, r"EXAMPLEREQUE-T-001\.coverage"
+                ):
+                    validator.assemble_document(work)
 
     def test_assembly_preserves_conflicts_and_never_writes_on_failure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -5088,6 +5286,174 @@ class FlowLabelSpacingTests(unittest.TestCase):
             ):
                 self.assertEqual(self.layout.main(), 2)
             self.assertEqual(destination.read_text(), "previous candidate")
+
+    def test_manifest_retries_only_saved_collisions_and_respects_explicit_budget(self):
+        def pages(x):
+            return [
+                {
+                    "id": "",
+                    "name": "Diagram 1",
+                    "boxes": {"P1": [x, 40, 60, 40]},
+                    "warnings": [],
+                }
+            ]
+
+        clear = {
+            "failures": [],
+            "crossings": 5,
+            "obstructedLabels": 0,
+            "labelOverlaps": 0,
+            "canvas": {"width": 1600, "height": 1800},
+        }
+        blocked = {
+            **clear,
+            "labelOverlaps": 2,
+            "warnings": ["two native label overlaps"],
+        }
+        first, alternative = pages(40), pages(80)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            ledger, manifest, out = (
+                root / "analysis.json",
+                root / "input.json",
+                root / "out.json",
+            )
+            ledger.write_text(
+                '{"labelStyle":"name","elements":[{"id":"P1","name":"Worker"}]}'
+            )
+            manifest.write_text(
+                '{"elements":[{"alias":"P1","name":"Worker","kind":"process"}]}'
+            )
+            args = [
+                "layout.py",
+                str(ledger),
+                "--manifest",
+                str(manifest),
+                "--out",
+                str(out),
+                "--tmforge",
+                "selected --",
+            ]
+            for flags, reports, plans, expected_x, exit_code in (
+                ([], [clear], [(0, 0)], 40, 0),
+                ([], [blocked, clear], [(0, 0), (8, 7)], 80, 0),
+                (["--seed", "0"], [blocked, blocked], [(0, 0), (8, 0)], 40, 0),
+                (["--restarts", "0"], [blocked], [(0, 0)], 40, 0),
+                (
+                    ["--restarts", "2", "--seed", "3"],
+                    [blocked, blocked],
+                    [(2, 3)],
+                    40,
+                    0,
+                ),
+                (["--strict"], [blocked, blocked], [(0, 0), (8, 7)], None, 1),
+            ):
+                out.write_text("unchanged")
+                errors = io.StringIO()
+                with (
+                    self.subTest(flags=flags, plans=plans),
+                    patch.object(sys, "argv", [*args, *flags]),
+                    patch.object(
+                        self.layout,
+                        "plan_pages",
+                        side_effect=lambda doc, cli, n, seed, page=None: (
+                            alternative if n else first,
+                            first,
+                        ),
+                    ) as plan,
+                    patch.object(
+                        self.layout, "native_layout_report", side_effect=reports
+                    ) as measure,
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(errors),
+                ):
+                    self.assertEqual(self.layout.main(), exit_code, errors.getvalue())
+                    self.assertEqual([c.args[2:4] for c in plan.call_args_list], plans)
+                    self.assertTrue(
+                        all(
+                            c.args[1] == ["selected", "--"] for c in plan.call_args_list
+                        )
+                    )
+                    self.assertEqual(measure.call_count, len(reports))
+                    if expected_x is None:
+                        self.assertEqual(out.read_text(), "unchanged")
+                    else:
+                        self.assertEqual(
+                            json.loads(out.read_text())["elements"][0]["x"], expected_x
+                        )
+                    if reports[-1] == blocked:
+                        self.assertIn(
+                            "WARNING: two native label overlaps", errors.getvalue()
+                        )
+
+    def test_only_pages_that_clear_labels_can_grow_within_native_limits(self):
+        before = {
+            "failures": [],
+            "crossings": 10,
+            "obstructedLabels": 4,
+            "labelOverlaps": 2,
+            "obstructedRoutes": 3,
+            "canvas": {"width": 1800, "height": 1582},
+        }
+        clear = {
+            **before,
+            "obstructedLabels": 0,
+            "labelOverlaps": 0,
+            "canvas": {"width": 1800, "height": 1899},
+        }
+        self.assertTrue(self.layout.improves_layout(before, clear))
+        for change in (
+            {"labelOverlaps": 1},
+            {"obstructedLabels": 1},
+            {"obstructedRoutes": 4},
+            {"crossings": 11},
+            {"failures": ["outside boundary"]},
+            {"canvas": {**clear["canvas"], "bottom": 2091}},
+            {"canvas": {**clear["canvas"], "right": 1891}},
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(
+                    self.layout.improves_layout(before, {**clear, **change})
+                )
+        second = {**clear, "canvas": before["canvas"]}
+        self.assertFalse(
+            self.layout.improves_layout(
+                {"failures": [], "pages": [before, second]},
+                {"failures": [], "pages": [clear, clear]},
+            )
+        )
+
+    def test_native_retry_blocks_changed_trust_crossings(self):
+        changed = {
+            "schemaVersion": 1,
+            "command": "diff",
+            "data": {
+                "added": [],
+                "removed": [],
+                "modified": [],
+                "crossings": [{"flowId": "F1"}],
+            },
+        }
+        with (
+            patch.object(
+                self.layout.subprocess,
+                "run",
+                side_effect=[
+                    subprocess.CompletedProcess([], 0, "", ""),
+                    subprocess.CompletedProcess([], 0, json.dumps(changed), ""),
+                ],
+            ),
+            patch.object(
+                self.layout.check_layout, "check", return_value={"failures": []}
+            ),
+            self.assertRaisesRegex(ValueError, "trust-boundary crossings"),
+        ):
+            self.layout.native_layout_report(
+                {},
+                Path("analysis.json"),
+                ["selected", "--"],
+                compare_to=Path("original.tm7"),
+            )
 
     def test_native_layout_selection_rejects_preview_winners_that_regress(self) -> None:
         baseline = {"name": "unseeded"}

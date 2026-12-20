@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,8 @@ from validate_analysis import (
 )
 
 ASPECT_CROSSING_WEIGHT = 10.0
+RECOVERY_RESTARTS = 8
+RECOVERY_SEED = 7
 
 
 def project_page(
@@ -340,45 +343,108 @@ def manifest_with_layout(
 
 
 def native_layout_report(
-    manifest: dict[str, Any], analysis: Path, invocation: list[str]
+    manifest: dict[str, Any],
+    analysis: Path,
+    invocation: list[str],
+    *,
+    model: Path | None = None,
+    compare_to: Path | None = None,
 ) -> dict[str, Any]:
     """Measure a disposable native artifact using the selected CLI, never a global fallback."""
-    with tempfile.TemporaryDirectory(prefix="tmforge-layout-") as temporary:
-        directory = Path(temporary).resolve()
-        source, model = directory / "model.tm.json", directory / "model.tm7"
-        write_sidecar(source, manifest)
+    if model is None:
+        with tempfile.TemporaryDirectory(prefix="tmforge-layout-") as temporary:
+            return native_layout_report(
+                manifest,
+                analysis,
+                invocation,
+                model=Path(temporary).resolve() / "model.tm7",
+                compare_to=compare_to,
+            )
+    source = model.with_suffix(".tm.json")
+    write_sidecar(source, manifest)
+
+    def run(verb: str, *args: str) -> str:
         try:
             result = subprocess.run(
-                [*invocation, "apply", str(source), "--out", str(model)],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=300,
+                [*invocation, verb, *args], capture_output=True, text=True, timeout=300
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ValueError(f"native layout evaluation failed: {exc}") from exc
-        if result.returncode != 0:
+        if result.returncode:
             raise ValueError(
-                f"native layout apply failed ({result.returncode}): {(result.stderr or result.stdout).strip()[-2000:]}"
+                f"native layout {verb} failed ({result.returncode}): {(result.stderr or result.stdout).strip()[-2000:]}"
             )
-        return check_layout.check(model, analysis)
+        return result.stdout
+
+    run("apply", str(source), "--out", str(model))
+    report = check_layout.check(model, analysis, tmforge=invocation)
+    if compare_to is not None and not report["failures"]:
+        diff = json.loads(run("diff", str(compare_to), str(model), "--json"))
+        data = diff.get("data") if isinstance(diff, dict) else None
+        fields = ("added", "removed", "modified", "crossings")
+        if (
+            not isinstance(data, dict)
+            or diff.get("command") != "diff"
+            or diff.get("schemaVersion") != 1
+            or not all(isinstance(data.get(key), list) for key in fields)
+        ):
+            raise ValueError("invalid native layout diff response")
+        if any(data[key] for key in fields):
+            raise ValueError("layout changed model content or trust-boundary crossings")
+    return report
 
 
-def native_layout_metrics(report: dict[str, Any]) -> tuple[float, ...]:
-    """Compare each page separately so a regression cannot hide behind another page."""
-    return tuple(
-        float(value)
-        for page in report.get("pages", [report])
-        for value in (
-            len(page["failures"]),
-            page["obstructedLabels"],
-            page["crossings"],
-            page["canvas"]["width"],
-            page["canvas"]["height"],
-            page["crossings"]
-            + ASPECT_CROSSING_WEIGHT * page.get("boundaryAspectExcess", 0.0),
-        )
-    )
+def has_label_collisions(report: dict[str, Any]) -> bool:
+    return bool(report.get("labelOverlaps") or report.get("obstructedLabels"))
+
+
+def improves_layout(baseline: dict[str, Any], candidate: dict[str, Any]) -> bool:
+    """Allow extra space only on pages whose saved labels become clear."""
+    original = baseline.get("pages", [baseline])
+    proposed = candidate.get("pages", [candidate])
+    if candidate["failures"] or len(original) != len(proposed):
+        return False
+    improved = False
+    for before, after in zip(original, proposed):
+        if after["failures"] or before.get("id") != after.get("id"):
+            return False
+        canvas = after["canvas"]
+        if (
+            canvas.get("right", canvas["width"]) > check_layout.MAX_CANVAS_X
+            or canvas.get("bottom", canvas["height"]) > check_layout.MAX_CANVAS_Y
+        ):
+            return False
+        cleared = has_label_collisions(before) and not has_label_collisions(after)
+
+        def metrics(page: dict[str, Any]) -> tuple[float, ...]:
+            return (
+                len(page["failures"]),
+                page.get("labelOverlaps", 0),
+                page["obstructedLabels"],
+                page.get("obstructedRoutes", 0),
+                page["crossings"],
+                page["crossings"]
+                + ASPECT_CROSSING_WEIGHT * page.get("boundaryAspectExcess", 0.0),
+                0 if cleared else page["canvas"]["width"],
+                0 if cleared else page["canvas"]["height"],
+            )
+
+        old, new = metrics(before), metrics(after)
+        if any(y > x for x, y in zip(old, new)):
+            return False
+        improved |= new != old
+    return improved
+
+
+def layout_summary(report: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "crossings": report["crossings"],
+        "labelOverlaps": report.get("labelOverlaps", 0),
+        "obstructedLabels": report["obstructedLabels"],
+        "obstructedRoutes": report.get("obstructedRoutes", 0),
+        "canvas": report["canvas"],
+        "maxBoundaryAspect": report.get("maxBoundaryAspect", 0.0),
+    }
 
 
 def select_native_layout(
@@ -386,44 +452,54 @@ def select_native_layout(
     restarted: dict[str, Any],
     analysis: Path,
     invocation: list[str],
+    *,
+    recover: Callable[[], dict[str, Any]] | None = None,
+    saved: Path | None = None,
 ) -> tuple[bool, dict[str, Any]]:
-    """Accept a restarted artifact only when its measured layout does not regress."""
-    baseline_report = native_layout_report(baseline, analysis, invocation)
-    restarted_report = (
-        native_layout_report(restarted, analysis, invocation)
-        if restarted != baseline
-        else baseline_report
-    )
-    baseline_metrics = native_layout_metrics(baseline_report)
-    restarted_metrics = native_layout_metrics(restarted_report)
-    improved = (
-        not restarted_report["failures"]
-        and len(baseline_metrics) == len(restarted_metrics)
-        and all(
-            after <= before
-            for before, after in zip(baseline_metrics, restarted_metrics)
+    """Measure the saved baseline before spending the optional recovery budget."""
+    with tempfile.TemporaryDirectory(prefix="tmforge-layout-") as temporary:
+        directory = Path(temporary).resolve()
+        original = saved or directory / "baseline.tm7"
+        baseline_report: dict[str, Any]
+        if saved is not None:
+            baseline_report = check_layout.check(saved, analysis, tmforge=invocation)
+        else:
+            baseline_report = native_layout_report(
+                baseline, analysis, invocation, model=original
+            )
+        attempted = False
+        if (
+            recover is not None
+            and not baseline_report["failures"]
+            and has_label_collisions(baseline_report)
+        ):
+            attempted = True
+            restarted = recover()
+        restarted_report = (
+            native_layout_report(
+                restarted,
+                analysis,
+                invocation,
+                model=directory / "restarted.tm7",
+                compare_to=original,
+            )
+            if restarted != baseline
+            else baseline_report
         )
-        and restarted_metrics != baseline_metrics
-    )
+    improved = improves_layout(baseline_report, restarted_report)
     selected = restarted_report if improved else baseline_report
-    if selected["failures"]:
+    failures = as_string_list(selected["failures"])
+    if failures is None or failures:
         raise ValueError(
-            "native layout check failed: " + "; ".join(selected["failures"])
+            "native layout check failed: "
+            + "; ".join(failures or ["invalid geometry report"])
         )
     return improved, {
         "selected": "restarted" if improved else "unseeded",
-        "unseeded": {
-            "crossings": baseline_report["crossings"],
-            "obstructedLabels": baseline_report["obstructedLabels"],
-            "canvas": baseline_report["canvas"],
-            "maxBoundaryAspect": baseline_report.get("maxBoundaryAspect", 0.0),
-        },
-        "restarted": {
-            "crossings": restarted_report["crossings"],
-            "obstructedLabels": restarted_report["obstructedLabels"],
-            "canvas": restarted_report["canvas"],
-            "maxBoundaryAspect": restarted_report.get("maxBoundaryAspect", 0.0),
-        },
+        "automaticRecovery": attempted,
+        "unseeded": layout_summary(baseline_report),
+        "restarted": layout_summary(restarted_report),
+        "warnings": selected.get("warnings", []),
     }
 
 
@@ -456,19 +532,23 @@ def main() -> int:
         "--strict", action="store_true", help="exit 1 when layout warnings remain"
     )
     parser.add_argument(
-        "--restarts",
-        type=int,
-        default=0,
-        help="additional seeded starting layouts (0 to 64)",
+        "--recover-from",
+        type=Path,
+        help="with --manifest, use the saved draft as the baseline for automatic label recovery",
     )
     parser.add_argument(
-        "--seed", type=int, default=0, help="seed for --restarts; fixed output per seed"
+        "--restarts",
+        type=int,
+        help="explicit restart budget (0 to 64); default: retry only a colliding manifest",
+    )
+    parser.add_argument(
+        "--seed", type=int, help="seed for --restarts; fixed output per seed"
     )
     parser.add_argument(
         "--tmforge", required=True, help="approved CLI command supporting layout --plan"
     )
     args = parser.parse_args()
-    if not 0 <= args.restarts <= 64:
+    if args.restarts is not None and not 0 <= args.restarts <= 64:
         parser.error("--restarts must be between 0 and 64")
     if args.out is not None and args.manifest is None:
         parser.error("--out requires --manifest")
@@ -476,35 +556,58 @@ def main() -> int:
         parser.error("--sync-review-context requires --manifest")
     if args.manifest is not None and args.page is not None:
         parser.error("--manifest refreshes all pages; --page is for layout previews")
+    if args.recover_from is not None and (
+        args.manifest is None or args.restarts is not None or args.sync_review_context
+    ):
+        parser.error(
+            "--recover-from requires --manifest without --restarts or --sync-review-context"
+        )
     try:
         invocation = shlex.split(args.tmforge)
+        if not invocation or not invocation[0]:
+            raise ValueError("--tmforge must not be empty")
         if args.out is not None:
-            require_distinct_output(args.out, (args.analysis,))
+            require_distinct_output(args.out, (args.analysis, args.recover_from))
         ledger = load_document(args.analysis)
         template = load_document(args.manifest) if args.manifest is not None else None
-        layouts, baseline_layouts = plan_pages(
-            ledger, invocation, args.restarts, args.seed, args.page
-        )
-        candidate = None
-        if template is not None:
-            candidate = manifest_with_layout(
-                ledger, template, layouts, sync_review_context=args.sync_review_context
+        layouts: list[dict[str, Any]] = []
+        baseline_layouts: list[dict[str, Any]] = []
+        if args.recover_from is None:
+            layouts, baseline_layouts = plan_pages(
+                ledger, invocation, args.restarts or 0, args.seed or 0, args.page
             )
-            baseline = (
-                manifest_with_layout(
+        candidate = None
+        native_warnings: list[str] = []
+        if template is not None:
+
+            def placed(pages: list[dict[str, Any]]) -> dict[str, Any]:
+                return manifest_with_layout(
                     ledger,
                     template,
-                    baseline_layouts,
+                    pages,
                     sync_review_context=args.sync_review_context,
                 )
-                if args.restarts
-                else candidate
-            )
+
+            def recover() -> dict[str, Any]:
+                nonlocal candidate, layouts
+                seed = RECOVERY_SEED if args.seed is None else args.seed
+                layouts, _ = plan_pages(ledger, invocation, RECOVERY_RESTARTS, seed)
+                candidate = placed(layouts)
+                return candidate
+
+            candidate = template if args.recover_from else placed(layouts)
+            baseline = placed(baseline_layouts) if args.restarts else candidate
             use_restarted, comparison = select_native_layout(
-                baseline, candidate, args.analysis, invocation
+                baseline,
+                candidate,
+                args.analysis,
+                invocation,
+                recover=recover if args.restarts is None else None,
+                saved=args.recover_from,
             )
             if not use_restarted:
                 candidate, layouts = baseline, baseline_layouts
+            native_warnings = comparison.pop("warnings", [])
             print(
                 "Native layout comparison: " + json.dumps(comparison, sort_keys=True),
                 file=sys.stderr,
@@ -527,13 +630,19 @@ def main() -> int:
             print(
                 f"predicted crossings: {layout['crossings']}, total edge length: {layout['length']:.0f}"
             )
+    for warning in native_warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
     for layout in layouts:
         prefix = f"{layout['id']}: {layout['name']}: " if ledger.get("pages") else ""
         for warning in layout["warnings"]:
             print(f"WARNING: {prefix}{warning}", file=sys.stderr)
-    if args.strict and any(layout["warnings"] for layout in layouts):
+    if args.strict and (
+        native_warnings or any(layout["warnings"] for layout in layouts)
+    ):
         return 1
     if candidate is not None and args.out is not None:
+        if args.recover_from and not use_restarted and args.out == args.manifest:
+            return 0
         try:
             write_sidecar(args.out, candidate)
         except (OSError, ValueError) as exc:

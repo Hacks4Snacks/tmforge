@@ -228,11 +228,11 @@ Consequences for authoring:
 - **Let tmforge place new labels, then verify.** CLI authoring and structural `.tm7` exports try to place new flow
   labels clear of shapes and other labels by adjusting curve handles. This is not a guarantee that every label fits.
   A straight-line preview collision can disappear in the generated artifact; do not change evidenced names or flows
-  merely to clear a prediction. The native artifact check, not preview `--strict`, is the delivery gate.
+  merely to clear a prediction. Inspect the saved artifact, not just preview warnings.
   Preserving native saves retain existing connector geometry unless edited; they do not automatically tidy the model.
-  Confirm the result with `tmforge layout --check <model> --json`; it exits non-zero while any label is still
-  covered. When the installed version has no `--check`, use
-  the layout checker provided by the loaded `strider-threat-modeling` skill instead.
+  `tmforge layout --check <model> --json` still exits `1` on overlaps. A valid `layout` response with
+  positive `data.labelOverlaps` and matching `data.overlaps` is a presentation warning for a draft.
+  Do not ignore an arbitrary nonzero exit, malformed output or failed structural check.
 - **Check the line as well as the label.** Neither a clear label nor a low connector-crossing count rules out a
   line through a resource. `apply` tries to route around unrelated components without moving the boxes.
   When available, inspect `data.obstructedRoutes` and `data.routeObstructions` in `layout --check --json`:
@@ -261,13 +261,12 @@ each page's alias-to-box map, geometry and warnings. A single unnamed page has `
 Manifest refresh refuses inventory, name or endpoint mismatches and preserves properties. With `--strict`,
 warnings leave an existing output untouched.
 
-Preview improvements can become worse native diagrams. With `--manifest` the adapter applies the candidate in a
-temporary directory. With `--restarts` it compares the unseeded and restarted candidates in temporary
-directories and uses the native layout checker. Restarted output must pass and improve without worsening crossings,
-label obstructions, width, height or the combined proportion/crossing cost on any page; otherwise the unseeded candidate
-is emitted. The checker reports each boundary's aspect ratio and per-page maxima; the comparison includes proportion
-metrics without weakening the existing routing guards. This is final-candidate comparison, not native scoring of every
-internal permutation, and does not replace visual review of captions and connector density.
+Use `--manifest` for automatic placement, not just preview boxes. After a temporary apply, label collisions
+trigger one native retry with eight restarts and seed 7. An explicit `--restarts` budget replaces that retry.
+The adapter compares the saved diagrams using the same CLI, including `diff --json` for structural and
+trust-crossing parity. A page may grow within canvas limits if it clears all label collisions. Crossings,
+route obstructions and combined proportion/crossing cost must not regress on any page. Do not manually
+cycle through seeds or rerun the assessment for cosmetic issues.
 
 When invoking layout via `rebuild_package.py --manifest-command`, that command runs in candidate staging cwd.
 Keep package input/output paths relative (for example `--manifest model.tm.json --out model.tm.json`); absolute
@@ -292,9 +291,9 @@ Carry geometry in the manifest, where it is reviewable and reproducible. Use `x`
 `position` rather than silently ignoring them. Older binaries can differ, so verify serialized placement.
 Resolve the layout generator and checker from the
 loaded `strider-threat-modeling` skill's bundled resources. Use the generator to derive geometry from the ledger and
-the checker to confirm the result: it fails a diagram whose
-canvas runs past the tool's limit or whose flow label is completely hidden behind a shape, and warns for every label
-printed over something. The unified package verifier runs the same checker.
+the checker to confirm the result. Canvas overflow, overlapping shapes and false trust membership fail.
+The unified verifier reports residual label collisions, hidden labels and obstructed routes as draft
+warnings. Keep the valid draft and its diagram together; report readability separately from lifecycle approval.
 
 If a full re-layout is genuinely unavoidable, compare rendered membership and analyzer crossings before and after and
 reject any semantic change.
@@ -462,7 +461,6 @@ exception to explicit user approval and local security policy. Never clear attri
   references with the final topology.
 - **Rendering is visually compressed**: use semantic inventories and properties as the correctness source; rendering
   is a topology sanity check.
-- **The model is unreadable in the Microsoft Threat Modeling Tool**: run `tmforge layout --check <model> --json` and
-  the page-aware layout checker. Use labels-only placement for collisions on correctly placed shapes; regenerate
-  candidate geometry with the collision-aware generator when shape slots need adjustment. It wraps wide columns;
-  declared pages provide independent canvases. Shorten only genuinely verbose labels, never past their meaning.
+- **The model is unreadable in the Microsoft Threat Modeling Tool**: inspect `tmforge layout --check <model> --json`
+  and the page-aware layout checker. Use automatic manifest recovery for generated geometry. For hand-placed
+  shapes, try `--labels` on a copy and keep it only if it improves the saved result without a semantic change.

@@ -1982,6 +1982,93 @@ class WrapperIntegrationTests(unittest.TestCase):
                     self.assertEqual(len(candidates), 1)
                     self.assertFalse(candidates[0].exists())
 
+    def test_draft_layout_retries_once_and_retains_warning_only_models(self):
+        script = PLUGIN / "skills/strider-threat-modeling/scripts/rebuild_package.py"
+        rebuild = load_script("plugin_draft_recovery_test", script)
+        cli = ["dotnet", "/chosen path/tmforge.dll"]
+        ledger = (script.parent.parent / "assets/analysis.example.json").read_bytes()
+        for mode in ("cleared", "remaining", "unchanged", "existing", "failure"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                package = Path(directory).resolve()
+                model, manifest = package / "model.tm7", package / "model.tm.json"
+                (package / "analysis.json").write_bytes(ledger)
+                manifest.write_text("original")
+                if mode == "existing":
+                    model.write_text("owned")
+                calls = []
+
+                def run(command, cwd=None, descriptor=None):
+                    if command[:3] == [*cli, "apply"]:
+                        calls.append("apply")
+                        self.assertEqual(
+                            command[-2:], ["--workflow-ledger", "analysis.json"]
+                        )
+                        (cwd / model.name).write_text((cwd / manifest.name).read_text())
+                    elif Path(command[1]).name == "check_layout.py":
+                        calls.append("check")
+                        self.assertEqual(
+                            shlex.split(command[command.index("--tmforge") + 1]), cli
+                        )
+                        if mode == "failure" and calls.count("check") == 2:
+                            return 1, "element outside boundary"
+                        clear = mode == "cleared" and calls.count("check") == 2
+                        return 0, json.dumps(
+                            {
+                                "labelOverlaps": 0 if clear else 2,
+                                "warnings": [] if clear else ["two label overlaps"],
+                            }
+                        )
+                    elif Path(command[1]).name == "layout.py":
+                        calls.append("recover")
+                        self.assertNotEqual(cwd, package)
+                        self.assertEqual(
+                            command[command.index("--recover-from") + 1], model.name
+                        )
+                        self.assertEqual(
+                            shlex.split(command[command.index("--tmforge") + 1]), cli
+                        )
+                        if mode != "unchanged":
+                            (cwd / manifest.name).write_text("restarted")
+                    return 0, "{}"
+
+                output = io.StringIO()
+                with (
+                    patch.object(
+                        sys,
+                        "argv",
+                        [
+                            str(script),
+                            str(package),
+                            "--tmforge",
+                            shlex.join(cli),
+                            "--json",
+                        ],
+                    ),
+                    patch.object(rebuild, "run", side_effect=run),
+                    redirect_stdout(output),
+                ):
+                    self.assertEqual(rebuild.main(), int(mode == "failure"))
+                result = json.loads(output.getvalue())
+                self.assertEqual(calls.count("recover"), int(mode != "existing"))
+                if mode == "failure":
+                    self.assertEqual(result["failedStep"], "layout")
+                    self.assertFalse(model.exists())
+                    self.assertEqual(manifest.read_text(), "original")
+                    continue
+                self.assertTrue(result["valid"])
+                step = next(s for s in result["steps"] if s["step"] == "layout")
+                self.assertEqual(
+                    step["status"], "pass" if mode == "cleared" else "warning"
+                )
+                if mode != "cleared":
+                    self.assertIn("two label overlaps", step["detail"])
+                expected = (
+                    "restarted" if mode in ("cleared", "remaining") else "original"
+                )
+                self.assertEqual(manifest.read_text(), expected)
+                self.assertEqual(model.read_text(), expected)
+                self.assertEqual((package / "analysis.json").read_bytes(), ledger)
+
     def test_failed_layout_preserves_owned_model(self):
         script = (
             PLUGIN

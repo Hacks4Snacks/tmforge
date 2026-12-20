@@ -370,6 +370,9 @@ def rebuild(
                     model.name,
                     "--analysis",
                     ledger.name,
+                    "--tmforge",
+                    shlex.join(tmforge or []),
+                    "--json",
                 ]
                 if model_steps
                 else None
@@ -413,6 +416,20 @@ def rebuild(
         verify += ["--tmforge", shlex.join(tmforge)]
     steps.append(("package", verify, package))
 
+    def read(name: str) -> bytes | None:
+        return (
+            directory.read(name)
+            if directory is not None
+            else artifact_bytes(package / name)
+        )
+
+    def execute(command: list[str], cwd: Path | None) -> tuple[int, str]:
+        if directory is not None:
+            directory.check_identity()
+            return run(command, cwd, descriptor=directory.descriptor)
+        return run(command, cwd)
+
+    retry_apply: list[str] | None = None
     for name, command, cwd in steps:
         if command is None:
             results.append({"step": name, "status": "skipped"})
@@ -424,11 +441,7 @@ def rebuild(
             directory.check_identity()
         if name in {"apply", "layout", "suppressions"}:
             input_name = manifest.name if name == "apply" else model.name
-            content = (
-                directory.read(input_name)
-                if directory is not None
-                else artifact_bytes(package / input_name)
-            )
+            content = read(input_name)
             if content is None:
                 option = "--manifest" if name == "apply" else "--model"
                 results.append(
@@ -442,41 +455,31 @@ def rebuild(
                 failed = name
                 continue
         if name in {"apply", "suppressions"}:
-            validated = (
-                directory.read(ledger.name)
-                if directory is not None
-                else artifact_bytes(ledger)
-            )
+            validated = read(ledger.name)
             document = json.loads(validated) if validated else {}
             if name == "apply" and document.get("workflowPaths"):
                 command = [*command, "--workflow-ledger", ledger.name]
+            # A manifest generator owns its own retry budget. Never rearrange
+            # an existing model during a plain rebuild of its authored boxes.
+            if (
+                name == "apply"
+                and not args.manifest_command
+                and native_model_action(document) == "create"
+                and document["scope"].get("lifecycle") == "draft"
+                and read(model.name) is None
+            ):
+                retry_apply = command
             if name == "suppressions" and document.get("labelStyle") == "name":
                 command = [*command, "--label-style", "name"]
         manifest_before = None
         ledger_before = None
         if name == "manifest":
-            ledger_before = (
-                directory.read(ledger.name)
-                if directory is not None
-                else artifact_bytes(ledger)
-            )
-            manifest_before = (
-                directory.read(manifest.name)
-                if directory is not None
-                else artifact_bytes(manifest)
-            )
-        code, output = (
-            run(command, cwd, descriptor=directory.descriptor)
-            if directory is not None
-            else run(command, cwd)
-        )
+            ledger_before = read(ledger.name)
+            manifest_before = read(manifest.name)
+        code, output = execute(command, cwd)
         entry: dict[str, object] = {"step": name}
         if name == "manifest" and code == 0:
-            manifest_after = (
-                directory.read(manifest.name)
-                if directory is not None
-                else artifact_bytes(manifest)
-            )
+            manifest_after = read(manifest.name)
             entry["cwd"] = str(package)
             entry["beforeSha256"] = (
                 hashlib.sha256(manifest_before).hexdigest()
@@ -496,23 +499,70 @@ def rebuild(
             elif manifest_before == manifest_after:
                 entry["changed"] = False
                 if not args.allow_unchanged_manifest:
-                    code, output = 1, (
-                        f"Manifest command left {manifest.name!r} unchanged in candidate cwd {package}. "
-                        "Check its output path; use --allow-unchanged-manifest only for an intentional no-op rebuild."
+                    code, output = (
+                        1,
+                        (
+                            f"Manifest command left {manifest.name!r} unchanged in candidate cwd {package}. "
+                            "Check its output path; use --allow-unchanged-manifest only for an intentional no-op rebuild."
+                        ),
                     )
             else:
                 entry["changed"] = True
-            ledger_after = (
-                directory.read(ledger.name)
-                if directory is not None
-                else artifact_bytes(ledger)
-            )
+            ledger_after = read(ledger.name)
             if ledger_after != ledger_before:
-                code, output = 1, (
-                    f"Manifest command changed staged ledger {ledger.name!r}. "
-                    "Regenerate the ledger before invoking rebuild_package.py; manifest generation may only consume it."
+                code, output = (
+                    1,
+                    (
+                        f"Manifest command changed staged ledger {ledger.name!r}. "
+                        "Regenerate the ledger before invoking rebuild_package.py; manifest generation may only consume it."
+                    ),
                 )
-        status = "pass" if code == 0 else "fail"
+        if name == "layout" and code == 0:
+            report = json.loads(output)
+            if retry_apply and (
+                report.get("labelOverlaps") or report.get("obstructedLabels")
+            ):
+                manifest_before = read(manifest.name)
+                ledger_before = read(ledger.name)
+                code, output = execute(
+                    [
+                        sys.executable,
+                        str(SCRIPTS / "layout.py"),
+                        ledger.name,
+                        "--manifest",
+                        manifest.name,
+                        "--out",
+                        manifest.name,
+                        "--recover-from",
+                        model.name,
+                        "--tmforge",
+                        shlex.join(tmforge or []),
+                    ],
+                    cwd,
+                )
+                if read(ledger.name) != ledger_before:
+                    code, output = 1, "Layout recovery changed the staged ledger."
+                if code == 0 and read(manifest.name) != manifest_before:
+                    entry["recovery"] = "restarted"
+                    code, output = execute(retry_apply, cwd)
+                    if code == 0:
+                        code, output = execute(command, cwd)
+                        if code == 0:
+                            report = json.loads(output)
+                elif code == 0:
+                    entry["recovery"] = "retained"
+            if code == 0:
+                for field in (
+                    "labelOverlaps",
+                    "obstructedLabels",
+                    "obstructedRoutes",
+                    "warnings",
+                ):
+                    if field in report:
+                        entry[field] = report[field]
+                if report.get("warnings"):
+                    entry["detail"] = "; ".join(report["warnings"])
+        status = "fail" if code else "warning" if entry.get("warnings") else "pass"
         entry["status"] = status
         if status == "fail":
             entry["detail"] = output[-2000:]

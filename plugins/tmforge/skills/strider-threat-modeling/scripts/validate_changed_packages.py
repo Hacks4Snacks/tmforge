@@ -379,8 +379,8 @@ def validate_paths(
         sidecars = sum(
             artifact.name.endswith(".tm.suppressions.json") for artifact in artifacts
         )
-        # Version, then nine native checks, at most one bulk readback and sidecar checks.
-        deadline = 30 + timeout * (1 + models * (10 + sidecars))
+        # Version, nine native checks, one bulk readback, one shared page-layout budget and sidecars.
+        deadline = 30 + timeout * (1 + models * (11 + sidecars))
         try:
             result = subprocess.run(
                 command,

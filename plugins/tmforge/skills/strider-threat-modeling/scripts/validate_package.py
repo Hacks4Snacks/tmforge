@@ -782,7 +782,12 @@ def suppression_checks(
     return checks
 
 
-def layout_check(model: Path, ledger_path: Path | None) -> Check:
+def layout_check(
+    model: Path,
+    ledger_path: Path | None,
+    invocation: list[str] | None = None,
+    timeout: int = 60,
+) -> Check:
     """Fail when the diagram misplaces a shape, warn when it is hard to read.
 
     Boundary containment is a trust claim readers act on, so an element drawn outside its
@@ -791,7 +796,9 @@ def layout_check(model: Path, ledger_path: Path | None) -> Check:
     """
     name = f"layout.{model.name}"
     try:
-        report = check_layout.check(model, ledger_path)
+        report = check_layout.check(
+            model, ledger_path, tmforge=invocation, timeout=timeout
+        )
     except ET.ParseError as exc:
         # Model validity is already asserted by the tmforge open check; this check has an
         # opinion only when there is a readable diagram to have an opinion about.
@@ -948,6 +955,7 @@ def verify_package(
             stdout, failure = run_process(invocation + ["--version"], {0}, timeout)
             if failure is not None:
                 checks.append(make_check("tmforge.available", "fail", failure))
+                invocation = None
             else:
                 checks.append(
                     make_check(
@@ -981,7 +989,7 @@ def verify_package(
         if document is not None and ledger_valid:
             checks.append(model_inventory_check(document, inventories))
         for model in model_paths:
-            checks.append(layout_check(model, ledger_path))
+            checks.append(layout_check(model, ledger_path, invocation, timeout))
     else:
         action = native_model_action(document)
         checks.append(

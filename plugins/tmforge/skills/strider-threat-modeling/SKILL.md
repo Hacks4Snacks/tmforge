@@ -291,6 +291,17 @@ a threat from any origin may be `open`, `mitigated`, `accepted`, `transferred`, 
 Required coverage targets are every material element and every material flow that crosses a trust boundary. Evaluate
 all six STRIDE categories for each target in fixed order.
 
+**Assess every target; write shared reasoning once.** Before drafting prose for a category, group targets
+where the same rationale and evidence support the same disposition, or the same unknown decides it.
+Split out exceptions before writing. Do not repeat a rationale just to name a different target.
+Group the reasoning, not the components, flows, findings or risk scores.
+
+In `work.json`, [record applicable groups with their findings](./references/authoring.md#record-applicable-coverage-once).
+Prefer one inline entry for the whole finding when justified, or disjoint `targetIds` subsets otherwise.
+Keep other decisions in top-level `coverage`. Declare each target/category pair exactly once.
+After each batch, use `--progress` to find missing findings, conflicts, incomplete support and guarantee links.
+A recorded disposition alone does not mean the assessment is complete.
+
 Each coverage cell must be exactly one of:
 
 - `applicable`: references one or more threat IDs for the same target and category;
@@ -377,8 +388,9 @@ for this step. Use a supplied independent reconstruction or obtain one only on r
   `not-applicable` rationale, crossing exemption, and element or flow that rests on documentation alone. Judge
   each claim from what is there, not from memory.
 
-In both, check what each cited source actually establishes. Revisit unmapped source items, guarantees without
-findings, unresolved cells, nested memberships and each effective trust crossing. Challenge
+In both, check what each cited source actually establishes. For each shared decision, verify that its
+reason and citations hold for every member, not just a representative. Revisit unmapped source items,
+guarantees without findings, unresolved cells, nested memberships and each effective trust crossing. Challenge
 [unsupported inferences](./references/authoring.md#unsupported-inferences), duplicate claims, unproven control
 credit and inconsistent scores. Record discrepancies by target or finding ID, source locator and reason.
 
@@ -425,6 +437,11 @@ For every retained package run [validate_package.py](./scripts/validate_package.
 `--candidate` and `--final` byte equivalence. After all edits run
 [validate_changed_packages.py](./scripts/validate_changed_packages.py) `verify` against the pre-edit snapshot.
 Use the same approved CLI throughout. Do not report success with a failed check or missing required `.tm7`.
+
+For automatic geometry use [manifest layout and recovery](./references/packages.md#layout-and-rebuilds).
+After bounded recovery, deliver a valid draft **with** its `.tm7` and disclose remaining presentation
+warnings. Label overlaps alone are not grounds to withhold it. Never waive semantic or structural
+checks, change the assessment to fit the canvas, or treat a draft as visually verified.
 
 Run compatible local formatting and stricter package gates when discovered. If a required validator cannot run,
 report the artifact as `unvalidated`; do not silently substitute a weaker verdict.

@@ -18,16 +18,28 @@ architecture document.
    as you find them. Leave unfinished mappings absent rather than inventing exclusions or unknowns.
 2. Save the architecture as each path is traced. Reconcile the inventory, placements, handoffs and guarantees
    before assessing threats. Assign stable IDs to the sorted inventory; never renumber an established ID.
-3. Record findings and coverage in batches. On resume, confirm the source revisions still match. Revisit
-   changed evidence and dependent decisions. This does not replace the final review against original sources.
+3. Group decisions by their supporting evidence before writing rationales. Record findings and their
+   applicable coverage together. Check progress after each batch. On resume, confirm the source revisions
+   still match and revisit affected decisions. This does not replace the final review against original sources.
 
 ```bash
 python3 <skill-directory>/scripts/validate_analysis.py <work.json> --progress
 ```
 
-This read-only summary lists missing sections, unmapped source items, unassessed guarantees and missing
-dispositions by target (`"F1": "TR"` means Tampering and Repudiation still need decisions). Recorded
-`unresolved` cells are counted separately. This is a work list, **not** validation.
+This read-only work list is **not** validation. `coverageCounts.recorded` counts distinct required cells
+with a disposition, not completed assessments. The following lists use target IDs and STRIDE letters
+(`"F1": "TR"` means Tampering and Repudiation on F1). A cell can have more than one issue.
+
+- `missingCoverage`: no disposition. `missingFindings`: applicable but no linked finding matches both
+  target and category. Finish the finding or reassess the decision; never invent a finding to clear the list.
+- `conflictingCoverage`: duplicate or out-of-scope cells, mismatched finding links, or findings contradicting
+  a `not-applicable` or `unresolved` decision.
+- `incompleteCoverage`: missing rationale, missing or unknown evidence, or an unresolved question without
+  a decision for this category. Recorded unknowns still count in `unresolvedCoverageCount`.
+
+Check `missingSections`, `unmappedInventory` and `unassessedGuarantees` too. `guaranteeIssues` explains
+missing or invalid finding links by guarantee ID. Record `threatIds` explicitly on each guarantee, or
+`[]` with a rationale. A shared target alone does not establish that a finding affects a guarantee.
 
 Use the ledger fields in `work.json`, omitting mechanical values:
 
@@ -35,12 +47,59 @@ Use the ledger fields in `work.json`, omitting mechanical values:
   `operations`, give each step's `flowId` and omit the duplicate `flowIds` list.
 - Give each finding's ID, category, targets, likelihood and impact. Omit `area`, `score`, `level` and the
   top-level `summary`. Assembly sorts ID collections without assigning IDs or changing path or page order.
-- Decide each coverage cell explicitly. Omit `coverage[].threatIds`: an `applicable` cell gets all matching
-  findings for that target and category; other cells get `[]`. **Author guarantee links separately.**
-  Shared targets alone do not establish which guarantee a finding affects.
+- Decide every coverage cell explicitly. Omit `coverage[].threatIds`: assembly links all matching findings
+  separately for each target and category; other dispositions get `[]`.
 
-Only in the working copy, use `targetIds` instead of `targetId` when all named targets share the same
-question or the same rationale and evidence for **one** category. For example:
+### Record applicable coverage once
+
+For each category, look for a shared security argument before drafting individual rationales.
+Check each member: **would the same reason and cited evidence justify this decision for that target alone?**
+Split where the principal, asset, trust crossing, preconditions, controls or impact change the argument.
+Shared endpoints or a shared finding ID are not proof. Do not pool unrelated citations to make a group fit.
+Use a single-target entry when its reasoning or evidence is unique. There is no grouping quota.
+
+Only in `work.json`, a finding can carry a `coverage` array. Each entry explicitly declares **applicable**
+for that finding's category. Prefer one entry without `targetIds` when all finding targets require coverage
+and pass the check above. Give the rationale and its own `evidenceIds`, even when they match the finding's
+evidence. For example (other required finding fields omitted):
+
+```json
+{
+  "id": "EXAMPLEREQUE-T-001", "category": "T", "targetIds": ["F1", "P1"],
+  "evidenceIds": ["E001", "E002"],
+  "coverage": [
+    {"rationale": "Changes to the request in transit alter the values the handler consumes.", "evidenceIds": ["E001", "E002"]}
+  ]
+}
+```
+
+Declare each cell **once**, even if several findings match. Another tampering finding on P1 alone needs
+no second decision for P1. Assembly links both findings to P1 and only the first to F1.
+
+When an exception exists, use **disjoint, non-empty subsets** of the finding's `targetIds`. Do not write
+an all-target entry plus an override. For example, a quantity-integrity finding names F1, F2 and F3.
+Create and amend share a request contract; batch import requires separate evidence:
+
+```json
+{
+  "id": "ORDERS-T-001", "category": "T", "targetIds": ["F1", "F2", "F3"],
+  "evidenceIds": ["E001", "E004"],
+  "coverage": [
+    {"targetIds": ["F1", "F2"], "rationale": "Create and amend both take the order quantity from the same caller-controlled request field.", "evidenceIds": ["E001"]},
+    {"targetIds": ["F3"], "rationale": "Import takes the quantity from a batch row, so modifying that column changes the submitted order.", "evidenceIds": ["E004"]}
+  ]
+}
+```
+
+A finding without `coverage` does not decide any cell. Assembly removes the nested entries from findings
+and writes the normal top-level `coverage` matrix to `analysis.json`.
+
+### Other decisions and assembly
+
+Keep `not-applicable` and `unresolved` decisions in top-level `coverage`. Prefer `targetIds` for a
+shared evidence-backed exclusion or one `unknownId` that decides the **same category** for every member.
+Use `targetId` for an exception. Top-level applicable groups also work when no single finding names
+the whole group or when retaining existing decisions. For example, one shared question:
 
 ```json
 {"targetIds":["F1","P1"],"category":"S","disposition":"unresolved","unknownId":"U001"}

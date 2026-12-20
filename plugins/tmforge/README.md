@@ -3,6 +3,22 @@
 Use **Strider** in Copilot to create, verify or update a STRIDE threat model from code and configuration.
 New models include a `.tm7` diagram and a Markdown report by default.
 
+## Review the generated model
+
+We recommend **TMForge Studio** to open, review, and edit the generated `.tm7` diagram.
+
+- **Browser:** [Open TMForge Studio](https://hacks4snacks.github.io/tmforge/) and choose **Open File**.
+  The public demo processes the model in your browser.
+- **VS Code:** Install the [Threat Model Forge extension](https://marketplace.visualstudio.com/items?itemName=hacks4snacks.tmforge)
+  (`hacks4snacks.tmforge`) and open the `.tm7` in a trusted workspace. If it opens as text, run
+  **Threat Model Forge: Open Studio**.
+
+Use **Workflows** to play declared paths and inspect trust boundary crossings. Choose **Analyze**
+to review rule findings alongside Strider's assessment in `threat-model.md`.
+
+For a manifest-backed model, try edits on a copy. Rebuilding can overwrite changes made only to the
+`.tm7`. Ask Strider to apply lasting changes to the ledger and manifest and regenerate the package.
+
 ## Included
 
 | Component | Purpose |
@@ -82,8 +98,10 @@ A flow is one architectural handoff. Equivalent operations can reuse it. Paralle
 review, not consolidation: identical STRIDE decisions do not make different transfers equivalent.
 A boundary whose members all belong to another is drawn inside it, on any axis. The layout reports any
 membership it cannot draw and never leaves a boundary empty. Both initial layout and previews require a
-tmforge CLI with `layout --plan`. The Python adapter maps evidence-backed membership to the engine and
-checks the resulting manifest; it does not run a second placement algorithm.
+tmforge CLI with `layout --plan`. For generated manifests Strider checks the saved `.tm7` and automatically
+retries colliding labels once using eight seeded native layouts. It can use more canvas space to clear
+labels without changing trust crossings. Remaining presentation issues are warnings: a structurally valid
+draft keeps its `.tm7`. Semantic, geometry-limit and tool failures still block publication.
 
 ## CLI setup for diagrams
 
@@ -111,8 +129,11 @@ It asks for a path or excerpt and offers to continue without it. Decline or requ
 the question explicit. A reference alone never grants access.
 
 Strider [saves work incrementally](skills/strider-threat-modeling/references/authoring.md#work-incrementally)
-outside the package. Python derives crossings, coverage links and risk arithmetic from the recorded decisions.
-The working copy stays private. Only the structurally validated `analysis.json` goes into the package.
+outside the package. It assesses every required target but writes one decision per category for targets
+that share the same reasoning and evidence. Exceptions stay explicit. `--progress` distinguishes
+missing decisions from missing findings, conflicting coverage and incomplete guarantee links. `--assemble`
+derives crossings, links findings per target and category, and calculates risk scores. Only the structurally
+validated `analysis.json` goes into the package.
 
 Strider reconciles the source inventory with the architecture, establishes trust tiers and security guarantees,
 then traces normal workflows before STRIDE assessment. An `unresolved` cell waits on a named evidence

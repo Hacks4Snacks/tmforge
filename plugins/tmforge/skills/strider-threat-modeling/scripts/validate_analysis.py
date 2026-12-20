@@ -284,6 +284,31 @@ def threats_by_cell(threats: Iterable[JsonObject]) -> dict[tuple[str, str], list
     return claimed
 
 
+def guarantee_mapping_errors(
+    guarantee: JsonObject, threat_index: dict[str, JsonObject]
+) -> list[str]:
+    """Check authored guarantee links, never infer a link from shared targets."""
+    refs = as_string_list(guarantee.get("threatIds"))
+    if refs is None:
+        return ["supply threatIds, or [] and a rationale for no finding"]
+    rationale = guarantee.get("rationale")
+    if not refs and not (isinstance(rationale, str) and rationale.strip()):
+        return ["supply a rationale when threatIds is empty"]
+    targets = set(as_string_list(guarantee.get("targetIds")) or [])
+    errors = []
+    if not targets:
+        errors.append("supply targetIds")
+    if len(refs) != len(set(refs)):
+        errors.append("threatIds contains duplicates")
+    for ref in refs:
+        threat = threat_index.get(ref)
+        if threat is None:
+            errors.append(f"unknown threat id {ref!r}")
+        elif targets.isdisjoint(as_string_list(threat.get("targetIds")) or []):
+            errors.append(f"{ref} has no target in common with this guarantee")
+    return errors
+
+
 def check_coverage_threat_agreement(
     coverage: list[JsonObject],
     threat_index: dict[str, JsonObject],
@@ -1498,13 +1523,9 @@ def validate_document(document: object) -> list[str]:
 
     for guarantee_id, guarantee in guarantees.items():
         owner = f"guarantees.{guarantee_id}"
-        targets = check_source_targets(owner, guarantee)
-        for ref in as_string_list(guarantee.get("threatIds")) or []:
-            threat = threat_index.get(ref)
-            if threat is None:
-                error(f"{owner}: unknown threat id {ref!r}")
-            elif targets.isdisjoint(as_string_list(threat.get("targetIds")) or []):
-                error(f"{owner}: {ref} has no target in common with this guarantee")
+        check_source_targets(owner, guarantee)
+        for problem in guarantee_mapping_errors(guarantee, threat_index):
+            error(f"{owner}: {problem}")
 
     paths = as_object_list(root["workflowPaths"]) or []
     path_names = [path.get("name") for path in paths]
@@ -1938,6 +1959,30 @@ def load_document(path: Path) -> JsonObject:
     return document
 
 
+def pop_finding_coverage(threat: JsonObject) -> list[JsonObject]:
+    """Unpack explicit applicable decisions from a working-copy finding."""
+    owner = f"threats.{threat.get('id')}.coverage"
+    rows = as_object_list(threat.pop("coverage"))
+    if not rows:
+        raise ValueError(f"{owner}: expected a non-empty array of decisions")
+    targets = as_string_list(threat.get("targetIds")) or []
+    for index, row in enumerate(rows):
+        extra = sorted(row.keys() - {"targetIds", "rationale", "evidenceIds"})
+        if extra:
+            raise ValueError(f"{owner}[{index}]: unsupported fields {extra}")
+        selected = as_string_list(row.get("targetIds", targets))
+        if not selected or not set(selected).issubset(targets):
+            raise ValueError(
+                f"{owner}[{index}]: targetIds must be a non-empty subset of the finding's targets"
+            )
+        row.update(
+            targetIds=selected,
+            category=threat.get("category"),
+            disposition="applicable",
+        )
+    return rows
+
+
 def expand_coverage(
     decisions: list[JsonObject], threats: list[JsonObject]
 ) -> list[JsonObject]:
@@ -2000,7 +2045,10 @@ def assemble_document(work: JsonObject) -> JsonObject:
             path.setdefault("flowIds", [step.get("flowId") for step in operations])
 
     threats = as_object_list(document.get("threats")) or []
+    inline: list[JsonObject] = []
     for threat in threats:
+        if "coverage" in threat:
+            inline.extend(pop_finding_coverage(threat))
         identifier = THREAT_ID_RE.fullmatch(str(threat.get("id")))
         if identifier:
             threat.setdefault("area", identifier.group(1))
@@ -2012,24 +2060,113 @@ def assemble_document(work: JsonObject) -> JsonObject:
     summary = as_object(document.setdefault("summary", {}))
     if summary is not None:
         summary.setdefault("riskCounts", risk_counts(threats))
-    decisions = as_object_list(document.get("coverage"))
-    if decisions is not None:
-        document["coverage"] = expand_coverage(decisions, threats)
+    decisions = as_object_list(document.get("coverage", []))
+    if decisions is not None and ("coverage" in document or inline):
+        # One decision per cell, but any number of findings can contribute links.
+        document["coverage"] = expand_coverage(decisions + inline, threats)
     return document
+
+
+def categories_by_target(cells: set[tuple[str, str]]) -> dict[str, str]:
+    """Keep a large work list compact and in the same order as the ledger."""
+    result: dict[str, str] = {}
+    for target, category in sorted(
+        cells, key=lambda pair: (natural_key(pair[0]), CATEGORY_ORDER[pair[1]])
+    ):
+        result[target] = result.get(target, "") + category
+    return result
+
+
+def coverage_progress(document: JsonObject) -> JsonObject:
+    """Distinguish missing decisions from gaps in the links supporting them."""
+    required = {
+        (target, category)
+        for target in coverage_targets(document)
+        for category in CATEGORIES
+    }
+    claimed = threats_by_cell(as_object_list(document.get("threats")) or [])
+    evidence = {
+        item["id"]
+        for item in as_object_list(document.get("evidence")) or []
+        if isinstance(item.get("id"), str)
+    }
+    questions = {
+        str(item.get("id")): item
+        for item in as_object_list(document.get("assumptions")) or []
+        if item.get("kind") == "unknown"
+    }
+    recorded: set[tuple[str, str]] = set()
+    missing_findings: set[tuple[str, str]] = set()
+    conflicts: set[tuple[str, str]] = set()
+    incomplete: set[tuple[str, str]] = set()
+    for cell in as_object_list(document.get("coverage")) or []:
+        category = str(cell.get("category"))
+        key = (str(cell.get("targetId")), category)
+        disposition = cell.get("disposition")
+        if category not in CATEGORIES or disposition not in (
+            "applicable",
+            "not-applicable",
+            "unresolved",
+        ):
+            continue
+        if key in recorded or key not in required:
+            conflicts.add(key)
+        recorded.add(key)
+        matches = set(claimed.get(key, []))
+        refs = set(as_string_list(cell.get("threatIds")) or [])
+        if disposition == "applicable":
+            if not matches.intersection(refs):
+                missing_findings.add(key)
+            if refs - matches:
+                conflicts.add(key)
+        elif matches or refs:
+            conflicts.add(key)
+
+        if disposition == "unresolved":
+            support = questions.get(str(cell.get("unknownId")), {})
+            rationale = (as_object(support.get("decides")) or {}).get(category)
+        else:
+            support = cell
+            rationale = cell.get("rationale")
+        sources = as_string_list(support.get("evidenceIds"))
+        if (
+            not isinstance(rationale, str)
+            or not rationale.strip()
+            or not sources
+            or not evidence.issuperset(sources)
+        ):
+            incomplete.add(key)
+
+    missing = required - recorded
+    return {
+        "coverageCounts": {
+            "required": len(required),
+            "recorded": len(recorded & required),
+            "missing": len(missing),
+            "missingFindings": len(missing_findings),
+            "conflicting": len(conflicts),
+            "incomplete": len(incomplete),
+        },
+        "missingCoverage": categories_by_target(missing),
+        "missingFindings": categories_by_target(missing_findings),
+        "conflictingCoverage": categories_by_target(conflicts),
+        "incompleteCoverage": categories_by_target(incomplete),
+        "unresolvedCoverageCount": unresolved_count(document),
+    }
 
 
 def authoring_progress(document: JsonObject) -> JsonObject:
     """Report unfinished work without treating an intermediate copy as a valid ledger."""
-    recorded = {
-        (str(cell.get("targetId")), str(cell.get("category")))
-        for cell in as_object_list(document.get("coverage")) or []
-        if cell.get("disposition") in ("applicable", "not-applicable", "unresolved")
+    threats = {
+        str(item["id"]): item
+        for item in as_object_list(document.get("threats")) or []
+        if isinstance(item.get("id"), str)
     }
-    remaining = {}
-    for target in sorted(coverage_targets(document), key=natural_key):
-        missing = [key for key in CATEGORIES if (target, key) not in recorded]
-        if missing:
-            remaining[target] = "".join(missing)
+    guarantee_issues = {
+        str(item.get("id", f"guarantees[{index}]")): issues
+        for index, item in enumerate(as_object_list(document.get("guarantees")) or [])
+        if (issues := guarantee_mapping_errors(item, threats))
+    }
     required = as_string_list(analysis_schema()["required"]) or []
     return {
         "stage": "work-in-progress",
@@ -2044,13 +2181,9 @@ def authoring_progress(document: JsonObject) -> JsonObject:
             for item in as_object_list(document.get("inventory")) or []
             if not any(item.get(key) for key in ("targetIds", "excluded", "unknownId"))
         ],
-        "unassessedGuarantees": [
-            item.get("id")
-            for item in as_object_list(document.get("guarantees")) or []
-            if not item.get("threatIds") and not item.get("rationale")
-        ],
-        "missingCoverage": remaining,
-        "unresolvedCoverageCount": unresolved_count(document),
+        "unassessedGuarantees": list(guarantee_issues),
+        "guaranteeIssues": guarantee_issues,
+        **coverage_progress(document),
     }
 
 
@@ -2320,7 +2453,7 @@ def main() -> int:
     mode.add_argument(
         "--progress",
         action="store_true",
-        help="list missing sections and STRIDE decisions in a working copy; not validation",
+        help="list missing decisions, unsupported or conflicting coverage and guarantee link issues; not validation",
     )
     mode.add_argument(
         "--assemble",
