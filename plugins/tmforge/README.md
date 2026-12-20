@@ -3,6 +3,22 @@
 Use **Strider** in Copilot to create, verify or update a STRIDE threat model from code and configuration.
 New models include a `.tm7` diagram and a Markdown report by default.
 
+## Review the generated model
+
+We recommend **TMForge Studio** to open, review, and edit the generated `.tm7` diagram.
+
+- **Browser:** [Open TMForge Studio](https://hacks4snacks.github.io/tmforge/) and choose **Open File**.
+  The public demo processes the model in your browser.
+- **VS Code:** Install the [Threat Model Forge extension](https://marketplace.visualstudio.com/items?itemName=hacks4snacks.tmforge)
+  (`hacks4snacks.tmforge`) and open the `.tm7` in a trusted workspace. If it opens as text, run
+  **Threat Model Forge: Open Studio**.
+
+Use **Workflows** to play declared paths and inspect trust boundary crossings. Choose **Analyze**
+to review rule findings alongside Strider's assessment in `threat-model.md`.
+
+For a manifest-backed model, try edits on a copy. Rebuilding can overwrite changes made only to the
+`.tm7`. Ask Strider to apply lasting changes to the ledger and manifest and regenerate the package.
+
 ## Included
 
 | Component | Purpose |
@@ -111,7 +127,8 @@ It asks for a path or excerpt and offers to continue without it. Decline or requ
 the question explicit. A reference alone never grants access.
 
 Strider [saves work incrementally](skills/strider-threat-modeling/references/authoring.md#work-incrementally)
-outside the package. Authors can record applicable coverage on a finding once. `--progress` distinguishes
+outside the package. It assesses every required target but writes one decision per category for targets
+that share the same reasoning and evidence. Exceptions stay explicit. `--progress` distinguishes
 missing decisions from missing findings, conflicting coverage and incomplete guarantee links. `--assemble`
 derives crossings, links findings per target and category, and calculates risk scores. Only the structurally
 validated `analysis.json` goes into the package.

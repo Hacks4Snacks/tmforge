@@ -158,5 +158,6 @@ Record these details in the package or machine-readable verifier output:
 - stale or unreconciled entries that block delivery.
 
 In the chat completion, follow the Strider agent's concise completion contract. Add only the tmforge version
-and invocation method to **Verification**, the authoring convention to **Artifacts**, and stale entries or unavailable
-required checks to **Open items**. Do not repeat detailed inventories or command transcripts.
+and invocation method to **Verification**, the authoring convention alongside any TMForge Studio recommendation
+in **Artifacts**, and stale entries or unavailable required checks to **Open items**. Do not repeat detailed
+inventories or command transcripts.

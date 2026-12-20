@@ -130,13 +130,15 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
    equivalence. Never invent a direct arrow across missing hops.
    Recheck the boundaries actually crossed at each handoff. Unless verifying, save the architecture and paths
    before assessment.
-5. **Assess**: In `verify`, inspect the original without edits. Otherwise record applicable decisions with
-   their findings in the working copy. Run `validate_analysis.py --progress` after each batch and resolve
-   missing or contradictory links before `--assemble` builds `analysis.json`. Relate findings explicitly
-   to the guarantees at stake. Each required STRIDE cell needs a matching finding, an evidence-backed
-   `not-applicable` reason, or `unresolved` under the evidence question that decides it. State each question
-   once with what its answer settles. Score current residual risk using only proven controls. Unknown
-   controls do not reduce risk.
+5. **Assess**: In `verify`, inspect the original without edits. Otherwise evaluate every required target,
+   then **group before writing**. Within one STRIDE category, prefer one decision for targets sharing
+   the same disposition, rationale and supporting evidence, or the same deciding unknown. Write individual
+   entries for exceptions, not paraphrases for each target. Record each applicable group once on a matching
+   finding. Keep `not-applicable` reasons explicit and state each `unresolved` question once with what its
+   answer settles. Run `validate_analysis.py --progress` after each batch and resolve missing or
+   contradictory links before `--assemble` builds `analysis.json`.
+   Relate findings explicitly to the guarantees at stake. Score current residual risk using only proven
+   controls. Unknown controls do not reduce risk.
 6. **Review**: Default to the core skill's self-review. Only on an explicit independent-review request, use the
    agent tool once to give [tmforge:strider-reviewer](./strider-reviewer.agent.md) a fresh, read-only
    reconstruction task. Send only scope, exclusions, revision and authorized original source locations.
@@ -179,6 +181,10 @@ Use this format for the final outcome, not while requesting context or waiting f
 - **Status**: artifact creation result and review lifecycle, with exact blockers when not complete.
 - **Scope**: mode, modeled workflow, exclusions, and ownership decision in one concise statement.
 - **Artifacts**: paths created or updated; mention pre-existing retained changes only when they affect interpretation.
+   Only when delivering a new or updated `.tm7`, mention both review and editing options once beside its local path:
+   choose **Open File** in [TMForge Studio](https://hacks4snacks.github.io/tmforge/) or open the diagram in a
+   trusted workspace with the [Threat Model Forge extension for VS Code](https://marketplace.visualstudio.com/items?itemName=hacks4snacks.tmforge).
+   For manifest-backed models, note that rebuilding can overwrite diagram-only edits. Never include model data in either link.
 - **Risk**: canonical severity counts and at most three highest-priority open or unknown threats.
 - **Verification**: source review method, material corrections, applicable validator verdict and unavailable checks.
 - **Open items**: open evidence questions with the cells each holds and what its answer settles, missing sources, or repeatable tooling friction; omit when none.
