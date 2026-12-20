@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.0](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.3...v0.16.0) (2026-12-20)
+
+
+### Features
+
+* Studio Experience Enhancements + Plugin Optimizations ([#184](https://github.com/Hacks4Snacks/tmforge/issues/184)) ([585c707](https://github.com/Hacks4Snacks/tmforge/commit/585c7075051238e5968f4379f42d0bffb8029b58))
+
+
+### Bug Fixes
+
+* Improve Strider modeling workflow ([#185](https://github.com/Hacks4Snacks/tmforge/issues/185)) ([4088b67](https://github.com/Hacks4Snacks/tmforge/commit/4088b6738aa5770a28f078f3128fd4132acb1998))
+* TMForge Studio Usability Improvements ([#181](https://github.com/Hacks4Snacks/tmforge/issues/181)) ([b0e616e](https://github.com/Hacks4Snacks/tmforge/commit/b0e616e7a6d74a98817acf76a7f7330d3dd62ad4))
+
 ## [0.15.3](https://github.com/Hacks4Snacks/tmforge/compare/v0.15.2...v0.15.3) (2026-12-09)
 
 
