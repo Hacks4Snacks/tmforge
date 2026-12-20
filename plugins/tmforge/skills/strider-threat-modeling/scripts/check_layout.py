@@ -4,9 +4,12 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import shlex
+import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import cast
 
@@ -157,7 +160,7 @@ def _surface_geometry(root: ET.Element) -> dict[str, object]:
     }
 
 
-def _rect(box: dict[str, object]) -> tuple[float, float, float, float]:
+def _rect(box: Mapping[str, object]) -> tuple[float, float, float, float]:
     left = float(box["left"])  # type: ignore[arg-type]
     top = float(box["top"])  # type: ignore[arg-type]
     width = float(box["width"])  # type: ignore[arg-type]
@@ -171,7 +174,7 @@ def _contains(outer: dict[str, object], inner: dict[str, object]) -> bool:
     return ox1 <= ix1 and oy1 <= iy1 and ox2 >= ix2 and oy2 >= iy2
 
 
-def _overlaps(a: dict[str, object], b: dict[str, object]) -> bool:
+def _overlaps(a: Mapping[str, object], b: Mapping[str, object]) -> bool:
     ax1, ay1, ax2, ay2 = _rect(a)
     bx1, by1, bx2, by2 = _rect(b)
     return ax1 < bx2 and bx1 < ax2 and ay1 < by2 and by1 < ay2
@@ -235,7 +238,7 @@ def label_boxes(
     return boxes
 
 
-def _covers(outer: dict[str, object], inner: dict[str, object]) -> bool:
+def _covers(outer: Mapping[str, object], inner: Mapping[str, object]) -> bool:
     """Whether ``outer`` hides ``inner`` entirely, leaving nothing of it readable."""
     ox1, oy1, ox2, oy2 = _rect(outer)
     ix1, iy1, ix2, iy2 = _rect(inner)
@@ -288,7 +291,54 @@ def boundary_proportions(
     }, warnings
 
 
-def check(model_path: Path, analysis_path: Path | None) -> dict[str, object]:
+def native_layout_counts(
+    model: Path, invocation: list[str], timeout: float, page: int | None = None
+) -> dict[str, int]:
+    """Only a well-formed collision report can explain a nonzero label check."""
+    command = [*invocation, "layout", str(model), "--check", "--json"]
+    if page is not None:
+        command.extend(["--page", str(page)])
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8", timeout=timeout
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"native layout --check failed: {exc}") from exc
+    if result.returncode not in (0, 1) or not result.stdout.strip():
+        detail = (result.stderr or result.stdout or "no output").strip()[-1000:]
+        raise ValueError(
+            f"native layout --check failed ({result.returncode}): {detail}"
+        )
+    envelope = json.loads(result.stdout)
+    data = envelope.get("data") if isinstance(envelope, dict) else None
+    if (
+        not isinstance(data, dict)
+        or envelope.get("schemaVersion") != 1
+        or envelope.get("command") != "layout"
+        or type(data.get("labelOverlaps")) is not int
+        or not isinstance(data.get("overlaps"), list)
+        or len(data["overlaps"]) != data["labelOverlaps"]
+        or not all(isinstance(item, dict) for item in data["overlaps"])
+        or result.returncode != int(data["labelOverlaps"] > 0)
+        or type(data.get("obstructedRoutes", 0)) is not int
+        or data.get("obstructedRoutes", 0) < 0
+    ):
+        raise ValueError(
+            f"invalid native layout --check response (exit {result.returncode})"
+        )
+    return {
+        "labelOverlaps": data["labelOverlaps"],
+        "obstructedRoutes": data.get("obstructedRoutes", 0),
+    }
+
+
+def check(
+    model_path: Path,
+    analysis_path: Path | None,
+    *,
+    tmforge: list[str] | None = None,
+    timeout: int = 60,
+) -> dict[str, object]:
     """Return a machine-readable layout report for one ``.tm7``."""
     geometry = read_geometry(model_path)
     ledger: dict = {}
@@ -296,15 +346,38 @@ def check(model_path: Path, analysis_path: Path | None) -> dict[str, object]:
         with artifact_stream(analysis_path) as stream:
             ledger = json.loads(stream.read().decode("utf-8"))
     pages = cast(list[dict[str, object]], geometry.get("pages", []))
+    deadline = time.monotonic() + timeout
+
+    def inspect(
+        surface: dict[str, object], page: int | None = None
+    ) -> dict[str, object]:
+        report = _check_geometry(model_path, surface, ledger)
+        if tmforge:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("native layout --check timed out")
+            counts = native_layout_counts(model_path, tmforge, remaining, page)
+            report.update(counts)
+            warnings = cast(list[str], report["warnings"])
+            if counts["labelOverlaps"]:
+                warnings.append(
+                    f"native layout: {counts['labelOverlaps']} label overlap(s)"
+                )
+            if counts["obstructedRoutes"]:
+                warnings.append(
+                    f"{counts['obstructedRoutes']} native route(s) cross unrelated components"
+                )
+        return report
+
     if not pages:
-        return _check_geometry(model_path, geometry, ledger)
+        return inspect(geometry)
     reports = [
         {
-            **_check_geometry(model_path, page, ledger),
+            **inspect(page, index),
             "page": page["name"],
             "id": page["id"],
         }
-        for page in pages
+        for index, page in enumerate(pages, start=1)
     ]
     failures = [
         f"{report['page']}: {message}"
@@ -327,6 +400,7 @@ def check(model_path: Path, analysis_path: Path | None) -> dict[str, object]:
                 "connectors",
                 "crossings",
                 "obstructedLabels",
+                *(("labelOverlaps", "obstructedRoutes") if tmforge else ()),
             )
         },
         "columns": max(cast(int, report["columns"]) for report in reports),
@@ -535,19 +609,23 @@ def _check_geometry(
     obstructed: set[str] = set()
     for name, label in labels:
         for alias, element in sorted(elements.items()):
+            if _overlaps(element, label):
+                obstructed.add(name)
             if _covers(element, label):
                 buried.append(
                     f"flow label '{name}' is completely hidden behind {alias}"
                 )
-            elif _overlaps(element, label):
-                obstructed.add(name)
     for index, (name, label) in enumerate(labels):
-        for other_name, other in labels[index + 1 :]:
-            if _overlaps(label, other):
+        for other_name, other_label in labels[index + 1 :]:
+            if _overlaps(label, other_label):
                 obstructed.add(name)
                 obstructed.add(other_name)
 
-    failures.extend(sorted(buried))
+    scope = ledger.get("scope")
+    if isinstance(scope, dict) and scope.get("lifecycle") == "draft":
+        warnings.extend(sorted(buried))
+    else:
+        failures.extend(sorted(buried))
     if right > MAX_CANVAS_X or bottom > MAX_CANVAS_Y:
         failures.append(
             f"canvas reaches ({right:.0f}, {bottom:.0f}), past the tool's limit of "
@@ -623,6 +701,7 @@ def main() -> int:
         help="canonical analysis.json, required for boundary containment checks",
     )
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
+    parser.add_argument("--tmforge", help="also inspect native labels and routes")
     args = parser.parse_args()
 
     if not args.model.is_file():
@@ -633,7 +712,14 @@ def main() -> int:
         sibling = args.model.parent / "analysis.json"
         analysis = sibling if sibling.is_file() else None
 
-    report = check(args.model, analysis)
+    try:
+        invocation = shlex.split(args.tmforge) if args.tmforge is not None else None
+        if invocation == []:
+            parser.error("--tmforge must not be empty")
+        report = check(args.model, analysis, tmforge=invocation)
+    except (OSError, ValueError, ET.ParseError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:

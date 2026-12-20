@@ -98,8 +98,10 @@ A flow is one architectural handoff. Equivalent operations can reuse it. Paralle
 review, not consolidation: identical STRIDE decisions do not make different transfers equivalent.
 A boundary whose members all belong to another is drawn inside it, on any axis. The layout reports any
 membership it cannot draw and never leaves a boundary empty. Both initial layout and previews require a
-tmforge CLI with `layout --plan`. The Python adapter maps evidence-backed membership to the engine and
-checks the resulting manifest; it does not run a second placement algorithm.
+tmforge CLI with `layout --plan`. For generated manifests Strider checks the saved `.tm7` and automatically
+retries colliding labels once using eight seeded native layouts. It can use more canvas space to clear
+labels without changing trust crossings. Remaining presentation issues are warnings: a structurally valid
+draft keeps its `.tm7`. Semantic, geometry-limit and tool failures still block publication.
 
 ## CLI setup for diagrams
 

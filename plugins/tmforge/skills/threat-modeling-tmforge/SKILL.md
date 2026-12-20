@@ -113,7 +113,7 @@ In `verify` mode, inspect the existing model and report discrepancies. Do not cr
 candidate unless the user requests an update.
 
 1. **Preflight**: record tool version; query stencils and properties; inspect local artifact convention.
-   Before generating geometry, confirm `layout --help` lists `--plan`. Use the selected CLI for previews too.
+   Before generating geometry, confirm `layout --help` lists `--plan` and `--check`. Use the selected CLI for previews too.
 2. **Baseline existing artifacts**: capture metadata, page names, boundaries, elements, flows, generated threats,
    persisted threats, stable IDs, and rendered boundary membership before mutation. Keep the original as the comparison
    source when recovery or conversion is needed; account for conversion losses separately from intended model changes.
@@ -136,14 +136,16 @@ candidate unless the user requests an update.
    applying the core skill's removal and consolidation rules. On each rendered page, walk the declared paths, then
    trace any remaining connectors from source to arrowhead at normal reading size. Check the whole line, not just
    its midpoint: no segment should go through or disappear behind a non-endpoint resource. Make each label, arrowhead
-   and intended trust crossing identifiable without guessing. Fix placement or routing and render again; a passing
-   label check does not prove a clear route. Check the serialized source and target of each hop. If the intended
+   and intended trust crossing identifiable without guessing. Use the core skill's `layout.py --manifest` for
+   automatic recovery, not repeated in-place edits. A passing label check does not prove a clear route.
+   Check the serialized source and target of each hop. If the intended
    viewer could not be inspected, report that limitation instead of claiming visual verification.
    Then compare final IDs and counts with the candidate and canonical ledger. Passing ledger parity alone does not
    establish a faithful update.
-7. **Promote**: replace the owned sibling `.tm7` only after all required checks pass. Preserve the authoritative
-   manifest and require candidate/final byte equivalence. A persistent formal package is incomplete without the
-   generated `.tm7`.
+7. **Promote**: require semantic parity, structural validity and candidate/final byte equivalence.
+   Retain the authoritative manifest and its generated `.tm7` together. For a valid draft, report remaining
+   label and route warnings under **Open items** instead of withholding the `.tm7`. Do not override tool
+   errors or explicit stricter gates. A persistent formal package is incomplete without the generated `.tm7`.
 
 ## Package Metadata and Completion
 

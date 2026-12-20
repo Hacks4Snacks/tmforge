@@ -438,6 +438,11 @@ For every retained package run [validate_package.py](./scripts/validate_package.
 [validate_changed_packages.py](./scripts/validate_changed_packages.py) `verify` against the pre-edit snapshot.
 Use the same approved CLI throughout. Do not report success with a failed check or missing required `.tm7`.
 
+For automatic geometry use [manifest layout and recovery](./references/packages.md#layout-and-rebuilds).
+After bounded recovery, deliver a valid draft **with** its `.tm7` and disclose remaining presentation
+warnings. Label overlaps alone are not grounds to withhold it. Never waive semantic or structural
+checks, change the assessment to fit the canvas, or treat a draft as visually verified.
+
 Run compatible local formatting and stricter package gates when discovered. If a required validator cannot run,
 report the artifact as `unvalidated`; do not silently substitute a weaker verdict.
 

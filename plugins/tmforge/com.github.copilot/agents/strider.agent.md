@@ -149,12 +149,14 @@ unsupported consolidation before delivery. This is a reasoning step, not a new a
 7. **Render**: Skip writes in `verify`. Otherwise validate the ledger and use the core skill's deterministic renderer.
    For `formal-package` or `update`, generate or refresh the sibling `.tm7` through tmforge. Preserve the authoritative
    manifest when present. Use the `.tm7` as the only diagram. Keep architecture, handoffs, evidence and
-   STRIDE decisions together in `threat-model.md`. Follow the package guide for layout; check the rendered
-   routes as well as the labels.
+   STRIDE decisions together in `threat-model.md`. For generated placement use `layout.py --manifest`,
+   not preview coordinates alone. It checks saved labels and retries automatically. Inspect the rendered routes too.
 8. **Validate**: Run the unified verifier for retained packages. For native changes follow the candidate workflow,
    including diagram legibility and explicit candidate/final paths on promotion. Recheck affected claims after any
    material correction. Run compatible stricter local gates. After package edits, run
-   `validate_changed_packages.py verify` with the same root. Do not report success while a required check fails.
+   `validate_changed_packages.py verify` with the same root. Retain the complete structurally valid draft,
+   including its `.tm7`, even with residual label or route warnings. Report them under **Open items**.
+   Do not treat a label-only `layout --check` exit as a failed package or ignore a structural or tool failure.
 9. **Reconcile**: Re-read the final artifacts against the original inventory, not only the revised ledger. Account for
    additions, removals, consolidations, renames, and risk/lifecycle changes from current scope and evidence. A smaller
    model must reflect justified changes or established security equivalence, not loss of relevant resource detail.

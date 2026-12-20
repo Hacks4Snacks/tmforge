@@ -1140,6 +1140,81 @@ class NestedBoundaryTests(unittest.TestCase):
         report = self.check()
         self.assertTrue(report["ok"], report["failures"])
 
+    def test_buried_label_warns_on_drafts_but_invalid_containment_still_fails(self):
+        self.geometry["connectors"].append(
+            {
+                "name": "Read",
+                "sourceX": 100,
+                "sourceY": 210,
+                "targetX": 380,
+                "targetY": 210,
+            }
+        )
+        self.assertFalse(self.check()["ok"])
+        self.ledger["scope"] = {"lifecycle": "draft"}
+        draft = self.check()
+        self.assertTrue(draft["ok"])
+        self.assertEqual(draft["obstructedLabels"], 1)
+        self.assertIn("completely hidden behind worker", "; ".join(draft["warnings"]))
+        self.geometry["elements"]["worker"]["left"] = 110
+        self.assertIn("outside its boundary", "; ".join(self.check()["failures"]))
+
+    def test_native_label_exit_must_have_a_consistent_collision_report(self):
+        invocation = ["selected", "launcher", "--"]
+        response = {
+            "schemaVersion": 1,
+            "command": "layout",
+            "data": {
+                "labelOverlaps": 1,
+                "overlaps": [{"flow": "Read"}],
+                "obstructedRoutes": 2,
+            },
+        }
+        with (
+            patch.object(check_layout, "read_geometry", return_value=self.geometry),
+            patch.object(
+                check_layout,
+                "artifact_stream",
+                return_value=io.BytesIO(json.dumps(self.ledger).encode()),
+            ),
+            patch.object(
+                check_layout.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 1, json.dumps(response), ""
+                ),
+            ) as run,
+        ):
+            report = check_layout.check(
+                Path("model.tm7"), Path("analysis.json"), tmforge=invocation
+            )
+        self.assertEqual(
+            run.call_args.args[0],
+            [*invocation, "layout", "model.tm7", "--check", "--json"],
+        )
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["labelOverlaps"], 1)
+        self.assertEqual(report["obstructedRoutes"], 2)
+        self.assertIn("label overlap", "; ".join(report["warnings"]))
+        for code, output in (
+            (1, ""),
+            (1, "{}"),
+            (1, json.dumps({**response, "data": {"labelOverlaps": 0, "overlaps": []}})),
+            (2, json.dumps(response)),
+        ):
+            with (
+                self.subTest(code=code, output=output),
+                patch.object(
+                    check_layout.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(
+                        [], code, output, "failed"
+                    ),
+                ),
+                self.assertRaises(ValueError),
+            ):
+                check_layout.native_layout_counts(Path("model.tm7"), invocation, 30)
+
     def test_unbounded_actor_cannot_be_drawn_inside_a_boundary(self) -> None:
         self.ledger["elements"].append({"id": "caller", "boundaryIds": []})
         caller = {"left": 20, "top": 20, "width": 30, "height": 30}
@@ -5211,6 +5286,174 @@ class FlowLabelSpacingTests(unittest.TestCase):
             ):
                 self.assertEqual(self.layout.main(), 2)
             self.assertEqual(destination.read_text(), "previous candidate")
+
+    def test_manifest_retries_only_saved_collisions_and_respects_explicit_budget(self):
+        def pages(x):
+            return [
+                {
+                    "id": "",
+                    "name": "Diagram 1",
+                    "boxes": {"P1": [x, 40, 60, 40]},
+                    "warnings": [],
+                }
+            ]
+
+        clear = {
+            "failures": [],
+            "crossings": 5,
+            "obstructedLabels": 0,
+            "labelOverlaps": 0,
+            "canvas": {"width": 1600, "height": 1800},
+        }
+        blocked = {
+            **clear,
+            "labelOverlaps": 2,
+            "warnings": ["two native label overlaps"],
+        }
+        first, alternative = pages(40), pages(80)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            ledger, manifest, out = (
+                root / "analysis.json",
+                root / "input.json",
+                root / "out.json",
+            )
+            ledger.write_text(
+                '{"labelStyle":"name","elements":[{"id":"P1","name":"Worker"}]}'
+            )
+            manifest.write_text(
+                '{"elements":[{"alias":"P1","name":"Worker","kind":"process"}]}'
+            )
+            args = [
+                "layout.py",
+                str(ledger),
+                "--manifest",
+                str(manifest),
+                "--out",
+                str(out),
+                "--tmforge",
+                "selected --",
+            ]
+            for flags, reports, plans, expected_x, exit_code in (
+                ([], [clear], [(0, 0)], 40, 0),
+                ([], [blocked, clear], [(0, 0), (8, 7)], 80, 0),
+                (["--seed", "0"], [blocked, blocked], [(0, 0), (8, 0)], 40, 0),
+                (["--restarts", "0"], [blocked], [(0, 0)], 40, 0),
+                (
+                    ["--restarts", "2", "--seed", "3"],
+                    [blocked, blocked],
+                    [(2, 3)],
+                    40,
+                    0,
+                ),
+                (["--strict"], [blocked, blocked], [(0, 0), (8, 7)], None, 1),
+            ):
+                out.write_text("unchanged")
+                errors = io.StringIO()
+                with (
+                    self.subTest(flags=flags, plans=plans),
+                    patch.object(sys, "argv", [*args, *flags]),
+                    patch.object(
+                        self.layout,
+                        "plan_pages",
+                        side_effect=lambda doc, cli, n, seed, page=None: (
+                            alternative if n else first,
+                            first,
+                        ),
+                    ) as plan,
+                    patch.object(
+                        self.layout, "native_layout_report", side_effect=reports
+                    ) as measure,
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(errors),
+                ):
+                    self.assertEqual(self.layout.main(), exit_code, errors.getvalue())
+                    self.assertEqual([c.args[2:4] for c in plan.call_args_list], plans)
+                    self.assertTrue(
+                        all(
+                            c.args[1] == ["selected", "--"] for c in plan.call_args_list
+                        )
+                    )
+                    self.assertEqual(measure.call_count, len(reports))
+                    if expected_x is None:
+                        self.assertEqual(out.read_text(), "unchanged")
+                    else:
+                        self.assertEqual(
+                            json.loads(out.read_text())["elements"][0]["x"], expected_x
+                        )
+                    if reports[-1] == blocked:
+                        self.assertIn(
+                            "WARNING: two native label overlaps", errors.getvalue()
+                        )
+
+    def test_only_pages_that_clear_labels_can_grow_within_native_limits(self):
+        before = {
+            "failures": [],
+            "crossings": 10,
+            "obstructedLabels": 4,
+            "labelOverlaps": 2,
+            "obstructedRoutes": 3,
+            "canvas": {"width": 1800, "height": 1582},
+        }
+        clear = {
+            **before,
+            "obstructedLabels": 0,
+            "labelOverlaps": 0,
+            "canvas": {"width": 1800, "height": 1899},
+        }
+        self.assertTrue(self.layout.improves_layout(before, clear))
+        for change in (
+            {"labelOverlaps": 1},
+            {"obstructedLabels": 1},
+            {"obstructedRoutes": 4},
+            {"crossings": 11},
+            {"failures": ["outside boundary"]},
+            {"canvas": {**clear["canvas"], "bottom": 2091}},
+            {"canvas": {**clear["canvas"], "right": 1891}},
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(
+                    self.layout.improves_layout(before, {**clear, **change})
+                )
+        second = {**clear, "canvas": before["canvas"]}
+        self.assertFalse(
+            self.layout.improves_layout(
+                {"failures": [], "pages": [before, second]},
+                {"failures": [], "pages": [clear, clear]},
+            )
+        )
+
+    def test_native_retry_blocks_changed_trust_crossings(self):
+        changed = {
+            "schemaVersion": 1,
+            "command": "diff",
+            "data": {
+                "added": [],
+                "removed": [],
+                "modified": [],
+                "crossings": [{"flowId": "F1"}],
+            },
+        }
+        with (
+            patch.object(
+                self.layout.subprocess,
+                "run",
+                side_effect=[
+                    subprocess.CompletedProcess([], 0, "", ""),
+                    subprocess.CompletedProcess([], 0, json.dumps(changed), ""),
+                ],
+            ),
+            patch.object(
+                self.layout.check_layout, "check", return_value={"failures": []}
+            ),
+            self.assertRaisesRegex(ValueError, "trust-boundary crossings"),
+        ):
+            self.layout.native_layout_report(
+                {},
+                Path("analysis.json"),
+                ["selected", "--"],
+                compare_to=Path("original.tm7"),
+            )
 
     def test_native_layout_selection_rejects_preview_winners_that_regress(self) -> None:
         baseline = {"name": "unseeded"}
