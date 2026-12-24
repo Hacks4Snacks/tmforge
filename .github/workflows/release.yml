@@ -54,7 +54,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.403
+          dotnet-version: 11.0.101
 
       - name: Compute version and names
         id: v
@@ -136,7 +136,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.403
+          dotnet-version: 11.0.101
 
       - name: Set up Node
         uses: actions/setup-node@v7

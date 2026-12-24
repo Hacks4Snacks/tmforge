@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useStore, type NodeProps } from '@xyflow/react';
+import { useViewportStore, type NodeProps } from '@xyflow/react';
 import { atLevel, LEVELS, projectDetail, setZoneLevel, zoneMembers, type Detail, type Level, type Summary, type ZoneLevel } from './detail';
 import { StencilIcon, StudioIcon } from './icons';
 import { lensAttributes, type buildLens } from './lens';
@@ -59,7 +59,7 @@ export function useDiagramDetail(documentKey: symbol, pageId: string, outline: M
 }
 
 function HopBadge({ hops, active }: { hops: number; active: boolean }) {
-  const scale = useStore(state => 1 / state.transform[2]);
+  const scale = useViewportStore(state => 1 / state.transform[2]);
   return <span className="explorer-hop" data-peer={active || undefined} style={{ transform: `translate(50%, -50%) scale(${scale})` }}
     aria-label={`${hops} ${hops === 1 ? 'hop' : 'hops'} away`}>{hops}</span>;
 }

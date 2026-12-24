@@ -10,7 +10,7 @@ For local editing, automation, or hosting, choose an option below.
 | [Container: API + Studio](#container-api--studio) | Docker only | Hosting the browser app |
 | [VS Code extension](../src/ThreatModelForge.Vscode/README.md) | Desktop VS Code 1.138+ | Editing native and JSON models alongside code |
 | [.NET global tool](#net-global-tool) | .NET SDK/runtime | .NET developers |
-| [From source](#from-source) | .NET SDK 10.0.403; [supported Node.js LTS](#from-source) for Studio | Contributors |
+| [From source](#from-source) | .NET SDK 11.0.101; [supported Node.js LTS](#from-source) for Studio | Contributors |
 
 ## Prebuilt binaries
 
@@ -83,6 +83,7 @@ also attach the extension VSIX, whose hash is included in `checksums.txt`.
 
 - **Linux** binaries target a **glibc** baseline, not musl/Alpine. On Alpine, use the
   [container image](#container-cli) instead.
+- **x64** builds need a CPU that supports `x86-64-v2` (SSE4.2 and POPCNT).
 - **macOS** binaries are **not code-signed or notarized**. If Gatekeeper blocks the binary,
   verify the source and checksum and follow your organization's approval process. Do not disable Gatekeeper.
 
@@ -136,7 +137,7 @@ tmforge --version
 
 ## From source
 
-Requires the .NET SDK pinned in [`global.json`](../global.json) (10.0.403), plus npm and a supported
+Requires the .NET SDK pinned in [`global.json`](../global.json) (11.0.101), plus npm and a supported
 Node.js LTS release: 22.22.2+ on 22.x, 24.15.0+ on 24.x, or 26.x. The default build includes Studio.
 
 ```bash
