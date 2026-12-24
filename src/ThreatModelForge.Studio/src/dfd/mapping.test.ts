@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { tidyLabels } from './autosize';
 import { analysisModelJson, toModel, fromModel, pagesFromModel, modelFromPages } from './mapping';
-import type { DfdEdge, DfdNode } from './types';
+import type { DfdEdge, DfdNode, TmForgeElement } from './types';
 
 const nodes: DfdNode[] = [
   { id: 'n1', type: 'process', position: { x: 10, y: 20 }, data: { label: 'API', properties: { AuthenticationScheme: 'OAuth' } } },
@@ -23,6 +23,12 @@ describe('mapping — property round-trip (inspector edits reach the engine)', (
     const { nodes: rn, edges: re } = fromModel(toModel(nodes, edges));
     expect(re[0].data?.properties).toEqual({ Protocol: 'HTTPS', Port: '443', Algorithm: 'AES-GCM' });
     expect(rn[0].data.properties).toMatchObject({ AuthenticationScheme: 'OAuth' });
+  });
+
+  it('places an element without coordinates at the origin, as the engine does', () => {
+    const element = { id: 'n1', kind: 'process', name: 'API' } as TmForgeElement;
+    const graph = fromModel({ schema: 'tmforge-json', version: '0.1', elements: [element], flows: [] });
+    expect(graph.nodes[0].position).toEqual({ x: 0, y: 0 });
   });
 
   it('survives a full pages round-trip', () => {

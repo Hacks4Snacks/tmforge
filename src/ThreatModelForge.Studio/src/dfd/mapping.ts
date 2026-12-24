@@ -197,7 +197,8 @@ export function fromModel(model: TmForgeModel): { nodes: DfdNode[]; edges: DfdEd
     return {
       id: el.id,
       type: el.kind,
-      position: { x: el.x, y: el.y },
+      // Files may omit coordinates, and a NaN position puts React Flow's minimap in a render loop.
+      position: { x: num(el.x, 0), y: num(el.y, 0) },
       data: { label: el.name, stencilType, properties },
       // Set the size top-level as well as in style so React Flow knows each node's dimensions on the
       // first render (before it measures the DOM); without this an edge can't resolve its handle

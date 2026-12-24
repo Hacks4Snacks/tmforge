@@ -9,7 +9,7 @@ import { FlowEdge, FlowLabelAttachment, FlowLanesContext } from './FlowEdge';
 
 vi.mock('@xyflow/react', async importOriginal => ({ ...await importOriginal<typeof import('@xyflow/react')>(),
   EdgeLabelRenderer: ({ children }: { children: ReactNode }) => createPortal(children, document.body),
-  useStore: () => 2,
+  useViewportStore: () => 2,
   useReactFlow: () => ({ getZoom: () => 2, screenToFlowPosition: ({ x, y }: { x: number; y: number }, options: { snapToGrid: boolean }) => {
     expect(options.snapToGrid).toBe(false);
     return { x: x / 2, y: y / 2 };
@@ -173,7 +173,8 @@ describe('Flow text box', () => {
       expect(arrow.match(/^M\s*([\d.]+)[, ]+([\d.]+)/)?.slice(1)).toEqual([index === 2 ? '400' : '100', '100']);
       expect(arrow).toMatch(index === 2 ? /100[, ]+100$/ : /400[, ]+100$/);
       const labelY = [64, 100, 136][index];
-      expect(arrow).toContain(`250 ${labelY}`);
+      // The unshifted lane is one straight segment, with no vertex at its label.
+      expect(arrow).toMatch(index === 1 ? /^M\s*100[, ]+100\s*L\s*400[, ]+100$/ : new RegExp(`250[, ]+${labelY}`));
       expect(screen.getByText(edges[index].label).parentElement!.style.transform).toContain(`250px, ${labelY}px`);
     }
   });

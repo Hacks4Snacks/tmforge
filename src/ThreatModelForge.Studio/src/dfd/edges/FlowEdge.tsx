@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
-import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Position, useReactFlow, useStore, type EdgeProps, type XYPosition } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, Position, useReactFlow, useViewportStore, type EdgeProps, type XYPosition } from '@xyflow/react';
 import { DfdActionsContext, DfdReadOnlyContext, useInlineLabelEdit } from '../editorContext';
 import { DetailContext } from '../DiagramDetail';
 import { lensAttributes } from '../lens';
@@ -286,7 +286,7 @@ interface AttachmentProps {
 export function FlowLabelAttachment({ id, name, route, pathGroup, labelBox, autoX, autoY, textX, textY, value, editable, bend, onPreviewBend, waypoints, onPreviewWaypoint }: AttachmentProps) {
   const { setEdgeLabelAnchor, setEdgeBend, setEdgeWaypoints } = useContext(DfdActionsContext);
   const { screenToFlowPosition } = useReactFlow();
-  const zoom = useStore(state => editable ? state.transform[2] : 1);
+  const zoom = useViewportStore(state => editable ? state.transform[2] : 1);
   const [geometry, setGeometry] = useState<{ route: string; track: Track; automatic: number }>();
   const [box, setBox] = useState({ width: 0, height: 0 });
   const [preview, setPreview] = useState<number>();

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Background, BackgroundVariant, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useReactFlow, useStore } from '@xyflow/react';
+import { Background, BackgroundVariant, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useReactFlow, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './index.css';
 import './App.css';
@@ -40,7 +40,7 @@ const review = { triage: model.threats ?? [], threats: analysis?.threats ?? [], 
   status: analysis ? 'current' as const : 'not-run' as const, pending: false };
 const analyzedIds = new Set(review.threats.map(entry => entry.id));
 const saved = review.triage.filter(entry => !analyzedIds.has(entry.id));
-const fitOptions = { padding: 0.22, maxZoom: 1.3 };
+const fitOptions = { padding: '9%', maxZoom: 1.3 } as const;
 type Panel = 'Outline' | 'Workflows' | 'Threats' | 'Model' | 'Details';
 const panels: Panel[] = ['Outline'];
 if (paths.length) panels.push('Workflows');
@@ -99,7 +99,7 @@ function Reader() {
   const [options, setOptions] = useState<ExploreOptions>({ direction: 'out', depth: 1 });
   const pane = useRef<HTMLDivElement>(null);
   const sidebar = useRef<HTMLElement>(null);
-  const width = useStore(state => state.width), height = useStore(state => state.height);
+  const width = useViewportStore(state => state.width), height = useViewportStore(state => state.height);
   const { fitBounds, fitView } = useReactFlow();
   const outline = useMemo(() => buildOutline(page.nodes, page.edges, order), [page, order]);
   const flows = crossings ? outline.flows.filter(flow => flow.crossings.length) : outline.flows;
@@ -139,7 +139,7 @@ function Reader() {
     if (!width || !height || !nodes.length) return;
     if (walking && (follow || height > 300)) {
       const bounds = routeBounds(nodes, edges, follow ? [follow] : player.route, projection?.directions);
-      if (bounds) void fitBounds(bounds, { padding: follow ? 0.4 : 0.2, duration: follow && !player.reduced ? 260 : 0 });
+      if (bounds) void fitBounds(bounds, { padding: follow ? '14.3%' : '8.3%', duration: follow && !player.reduced ? 260 : 0 });
       return;
     }
     const framed = nodes.filter(item => connections ? connections.distance.has(item.id) : item.selected);
@@ -233,10 +233,10 @@ function Reader() {
           <FlowLanesContext.Provider value={lanes}>
             <ReactFlow<DfdNode, DfdEdge> nodes={nodes} edges={edges.map(item => labels.apply(item, 'preview'))} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
               nodesDraggable={false} nodesConnectable={false} edgesReconnectable={false} elementsSelectable={false} deleteKeyCode={null}
-              nodesFocusable={false} edgesFocusable={false} connectionMode={ConnectionMode.Loose} elevateNodesOnSelect={false}
+              nodesFocusable={false} edgesFocusable={false} connectionMode={ConnectionMode.Loose} elevateNodesOnSelect={false} elevateEdgesOnSelect={false}
               onNodeClick={(_, item) => { if (!projection && item.type !== 'boundary') select(item.id); }}
               onEdgeClick={(_, item) => pickFlow(item.id)} onPaneClick={reset}
-              colorMode={dark ? 'dark' : 'light'} minZoom={0.05} maxZoom={2.5} fitView fitViewOptions={fitOptions}>
+              forceColorMode={dark ? 'dark' : 'light'} minZoom={0.05} maxZoom={2.5} fitView fitViewOptions={fitOptions}>
               <Background gap={16} color="var(--dots)" bgColor="var(--bg)" />
               <Background id="major" variant={BackgroundVariant.Lines} gap={96} lineWidth={1} color="var(--draft-line)" bgColor="transparent" />
               <Controls showInteractive={false} fitViewOptions={fitOptions} />

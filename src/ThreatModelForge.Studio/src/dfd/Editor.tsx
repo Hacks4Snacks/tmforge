@@ -9,12 +9,12 @@ import {
   MiniMap,
   getNodesBounds as boundsOfNodes,
   getViewportForBounds,
-  applyEdgeChanges as applyEdgeChangesToGraph,
   useNodesState,
   useEdgesState,
   useReactFlow,
-  useStore,
+  useViewportStore,
   ConnectionMode,
+  EdgeChangeset,
   MarkerType,
   type Connection,
   type NodeTypes,
@@ -103,7 +103,7 @@ function SheetReadout({ components, flows, boundaries, trace }: {
   components: number; flows: number; boundaries: number;
   trace?: { root: string; peer: string; hops: number };
 }) {
-  const zoom = useStore(state => Math.round(state.transform[2] * 100));
+  const zoom = useViewportStore(state => Math.round(state.transform[2] * 100));
   const { zoomTo } = useReactFlow();
   return <div className="sheet-readout" role="group" aria-label="Sheet totals and zoom">
     {trace ? <div className="sheet-trace">
@@ -127,7 +127,9 @@ export const RECENTS_KEY = 'tmforge.studio.recentStencils.v1';
 export const RECENTS_MAX = 6;
 /** Canvas grid pitch (px). Shared by the dotted background and snap-to-grid so they line up. */
 const GRID_SIZE = 16;
-const PAGE_FIT = { padding: 0.25, maxZoom: 1.15 };
+/** A share of the pane; React Flow reads a bare number as pixels. */
+type FitPadding = `${number}%`;
+const PAGE_FIT: { padding: FitPadding; maxZoom: number } = { padding: '10%', maxZoom: 1.15 };
 const REVIEW_MIN_ZOOM = 0.05;
 const DELETE_KEYS = ['Backspace', 'Delete'];
 /** Offset (px) applied to pasted/duplicated elements so a copy is visibly distinct from its source. */
@@ -455,7 +457,7 @@ export function highlightForFocus(id: string, endpoints?: { source: string; targ
 
 type ScreenBox = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
 
-export function visibleSubjectViewport(bounds: Rect, pane: ScreenBox, overlays: ScreenBox[], padding = 0.15, minZoom = 0.2) {
+export function visibleSubjectViewport(bounds: Rect, pane: ScreenBox, overlays: ScreenBox[], padding: FitPadding = '6.5%', minZoom = 0.2) {
   let spaces = [{ left: pane.left, right: pane.right, top: pane.top, bottom: pane.bottom }];
   for (const overlay of overlays) {
     spaces = spaces.flatMap(space => {
@@ -476,9 +478,9 @@ export function visibleSubjectViewport(bounds: Rect, pane: ScreenBox, overlays: 
  * not carry Studio-only handles, routes, or label offsets. Preserve that state when the endpoints
  * are unchanged. A real reconnect changes an endpoint and intentionally receives fresh geometry.
  */
-export function applyCanvasEdgeChanges(changes: EdgeChange<DfdEdge>[], current: DfdEdge[]): DfdEdge[] {
+export function applyCanvasEdgeChanges(changes: EdgeChangeset<DfdEdge>, current: DfdEdge[]): DfdEdge[] {
   const byId = new Map(current.map((edge) => [edge.id, edge]));
-  const geometrySafe = changes.map((change): EdgeChange<DfdEdge> => {
+  const geometrySafe = changes.toArray().map((change): EdgeChange<DfdEdge> => {
     if (change.type !== 'replace') {
       return change;
     }
@@ -504,7 +506,7 @@ export function applyCanvasEdgeChanges(changes: EdgeChange<DfdEdge>[], current: 
       },
     };
   });
-  return applyEdgeChangesToGraph(geometrySafe, current);
+  return new EdgeChangeset(geometrySafe).applyTo(current);
 }
 
 export function connectFlow(edges: DfdEdge[], connection: Connection, previous?: DfdEdge): DfdEdge[] {
@@ -830,8 +832,8 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   if (explore && !component) setExplore(undefined);
   const connections = useMemo(() => component && explore
     ? componentConnections(outline.groups, edges, component.id, explore.direction, explore.depth) : undefined, [component, explore, outline, edges]);
-  const canvasWidth = useStore(state => state.width);
-  const canvasHeight = useStore(state => state.height);
+  const canvasWidth = useViewportStore(state => state.width);
+  const canvasHeight = useViewportStore(state => state.height);
   const portrait = canvasWidth > 0 && canvasWidth < 620 && canvasHeight > canvasWidth;
   const analysisRequestRef = useRef(0);
   const [pendingAnalysis, setPendingAnalysis] = useState<number>();
@@ -1186,7 +1188,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       const left = x + bounds.x * zoom;
       const top = y + bounds.y * zoom;
       if (left >= 0 && top >= 0 && left + bounds.width * zoom <= pane.clientWidth && top + bounds.height * zoom <= pane.clientHeight) return;
-      void setViewport(getViewportForBounds(bounds, pane.clientWidth, pane.clientHeight, 0.2, zoom, 0.15));
+      void setViewport(getViewportForBounds(bounds, pane.clientWidth, pane.clientHeight, 0.2, zoom, '6.5%'));
     };
     const observer = new ResizeObserver(keepSelectionVisible);
     observer.observe(pane);
@@ -1639,7 +1641,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
   );
 
   const onEdgesChange = useCallback(
-    (changes: EdgeChange<DfdEdge>[]) => {
+    (changes: EdgeChangeset<DfdEdge>) => {
       setEdges((current) => applyCanvasEdgeChanges(changes, current));
     },
     [setEdges],
@@ -2209,14 +2211,14 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     [scopeOptions, takeSnapshot],
   );
 
-  const subjectFrame = useRef<{ pageId: string; ids: string[]; padding: number } | null>(null);
+  const subjectFrame = useRef<{ pageId: string; ids: string[]; padding: FitPadding } | null>(null);
   const previousPane = useRef<DOMRect | null>(null);
   const previousPortrait = useRef(portrait);
   const refitDetail = useRef(false);
   const beforePreview = useRef<{ key: symbol; page: string; detail: Detail; viewport: ReturnType<typeof getViewport> } | null>(null);
   const followStep = player.follow ? player.current : undefined;
   useLayoutEffect(() => {
-    const frame = reach ? { pageId: activePageId, ids: [...reach.distance.keys()], padding: 0.2 } : subjectFrame.current;
+    const frame = reach ? { pageId: activePageId, ids: [...reach.distance.keys()], padding: '8.3%' as const } : subjectFrame.current;
     subjectFrame.current = null;
     const changedOrientation = previousPortrait.current !== portrait;
     previousPortrait.current = portrait;
@@ -2234,7 +2236,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       const bounds = routeBounds(canvasNodes, visibleEdges, followStep ? [followStep] : player.route, projection?.directions);
       if (bounds) {
         const controls = canvas.querySelector('.react-flow__controls')?.getBoundingClientRect();
-        void setViewport(visibleSubjectViewport(bounds, pane, controls ? [controls] : [], followStep ? 0.42 : 0.18, REVIEW_MIN_ZOOM),
+        void setViewport(visibleSubjectViewport(bounds, pane, controls ? [controls] : [], followStep ? '14.8%' : '7.6%', REVIEW_MIN_ZOOM),
           { duration: followStep && !player.reduced ? 280 : 0 });
       }
       return;
@@ -2297,7 +2299,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
       const framed = page.nodes.filter(node => edge ? node.id === edge.source || node.id === edge.target : highlight.has(node.id));
       if (framed.length) {
         if (relatedIds.length) setCompactPanel('canvas');
-        subjectFrame.current = { pageId, ids: framed.map(node => node.id), padding: relatedIds.length ? 0.15 : edge ? 0.5 : 0.6 };
+        subjectFrame.current = { pageId, ids: framed.map(node => node.id), padding: relatedIds.length ? '6.5%' : edge ? '16.7%' : '18.8%' };
       }
     },
     [allPages, activePageId, switchPage, setNodes, setEdges],
@@ -3041,7 +3043,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
     ...(!host ? [{ name: theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode', run: toggleTheme }] : []),
   ];
   const reconnectId = selectedEdges.length === 1 ? selectedEdges[0].id : undefined;
-  const reconnectZoom = useStore(state => reconnectId ? state.transform[2] : 1);
+  const reconnectZoom = useViewportStore(state => reconnectId ? state.transform[2] : 1);
   const canvasEdges = useMemo(() => visibleEdges.map(edge => labelPreview.apply(edge, 'preview')).map(edge => edge.selected && !projection && !walking ? {
     ...edge,
     reconnectable: edge.id === reconnectId,
@@ -3303,7 +3305,7 @@ export function Editor({ host, assistant }: { host?: EditorHost; assistant?: Ask
             snapGrid={[GRID_SIZE, GRID_SIZE]}
             minZoom={walking || reach ? REVIEW_MIN_ZOOM : 0.2}
             maxZoom={2.5}
-            colorMode={theme}
+            forceColorMode={theme}
             fitView
             fitViewOptions={PAGE_FIT}
           >

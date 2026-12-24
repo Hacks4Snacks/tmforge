@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { useStore } from '@xyflow/react';
+import { useViewportStore } from '@xyflow/react';
 import { rectOf } from './autosize';
 import { StudioIcon } from './icons';
 import type { ModelOutline, OutlineFlow } from './outline';
@@ -191,7 +191,7 @@ export function useWalkthrough(key: symbol, model: string, pageId: string, edges
 export function FlowTrace({ path, trace }: { path: string; trace: Trace }) {
   const line = useRef<SVGPathElement>(null);
   const packet = useRef<SVGCircleElement>(null);
-  const unit = useStore(state => 1 / state.transform[2]);
+  const unit = useViewportStore(state => 1 / state.transform[2]);
   const { reverse, reduced, clock } = trace;
   useLayoutEffect(() => {
     const stroke = line.current, marker = packet.current;
