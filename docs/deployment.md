@@ -182,6 +182,8 @@ python3 -m http.server --bind 127.0.0.1 -d dist 8080  # http://localhost:8080/
 - The bundle contains the .NET WASM runtime, trimmed engine assemblies, and ICU. Download size
   depends on the build and the host's compression/cache configuration; WASM is loaded on demand
   when HTTP is unavailable or the build skips HTTP probing.
+- The engine uses WebAssembly `exnref` exception handling, so it needs Chrome or Edge 137+,
+  Firefox 131+, or Safari 18.4+. Older browsers fall back to offline authoring.
 
 ### GitHub Pages
 

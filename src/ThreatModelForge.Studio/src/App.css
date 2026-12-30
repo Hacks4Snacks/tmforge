@@ -1993,6 +1993,8 @@ g[data-lens-tone='muted']:not([data-reached]) .react-flow__edge-path { stroke-da
   color: var(--ink);
 }
 
+.react-flow__controls-button:last-child { border-bottom: 0; }
+
 .react-flow__controls-button:hover {
   background: var(--surface-3);
 }
@@ -2003,6 +2005,10 @@ g[data-lens-tone='muted']:not([data-reached]) .react-flow__edge-path { stroke-da
   stroke: var(--flow-warning-stroke);
   stroke-width: 2.5;
 }
+
+/* The global focus ring would box in a flow's whole route, so a focused flow changes color instead. */
+.react-flow__edge:focus-visible, .react-flow__nodesselection-rect:focus-visible { outline: none; }
+.react-flow__edge:focus-visible .react-flow__edge-path { stroke: var(--accent); }
 
 .canvas-flow .react-flow__edge.selected .react-flow__edge-path {
   stroke: var(--flow-warning-stroke, var(--accent));

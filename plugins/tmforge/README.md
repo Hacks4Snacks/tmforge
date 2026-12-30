@@ -163,7 +163,7 @@ without `layout --plan` cannot preview the new geometry. From the repository roo
 dotnet build src/ThreatModelForge.Cli/ThreatModelForge.Cli.csproj -c Release
 python3 -B plugins/tmforge/skills/strider-threat-modeling/scripts/layout.py \
   plugins/tmforge/skills/strider-threat-modeling/assets/analysis.example.json \
-  --tmforge 'dotnet out/Release-x64/ThreatModelForge.Cli/net10.0/tmforge.dll' --json
+  --tmforge 'dotnet out/Release-x64/ThreatModelForge.Cli/net11.0/tmforge.dll' --json
 ```
 
 To try a checkout in VS Code, add its nested plugin directory to `chat.pluginLocations`

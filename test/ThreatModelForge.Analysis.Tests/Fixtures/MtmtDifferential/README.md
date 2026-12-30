@@ -33,7 +33,7 @@ B. That asymmetry distinguishes once-per-diagram from once-per-interaction gener
 6. writes normalized JSON containing version and fixture provenance plus generated threat counts,
    titles, keys, diagrams, and interaction scope.
 
-Run from the repository root on Windows with .NET Framework 4.8 and the .NET 10 SDK:
+Run from the repository root on Windows with .NET Framework 4.8 and the .NET 11 SDK:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File `

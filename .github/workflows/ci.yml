@@ -34,7 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Dependabot PRs cannot change the plugin and were failing on macOS runner capacity; main runs all three.
+        os: ${{ fromJSON(github.event.pull_request.user.login == 'dependabot[bot]' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
         python: ["3.10", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
@@ -76,7 +77,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.403
+          dotnet-version: 11.0.101
 
       - name: Build
         run: dotnet build dirs.proj -c Release
@@ -84,7 +85,7 @@ jobs:
       - name: Exercise Strider with the built layout planner
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-          TMFORGE_PLUGIN_TEST_CLI: 'dotnet "${{ github.workspace }}/out/Release-x64/ThreatModelForge.Cli/net10.0/tmforge.dll"'
+          TMFORGE_PLUGIN_TEST_CLI: 'dotnet "${{ github.workspace }}/out/Release-x64/ThreatModelForge.Cli/net11.0/tmforge.dll"'
         run: python3 -B -m unittest discover -s test/plugin -k FlowLabelSpacingTests -k round_trip_through_real_tmforge
 
       - name: Test
@@ -138,7 +139,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.403
+          dotnet-version: 11.0.101
 
       # The browser-wasm project is opt-in (BuildWasm) and excluded from dirs.proj,
       # so publish it directly. This catches interop signature drift and trimming
@@ -275,7 +276,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.403
+          dotnet-version: 11.0.101
 
       - name: Publish CLI
         run: dotnet publish src/ThreatModelForge.Cli/ThreatModelForge.Cli.csproj -c Release -o artifacts/cli

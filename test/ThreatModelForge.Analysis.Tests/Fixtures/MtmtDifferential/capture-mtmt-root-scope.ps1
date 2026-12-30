@@ -250,7 +250,7 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\..'))
 $fixturePath = Join-Path $PSScriptRoot 'root-scope.tmforge.json'
 $fixtureSha256 = Get-Sha256Hex -Path $fixturePath
 $cliProject = Join-Path $repoRoot 'src\ThreatModelForge.Cli\ThreatModelForge.Cli.csproj'
-$cliAssembly = Join-Path $repoRoot 'out\Debug-x64\ThreatModelForge.Cli\net10.0\tmforge.dll'
+$cliAssembly = Join-Path $repoRoot 'out\Debug-x64\ThreatModelForge.Cli\net11.0\tmforge.dll'
 $knowledgeBasePath = Get-ConfinedPayloadPath -RelativePath 'KnowledgeBase\Default.tb7'
 
 & dotnet build $cliProject -p:Platform=x64 --nologo

@@ -53,6 +53,9 @@ beforeAll(() => {
 
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub;
 
+  // jsdom has no DragEvent, and the plain Event used in its place loses the drop position.
+  Object.assign(document.defaultView!, { DragEvent: class extends MouseEvent {} });
+
   // Everything in jsdom measures zero, and React Flow culls what it cannot place. These are file
   // local: vitest isolates each test file, so no other suite sees the patched prototype.
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, value: 120 });
@@ -1247,13 +1250,14 @@ describe('Browser document replacement', () => {
     if (method === 'interactive export') {
       const analyze = vi.spyOn(engineState.current!, 'runAnalysis');
       const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:draft');
       try {
         exportAction(/^Interactive threat model/);
         fireEvent.click(screen.getByRole('button', { name: 'Download HTML' }));
         await waitFor(() => expect(download).toHaveBeenCalledOnce(), { timeout: 5000 });
         expect(analyze.mock.calls[0][0].threats?.[0].justification).toBe('Reviewed rationale');
         expect(write).not.toHaveBeenCalled();
-      } finally { download.mockRestore(); analyze.mockRestore(); }
+      } finally { download.mockRestore(); create.mockRestore(); analyze.mockRestore(); }
       return;
     }
     if (method === 'share') {
@@ -1266,6 +1270,7 @@ describe('Browser document replacement', () => {
     }
     if (method === 'model report' || method === 'findings report') {
       const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:draft');
       try {
         if (method === 'model report') exportAction(/^Printable assessment/);
         else exportAction(/^Machine-readable JSON/, 'Analysis findings');
@@ -1274,7 +1279,7 @@ describe('Browser document replacement', () => {
         expect(model.threats?.[0].justification).toBe('Reviewed rationale');
         expect(format).toBe(method === 'model report' ? 'html' : 'json');
         expect(write).not.toHaveBeenCalled();
-      } finally { download.mockRestore(); }
+      } finally { download.mockRestore(); create.mockRestore(); }
       return;
     }
     if (method === 'shortcut') fireEvent.keyDown(screen.getByPlaceholderText('Why is this risk accepted?'), { key: 's', ctrlKey: true });

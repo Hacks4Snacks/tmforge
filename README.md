@@ -3,7 +3,7 @@
 Draw data-flow diagrams, review security findings, and share threat reports. Open an existing
 Microsoft Threat Modeling Tool (`.tm7`) file or start a new model on Linux, macOS, or Windows.
 
-![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
+![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?logo=dotnet&logoColor=white)
 ![platforms: Linux · macOS · Windows](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-2b90d9)
 ![arch: x64 · arm64](https://img.shields.io/badge/arch-x64%20%C2%B7%20arm64-2b90d9)
 [![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE.md)

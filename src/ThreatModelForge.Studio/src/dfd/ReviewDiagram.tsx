@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStore } from '@xyflow/react';
+import { Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useViewportStore } from '@xyflow/react';
 import { DfdReadOnlyContext } from './editorContext';
 import { ShapeNode } from './nodes/ShapeNode';
 import { TrustBoundaryNode } from './nodes/TrustBoundaryNode';
@@ -22,13 +22,13 @@ export function reviewPageId(pages: PageGraph[], pageId: string | undefined, ids
 export function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string; page: PageGraph; ids: string[]; theme: 'light' | 'dark' }) {
   const { fitView } = useReactFlow<DfdNode, DfdEdge>();
   const ready = useNodesInitialized();
-  const width = useStore(state => state.width);
-  const height = useStore(state => state.height);
+  const width = useViewportStore(state => state.width);
+  const height = useViewportStore(state => state.height);
   const focusKey = ids.join('\0');
   useEffect(() => {
     if (ready && width && height) {
       const targets = page.nodes.filter((node) => ids.includes(node.id));
-      void fitView({ nodes: targets.length ? targets : undefined, padding: 0.3, maxZoom: 1.2 });
+      void fitView({ nodes: targets.length ? targets : undefined, padding: '11.5%', maxZoom: 1.2 });
     }
   }, [page, focusKey, ready, width, height, fitView]);
 
@@ -60,11 +60,12 @@ export function ReviewCanvas({ canvasId, page, ids, theme }: { canvasId: string;
         disableKeyboardA11y
         connectionMode={ConnectionMode.Loose}
         elevateNodesOnSelect={false}
-        colorMode={theme}
+        elevateEdgesOnSelect={false}
+        forceColorMode={theme}
         minZoom={0.05}
         maxZoom={2.5}
         fitView
-        fitViewOptions={{ padding: 0.25, maxZoom: 1.2 }}
+        fitViewOptions={{ padding: '10%', maxZoom: 1.2 }}
       >
         <Background gap={16} color="var(--dots)" />
         <Controls showInteractive={false} />

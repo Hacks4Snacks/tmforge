@@ -99,7 +99,7 @@ npm run gen:api      # openapi-typescript ../ThreatModelForge.Api/openapi/v1.jso
 
 ## Stack
 
-Vite 8 + React 19 + TypeScript + `@xyflow/react` v12 (MIT). No UI kit; plain CSS.
+Vite 8 + React 19 + TypeScript + `@xyflow/react` v13 (MIT). No UI kit; plain CSS.
 
 ## Ownership and Security
 

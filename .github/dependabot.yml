@@ -8,11 +8,23 @@ updates:
       interval: weekly
     open-pull-requests-limit: 10
     ignore:
-      - dependency-name: "Microsoft.OpenApi"
-        versions: [">=3.0.0"]
+      # Majors of these follow the target framework; take them with the next .NET migration.
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.CodeAnalysis.NetAnalyzers"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.Text.Json"
+        update-types: ["version-update:semver-major"]
     groups:
+      # Majors get their own PR so an incompatible one cannot block routine updates.
       nuget:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      nuget-major:
+        patterns: ["*"]
+        update-types: ["major"]
 
   # Studio SPA (React/Vite) dependencies.
   - package-ecosystem: npm
@@ -25,6 +37,10 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      npm-major:
+        patterns: ["*"]
+        update-types: ["major"]
 
   - package-ecosystem: npm
     directory: "/src/ThreatModelForge.Vscode"
@@ -40,12 +56,20 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      npm-major:
+        patterns: ["*"]
+        update-types: ["major"]
 
   # Base images in build/Dockerfile and build/Dockerfile.api.
   - package-ecosystem: docker
     directory: "/build"
     schedule:
       interval: weekly
+    ignore:
+      # The SDK image has to satisfy global.json.
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
     groups:
       docker:
         patterns: ["*"]

@@ -25,7 +25,7 @@ import {
   RECENTS_MAX,
 } from './Editor';
 import { modelFromPages, type PageGraph } from './mapping';
-import type { EdgeChange } from '@xyflow/react';
+import { EdgeChangeset, type EdgeChange } from '@xyflow/react';
 import type { DfdEdge, DfdNode } from './types';
 
 const processNode: DfdNode = { id: 'n1', type: 'process', position: { x: 10, y: 20 }, data: { label: 'API' } };
@@ -433,7 +433,7 @@ describe('Editor — Tidy edge geometry', () => {
       },
     }));
 
-    const result = applyCanvasEdgeChanges(replacements, current);
+    const result = applyCanvasEdgeChanges(new EdgeChangeset(replacements), current);
 
     expect(result).toHaveLength(3);
     for (let index = 0; index < result.length; index += 1) {
@@ -461,7 +461,7 @@ describe('Editor — Tidy edge geometry', () => {
       item: { id: 'e1', source: 'a', target: 'c', data: {} },
     }];
 
-    const [result] = applyCanvasEdgeChanges(reconnect, current);
+    const [result] = applyCanvasEdgeChanges(new EdgeChangeset(reconnect), current);
 
     expect(result.sourceHandle).toBeUndefined();
     expect(result.targetHandle).toBeUndefined();
